@@ -226,7 +226,9 @@ class RampedGravity(
  *
  * A crane that travels as a whole (a gantry on its rails) gives [frameVelocity]: the moving part
  * is carried along at it too, so travelling isn't damped either - only the structure's movement
- * about the travelling frame.
+ * about the travelling frame. One whose base travels too (a crawler on its tracks) also sets
+ * [fixedTravels], so the "fixed" part is carried at [frameVelocity] rather than held still, and
+ * gives [axis], where the slewing axis is now - the slew turns about it, not the origin.
  */
 class SlewFrameDamping(
     private val slewingGroup: String,
@@ -236,6 +238,8 @@ class SlewFrameDamping(
     coefficient: Double,
     override val name: String? = "structural damping",
     private val frameVelocity: () -> Vector3 = { Vector3.ZERO },
+    private val fixedTravels: Boolean = false,
+    private val axis: () -> Vector3 = { Vector3.ZERO },
 ) : Force {
     var coefficient: Double = coefficient
     private val slewing: List<Int> = groups.membersOf(slewingGroup).toList()
@@ -248,6 +252,7 @@ class SlewFrameDamping(
         val fixedOn = groups.isEnabled(fixedGroup)
         val omega = slewRate()
         val frame = frameVelocity()
+        val centre = axis()
         val total = slewing.size + fixed.size
         var i = chunkIndex
         while (i < total) {
@@ -256,10 +261,11 @@ class SlewFrameDamping(
             val id = if (rotating) slewing[i] else fixed[i - slewing.size]
             val s = store.slotOf(id)
             val m = store.mass(id)
-            // The frame's velocity plus omega x r for a turn about the y axis.
-            val rx = if (rotating) frame.x + omega * store.zAt(s) else 0.0
-            val ry = if (rotating) frame.y else 0.0
-            val rz = if (rotating) frame.z - omega * store.xAt(s) else 0.0
+            // The frame's velocity plus omega x r for a turn about the slewing axis.
+            val carried = rotating || fixedTravels
+            val rx = (if (carried) frame.x else 0.0) + (if (rotating) omega * (store.zAt(s) - centre.z) else 0.0)
+            val ry = if (carried) frame.y else 0.0
+            val rz = (if (carried) frame.z else 0.0) - (if (rotating) omega * (store.xAt(s) - centre.x) else 0.0)
             chunk.add(s, -c * m * (store.vxAt(s) - rx), -c * m * (store.vyAt(s) - ry), -c * m * (store.vzAt(s) - rz))
             i += chunkCount
         }

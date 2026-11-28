@@ -336,6 +336,31 @@ class TowerCraneTest {
         assertEquals(Vector3(0.0, 0.0, -0.5 * 1.0 * 0.4), chunk.at(store.slotOf(anchor)), "the fixed group stays put: the frame doesn't carry it")
     }
 
+    @Test
+    fun `structural damping for a travelling base carries the fixed part too, and slews about where the axis is`() {
+        val store = particlesim.core.ParticleStore()
+        val frame = Vector3(0.4, 0.0, 0.0)
+        val axis = Vector3(30.0, 0.0, -5.0)
+        val omega = 0.1
+        // Turning rigidly about the axis while it travels...
+        val at = Vector3(38.0, 20.0, -2.0)
+        val turning = store.create(position = at, velocity = frame + Vector3(omega * (at.z - axis.z), 0.0, -omega * (at.x - axis.x)), mass = particlesim.core.ScalarExpr.of(3.0))
+        // ...and the base travelling with the frame.
+        val base = store.create(position = Vector3(31.0, 1.0, -4.0), velocity = frame, mass = particlesim.core.ScalarExpr.of(10.0))
+        val groups = particlesim.core.Groups()
+        groups.add("upper", turning); groups.add("base", base)
+        val damping = SlewFrameDamping("upper", "base", groups, { omega }, coefficient = 0.5, frameVelocity = { frame }, fixedTravels = true, axis = { axis })
+        val chunk = particlesim.physics.ChunkAccumulator(store.capacity)
+        damping.accumulate(store, groups, 0.0, chunk, 0, 1)
+        assertTrue(chunk.at(store.slotOf(turning)).length() < 1e-12, "slewing about the moved axis isn't damped: ${chunk.at(store.slotOf(turning))}")
+        assertTrue(chunk.at(store.slotOf(base)).length() < 1e-12, "nor is the base travelling")
+        // Swaying off that is.
+        store.setVelocity(base, frame + Vector3(0.0, 0.2, 0.0))
+        val again = particlesim.physics.ChunkAccumulator(store.capacity)
+        damping.accumulate(store, groups, 0.0, again, 0, 1)
+        assertEquals(-0.5 * 10.0 * 0.2, again.at(store.slotOf(base)).y, 1e-12)
+    }
+
     private fun anythingFailed(crane: TowerCrane) =
         (0 until crane.truss.size).any { crane.truss.hasBuckled(it) || crane.truss.yieldStrain(it) > 0.0 || crane.truss.isTorn(it) }
 

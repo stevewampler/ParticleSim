@@ -26,7 +26,8 @@ import particlesim.render.srgbToLinear
  * (the hook's distance from the slewing axis - the same thing as the boom angle, so moving either
  * moves both), `hook height` and `load` (tonnes, coming on over a few seconds). Each shows where
  * the crane has actually got to beside it. It slews at up to 1 rpm, luffs at 1.5 degrees a second
- * and hoists at 1.5 m/s, holding the hook level while the boom luffs. The drives answer once the
+ * and hoists at 1.5 m/s, holding the hook level while the boom luffs. `travel` (metres along its
+ * tracks, ±60 from where it started) drives it on its tracks at walking pace, load and all. The drives answer once the
  * crane has settled under its own weight, about 7 s after a (re)start.
  *
  * **Stability**: it tips when its centre of mass, load included, passes over the outermost pads -
@@ -186,6 +187,7 @@ class CrawlerCraneScene : DemoScene {
         if (!value.isFinite()) return false
         when (name) {
             SLEW -> crane.slew.target = value
+            TRAVEL -> crane.travel.target = value
             BOOM_ANGLE -> crane.luff.target = value
             RADIUS -> crane.radiusTarget = value
             HOOK_HEIGHT -> crane.hookHeightTarget = value
@@ -195,12 +197,13 @@ class CrawlerCraneScene : DemoScene {
         return true
     }
 
-    /** The operator's controls: each target, with where the crane has got to. */
     /** The load moment indicator: rated load where it's working, and how much of it is on. */
     internal fun readouts(t: Double = 0.0): List<SceneReadout> = loadChartReadouts(crane.ratedLoadTonnes(t), crane.hookLoadTonnes)
 
+    /** The operator's controls: each target, with where the crane has got to. */
     internal fun controls(t: Double = 0.0): List<SceneControl> = listOf(
         SceneControl(SLEW, "°", -360.0, 360.0, crane.slew.target, crane.slewDegrees),
+        SceneControl(TRAVEL, "m", -spec.maxTravel, spec.maxTravel, crane.travel.target, crane.travelled),
         SceneControl(BOOM_ANGLE, "°", spec.minBoomAngle, spec.maxBoomAngle, crane.luff.target, crane.boomAngle),
         SceneControl(RADIUS, "m", spec.minRadius, spec.maxRadius, crane.radiusTarget, crane.radius),
         SceneControl(HOOK_HEIGHT, "m", spec.minHookHeight, spec.tipHeight(spec.maxBoomAngle) - CrawlerCrane.MIN_ROPE, crane.hookHeightTarget, store.position(crane.hookNode).y),
@@ -244,6 +247,7 @@ class CrawlerCraneScene : DemoScene {
         const val COLOURS_OPTION = "colours"
         const val FAILURE_OPTION = "failure"
         const val SLEW = "slew"
+        const val TRAVEL = "travel"
         const val BOOM_ANGLE = "boom angle"
         const val RADIUS = "radius"
         const val HOOK_HEIGHT = "hook height"

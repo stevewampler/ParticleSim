@@ -185,6 +185,38 @@ class CrawlerCraneTest {
     }
 
     @Test
+    fun `it travels on its tracks to where it's told, carrying its load, which swings as it stops`() {
+        val crane = CrawlerCrane(boomAngle = 60.0, hookHeight = 6.0, loadTonnes = 10.0)
+        var t = settled(crane)
+        val standing = crane.padReactions.sum()
+        val startHook = crane.store.position(crane.hookNode)
+        crane.travel.target = 10.0
+        var peak = 0.0; var slewDrift = 0.0
+        t = runUntil(crane, t, t + 40.0) {
+            peak = maxOf(peak, abs(crane.travel.velocity))
+            slewDrift = maxOf(slewDrift, abs(crane.slewDegrees))
+        }
+        assertEquals(crane.spec.travelSpeed, peak, 1e-6, "at full travel speed on the way")
+        assertTrue(!crane.travel.moving, "arrived")
+        assertEquals(10.0, crane.travelled, 0.05, "the tracks didn't slip")
+        assertEquals(startHook.x + 10.0, crane.store.position(crane.hookNode).x, 0.3, "carrying the load")
+        assertEquals(startHook.z, crane.store.position(crane.hookNode).z, 0.05, "straight ahead")
+        assertEquals(standing, crane.padReactions.sum(), 0.01 * standing, "still standing on its pads")
+        assertEquals(0.0, slewDrift, 1e-12, "it didn't slew")
+        // Straight back, and the load swings on after the stop.
+        crane.travel.target = 0.0
+        t = runUntil(crane, t, t + 30.0)
+        assertEquals(0.0, crane.travelled, 0.05)
+        var swing = 0.0
+        runUntil(crane, t, t + 4.0) {
+            val tip = crane.store.position(crane.boomTip); val hook = crane.store.position(crane.hookNode)
+            swing = maxOf(swing, abs(hook.x - tip.x))
+        }
+        assertTrue(swing > 0.02, "swinging: $swing m")
+        assertEquals(crane.spec.maxTravel, crane.travel.apply { target = 1e3 }.target)
+    }
+
+    @Test
     fun `targets are clamped to the crane's reach`() {
         val spec = CrawlerCraneSpec()
         val crane = CrawlerCrane(spec)

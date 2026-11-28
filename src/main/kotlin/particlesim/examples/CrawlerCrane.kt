@@ -113,6 +113,11 @@ data class CrawlerCraneSpec(
     val hoistSpeed: Double = 1.5,
     val hoistAcceleration: Double = 0.6,
     val minHookHeight: Double = 2.0,
+    // Travelling on the tracks: about 1.4 km/h, a crawler's walking pace, as far as the site
+    // allows either way.
+    val travelSpeed: Double = 0.4,
+    val travelAcceleration: Double = 0.15,
+    val maxTravel: Double = 60.0,
 ) {
     val ringHalf: Double get() = ringWidth / 2
     val deckTop: Double get() = ringHeight + deckDepth
@@ -175,6 +180,10 @@ data class CrawlerCraneSpec(
  *   stretch and sag like [LuffingCrane]'s luffing rope.
  * - **Hook**: hangs from the boom tip on a tension-only hoist rope, held level while the boom
  *   luffs.
+ * - **Travel** ([travel]): the tracks drive it along their length - the ground contact's
+ *   sticking points run ahead at the track speed ([GroundContact.advance]) and friction drags the
+ *   pads after them - load and all, so a load swings as it starts and stops. Straight ahead or
+ *   back only: it doesn't steer.
  *
  * It tips when the centre of mass of everything, load included, passes over the line of the
  * outermost pads: over the end of the tracks or over their outer edges. Over the side that line
@@ -406,6 +415,8 @@ class CrawlerCrane(
     // ---- Drives and couplings.
 
     val slew = Drive(slewDegrees, spec.slewSpeedDegrees, spec.slewAccelerationDegrees)
+    /** How far along its tracks (+x) the travel drive has taken it from where it started, m. */
+    val travel = Drive(0.0, spec.travelSpeed, spec.travelAcceleration, -spec.maxTravel, spec.maxTravel)
     /** The boom angle the boom hoist is driving to, degrees. */
     val luff = Drive(boomAngle.coerceIn(spec.minBoomAngle, spec.maxBoomAngle), spec.luffSpeedDegrees, spec.luffAccelerationDegrees, spec.minBoomAngle, spec.maxBoomAngle)
     /** The hook's radius the boom is luffing to: [luff]'s target, as a radius. */
@@ -433,7 +444,22 @@ class CrawlerCrane(
 
     /** The ground under the pads. */
     val ground = GroundContact(PADS_GROUP, groups, store, spec.padStiffness, spec.padDampingRatio, spec.groundFriction)
-    val structuralDamping = SlewFrameDamping(UPPER_GROUP, CARBODY_GROUP, groups, { slewRate }, TowerCrane.SETTLING_DAMPING)
+    /** The way the tracks run, levelled: from their back ends to their front ends. */
+    fun trackDirection(): Vector3 {
+        val back = store.position(tracks[0][0][0]) + store.position(tracks[1][0][0])
+        val front = store.position(tracks[0].last()[0]) + store.position(tracks[1].last()[0])
+        val d = front - back
+        return Vector3(d.x, 0.0, d.z).normalized()
+    }
+
+    /** The travel drive's velocity along the tracks. */
+    private fun travelVelocity(): Vector3 = trackDirection() * travel.velocity
+
+    // Travelling and slewing about wherever the axis has got to aren't damped.
+    val structuralDamping = SlewFrameDamping(
+        UPPER_GROUP, CARBODY_GROUP, groups, { slewRate }, TowerCrane.SETTLING_DAMPING,
+        frameVelocity = { travelVelocity() }, fixedTravels = true, axis = { axis() },
+    )
     /** Damping on the hook while the crane settles, gone once it's ready. Unnamed: there's
      * nothing to edit in it. */
     val hookSettling = SlewFrameDamping(HOOK_GROUP, PADS_GROUP, groups, { 0.0 }, TowerCrane.SETTLING_DAMPING, name = null)
@@ -496,7 +522,7 @@ class CrawlerCrane(
     }
 
     /** Where the slewing axis is: the middle of the carbody's ring square. */
-    private fun axis(): Vector3 = ringSquare.fold(Vector3.ZERO) { s, id -> s + store.position(id) } * 0.25
+    fun axis(): Vector3 = ringSquare.fold(Vector3.ZERO) { s, id -> s + store.position(id) } * 0.25
 
     /** The hook's actual radius: the tip sheave's horizontal distance from the slewing axis. */
     val radius: Double get() {
@@ -504,6 +530,11 @@ class CrawlerCrane(
         return hypot(d.x, d.z)
     }
     val slewDegrees: Double get() = slew.position
+
+    private val startAxis = axis()
+
+    /** How far it has actually travelled along its tracks from where it started, m. */
+    val travelled: Double get() = (axis() - startAxis).dot(Vector3(1.0, 0.0, 0.0))
 
     /** What the ground holds each pad up with, N, in [pads] order. */
     val padReactions: List<Double> get() = pads.map { ground.normalForce(store, it) }
@@ -593,6 +624,9 @@ class CrawlerCrane(
         if (t >= readyAt) {
             slew.advance(dt)
             luff.advance(dt)
+            travel.advance(dt)
+            val move = travelVelocity() * dt
+            if (move.x != 0.0 || move.z != 0.0) ground.advance(move.x, move.z)
         }
         val trimTime = if (t < readyAt) LuffingCrane.SETTLING_TRIM_SECONDS else trimSeconds
         val error = spec.boomLineLength(boomAngle) - spec.boomLineLength(luff.position)

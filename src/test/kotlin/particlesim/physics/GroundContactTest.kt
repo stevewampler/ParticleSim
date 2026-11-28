@@ -86,4 +86,37 @@ class GroundContactTest {
         assertEquals(-mu * m * g, drag, mu * m * g * 0.01, "against mu N")
         assertTrue(abs(slid) > 100 * abs(creep))
     }
+
+    @Test
+    fun `tracks advancing the sticking points drive a pad along at their speed, slipping against a load past mu N`() {
+        /** How far the pad goes in 2 s of the tracks running at 0.4 m/s against [drag], and its
+         * speed at the end. */
+        fun driven(drag: Double): Pair<Double, Double> {
+            val (store, groups, id) = pad(Vector3(0.0, -m * g / k, 0.0))
+            val contact = GroundContact("pads", groups, store, k, dampingRatio = 1.0, friction = 0.5)
+            val forces = listOf(contact, UniformGravity("pads", Vector3(0.0, -g, 0.0)), ConstantForce("pads", Vector3(-drag, 0.0, 0.0)))
+            val integrator = Integrator()
+            val dt = 1e-4
+            var t = 0.0
+            while (t < 0.5) { integrator.step(store, groups, forces, emptyList(), t, dt); t += dt }
+            val x0 = store.position(id).x
+            // Tracks running at 0.4 m/s for 2 s.
+            while (t < 2.5) { contact.advance(0.4 * dt, 0.0); integrator.step(store, groups, forces, emptyList(), t, dt); t += dt }
+            return (store.position(id).x - x0) to store.velocity(id).x
+        }
+        // Starting all at once it slips a little until friction (mu g) has it up to speed -
+        // v^2 / 2 mu g, 16 mm - then keeps pace.
+        val (free, speed) = driven(0.0)
+        assertEquals(0.4, speed, 0.004, "at the track speed")
+        assertEquals(0.8 - 0.4 * 0.4 / (2 * 0.5 * g), free, 0.01, "carried along")
+        // A load it can pull (under mu m g): it still keeps up.
+        assertEquals(0.4, driven(0.3 * m * g).second, 0.004)
+        // More than mu m g against it: the tracks slip and it's dragged back.
+        assertTrue(driven(0.8 * m * g).first < 0.0, "slips")
+        // Off the ground nothing is stuck, so nothing is driven.
+        val (store, groups, id) = pad(Vector3(0.0, 1.0, 0.0))
+        val contact = GroundContact("pads", groups, store, k, dampingRatio = 1.0, friction = 0.5)
+        contact.advance(1.0, 0.0)
+        assertEquals(Vector3.ZERO, contact.force(store, id))
+    }
 }

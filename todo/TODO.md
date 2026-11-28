@@ -6789,9 +6789,20 @@ load. Full `./gradlew test -q` suite green throughout.
       with it; controls slew, boom angle, radius, hook height, load (to
       80 t). Scene tested, including 17 t at 36 m tipping it when slewed
       from over the end to over the side.
-- [ ] Possible next steps: a load moment indicator in the viewer (rated
-      load and % of it), soft ground (pads that sink), travelling on the
-      tracks, a luffing jib on the boom.
+- [x] **Load moment indicator** - the shared load-chart readouts (see
+      "Load-chart readouts" below): rated load from `ratedLoadTonnes`.
+- [ ] ~~Soft ground (pads that sink)~~ **[STRUCK, 2026-11-28]**
+- [x] **Travelling on the tracks** (branch `crane-next`, 2026-11-28): a
+      `travel` drive (0.4 m/s, ±60 m) moves the ground contact's sticking
+      points along the tracks each step (`GroundContact.advance`), so
+      friction drags the pads after them, slipping past μN; straight only,
+      no steering. `SlewFrameDamping` got `fixedTravels` and `axis`, so the
+      carbody travelling and the upperworks slewing about the moved axis
+      aren't damped. Component-tested (a pad carried at the track speed,
+      slipping against too much drag; the damping about a moved axis);
+      tested on the crane: 10 m with 10 t on, the tracks not slipping, the
+      pads still carrying the weight, the load swinging after the stop.
+- [ ] **A luffing jib on the boom** - in progress.
 
 ## Wind on the cranes (branch `derrick-crane-and-wind`)
 - [x] **`TrussWind` force** (`particlesim.physics`, §5.1): quasi-steady drag

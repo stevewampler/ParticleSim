@@ -24,6 +24,11 @@ import kotlin.math.sqrt
  * The sticking points move once a step, in the first chunk, so the result doesn't depend on the
  * chunk count; [force] reads them without moving them. Skipped while [group] is disabled;
  * membership is read once, at construction.
+ *
+ * **Tracks** ([advance]): moving every sticking point along, between steps, is a crawler's
+ * tracks driving it - the track lies still on the ground while the machine rolls along it, so
+ * where each pad "should" be runs ahead at the track speed and friction drags the pad after it,
+ * slipping if that needs more than μN.
  */
 class GroundContact(
     private val group: String,
@@ -41,6 +46,13 @@ class GroundContact(
     private val touching = BooleanArray(ids.size)
     private val stickX = DoubleArray(ids.size)
     private val stickZ = DoubleArray(ids.size)
+
+    /** Moves every sticking point by ([dx], [dz]) - the tracks driving the pads that far (see
+     * [GroundContact]). A pad off the ground has nowhere stuck, so it isn't driven. Between steps
+     * only. */
+    fun advance(dx: Double, dz: Double) {
+        for (i in ids.indices) if (touching[i]) { stickX[i] += dx; stickZ[i] += dz }
+    }
 
     /** What the ground pushes particle [id] with right now (zero off the ground). */
     fun force(store: ParticleStore, id: Int): Vector3 = compute(store, index.getValue(id), update = false)

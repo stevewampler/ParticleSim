@@ -56,10 +56,11 @@ class CrawlerCraneSceneTest {
         val crane = scene.model
         val spec = crane.spec
         val before = scene.frame(0.0).controls
-        assertEquals(listOf("slew", "boom angle", "radius", "hook height", "load", "wind", "wind direction"), before.map { it.name })
-        assertEquals(listOf("°", "°", "m", "m", "t", "m/s", "°"), before.map { it.unit })
-        assertEquals(spec.minBoomAngle to spec.maxBoomAngle, before[1].min to before[1].max)
-        assertEquals(spec.minRadius to spec.maxRadius, before[2].min to before[2].max)
+        assertEquals(listOf("slew", "travel", "boom angle", "radius", "hook height", "load", "wind", "wind direction"), before.map { it.name })
+        assertEquals(listOf("°", "m", "°", "m", "m", "t", "m/s", "°"), before.map { it.unit })
+        assertEquals(-spec.maxTravel to spec.maxTravel, before[1].min to before[1].max)
+        assertEquals(spec.minBoomAngle to spec.maxBoomAngle, before[2].min to before[2].max)
+        assertEquals(spec.minRadius to spec.maxRadius, before[3].min to before[3].max)
         scene.handleControl(SceneControlMessage.SetSceneControl("radius", 30.0), 0.0)
         assertEquals(spec.boomAngleFor(30.0), crane.luff.target, 1e-9)
         scene.handleControl(SceneControlMessage.SetSceneControl("boom angle", 70.0), 0.0)
@@ -70,7 +71,9 @@ class CrawlerCraneSceneTest {
         assertEquals(30.0, crane.slew.target)
         assertEquals(12.0, crane.hookHeightTarget)
         assertEquals(5.0, crane.loadTonnes)
-        assertTrue(!scene.setControl("load", -2.0) && !scene.setControl("slew", Double.NaN) && !scene.setControl("travel", 1.0))
+        scene.handleControl(SceneControlMessage.SetSceneControl("travel", 12.0), 0.0)
+        assertEquals(12.0, crane.travel.target)
+        assertTrue(!scene.setControl("load", -2.0) && !scene.setControl("slew", Double.NaN) && !scene.setControl("drive", 1.0))
         val frame = scene.frame(0.0)
         val slings = frame.connections.filter { it.first == crane.hookNode }
         assertEquals(4, slings.size)
