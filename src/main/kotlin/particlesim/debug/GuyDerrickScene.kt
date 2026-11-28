@@ -3,6 +3,7 @@ package particlesim.debug
 import particlesim.core.ParticleStore
 import particlesim.core.Vector3
 import particlesim.examples.GuyDerrick
+import particlesim.examples.StiffLegSpec
 import particlesim.examples.GuyDerrick.Part
 import particlesim.render.CameraPose
 import particlesim.render.Color
@@ -48,9 +49,19 @@ import particlesim.render.srgbToLinear
  * **Failure** (options: `failure`, a checkbox, off by default): off, the members just work
  * harder; on, they yield, buckle and tear (see [particlesim.physics.Truss]) - three times its
  * rated load brings it down. Torn members disappear.
+ *
+ * The guys sag under their own weight - deeper as they ease off - and the hoist rope and topping
+ * lift run down to their winches in the winch house: the hoist rope back along the boom to the
+ * foot, the topping lift down the mast.
+ *
+ * **Stiff-leg derrick** (`GuyDerrickScene(StiffLegSpec())`, the `stiffLegDerrick` scene): two
+ * rigid lattice legs, 90 degrees apart behind it, hold the top in place of the guys, anchored to
+ * sills on the ground; the boom swings through 260 degrees outside them (`slew` ±130). With
+ * stress colours the legs go red (tension) with the load in front of them and blue
+ * (compression) as it swings round beside one.
  */
-class GuyDerrickScene : DemoScene {
-    private val derrick = GuyDerrick()
+class GuyDerrickScene(stiffLegs: StiffLegSpec? = null) : DemoScene {
+    private val derrick = GuyDerrick(stiffLegs = stiffLegs)
     override val dt: Double = derrick.dt
     override val store: ParticleStore = derrick.store
     private val spec = derrick.spec
@@ -69,6 +80,7 @@ class GuyDerrickScene : DemoScene {
         val guy = ConnectionStyles.cable("guys", Color(0.25, 0.25, 0.27), radius = 0.03)
         val lift = ConnectionStyles.cable("topping lift", Color(0.2, 0.2, 0.22), radius = 0.04)
         val hoist = ConnectionStyles.cable("hoist rope", Color(0.2, 0.2, 0.22), radius = 0.03)
+        val leg = ConnectionStyles.paintedSteel("stiff legs", TowerCraneScene.CRANE_YELLOW, radius = 0.35)
         members.indices.associate { i ->
             members[i] to when (derrick.parts[i]) {
                 Part.MAST_CHORD, Part.MAST_TAPER -> mastChord
@@ -78,6 +90,7 @@ class GuyDerrickScene : DemoScene {
                 Part.GUY -> guy
                 Part.TOPPING_LIFT -> lift
                 Part.HOIST_ROPE -> hoist
+                Part.STIFF_LEG -> leg
             }
         }
     }
@@ -118,12 +131,19 @@ class GuyDerrickScene : DemoScene {
         loadBlock.max = Vector3(crate.length / 2, top, crate.width / 2)
     }
 
-    private val blocks = listOf(bullWheel, hookBlock, loadBlock)
+    private val blocks by lazy { listOf(bullWheel, hookBlock, loadBlock) + sills }
 
     private val base = FixedBox(store, Vector3(-1.5, -1.0, -1.5), Vector3(1.5, 0.05, 1.5), "base")
     private val anchorBlocks = derrick.anchors.mapIndexed { k, id ->
         val p = pos(id)
-        FixedBox(store, p + Vector3(-1.0, -1.5, -1.0), p + Vector3(1.0, 0.3, 1.0), "anchor ${k + 1}")
+        FixedBox(store, p + Vector3(-1.0, -1.5, -1.0), p + Vector3(1.0, 0.3, 1.0), if (stiffLegs == null) "anchor ${k + 1}" else "leg foot ${k + 1}")
+    }
+    /** A stiff-leg derrick's sills: timber-and-steel beams on the ground from the foot out to
+     * each leg's foot. */
+    private val sills = if (stiffLegs == null) emptyList() else derrick.anchors.mapIndexed { k, id ->
+        val out = pos(id)
+        val length = Vector3(out.x, 0.0, out.z).length()
+        MovingBlock(store, Vector3(0.0, 0.0, -0.4), Vector3(length, 0.6, 0.4), "sill ${k + 1}") { levelFrame(Vector3.ZERO, out) }
     }
     private val winchHouse = FixedBox(store, Vector3(-9.0, 0.0, 4.0), Vector3(-5.0, 3.0, 7.0), "winch house")
     private val ground = FixedBox(store, Vector3(-130.0, -0.2, -130.0), Vector3(130.0, 0.0, 130.0), "ground")
@@ -132,7 +152,8 @@ class GuyDerrickScene : DemoScene {
     private val hookMesh = craneMesh(hookBlock.surface, Color(0.9, 0.55, 0.1), 0.5)
     private val loadMesh = craneMesh(loadBlock.surface, Color(0.35, 0.22, 0.15), 0.85)
     private val baseMesh = craneMesh(base.surface, Color(0.6, 0.58, 0.54), 0.95)
-    private val anchorMeshes = anchorBlocks.map { craneMesh(it.surface, Color(0.6, 0.58, 0.54), 0.95) }
+    private val anchorMeshes = anchorBlocks.map { craneMesh(it.surface, Color(0.6, 0.58, 0.54), 0.95) } +
+        sills.map { craneMesh(it.surface, Color(0.45, 0.34, 0.24), 0.9) }
     private val winchMesh = craneMesh(winchHouse.surface, Color(0.55, 0.35, 0.25), 0.8)
     private val groundMesh = craneMesh(ground.surface, Color(0.42, 0.38, 0.3), 1.0)
 
@@ -182,12 +203,15 @@ class GuyDerrickScene : DemoScene {
         return true
     }
 
-    /** The operator's controls: each target, with where the derrick has got to. */
     /** The load moment indicator: rated load where it's working, and how much of it is on. */
     internal fun readouts(t: Double = 0.0): List<SceneReadout> = loadChartReadouts(derrick.ratedLoadTonnes(), derrick.hookLoadTonnes)
 
+    /** How far it swings either way: all the way round (and round again) under guys. */
+    private val swing = stiffLegs?.let { it.swingDegrees / 2 } ?: 360.0
+
+    /** The operator's controls: each target, with where the derrick has got to. */
     internal fun controls(t: Double = 0.0): List<SceneControl> = listOf(
-        SceneControl(SLEW, "°", -360.0, 360.0, derrick.slew.target, derrick.slewDegrees),
+        SceneControl(SLEW, "°", -swing, swing, derrick.slew.target, derrick.slewDegrees),
         SceneControl(BOOM_ANGLE, "°", spec.minBoomAngle, spec.maxBoomAngle, derrick.luff.target, derrick.boomAngle),
         SceneControl(RADIUS, "m", spec.minRadius, spec.maxRadius, derrick.radiusTarget, derrick.radius),
         SceneControl(HOOK_HEIGHT, "m", spec.minHookHeight, spec.tipHeight(spec.maxBoomAngle) - GuyDerrick.MIN_ROPE, derrick.hookHeightTarget, store.position(derrick.hookNode).y),

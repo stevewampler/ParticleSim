@@ -119,4 +119,25 @@ class GuyDerrickSceneTest {
         assertEquals(-90.0, atan2(tip.z, tip.x) * 180 / PI, 0.5)
         assertTrue(maxOf(tensions[1], tensions[2]) < minOf(tensions[5], tensions[6]), "in front ${tensions[1]}, ${tensions[2]}; behind ${tensions[5]}, ${tensions[6]}")
     }
+
+    @Test
+    fun `the stiff-leg derrick draws its legs and sills and swings only between its legs`() {
+        val legs = particlesim.examples.StiffLegSpec()
+        val scene = GuyDerrickScene(legs)
+        val derrick = scene.model
+        val frame = scene.frame(0.0)
+        val slew = frame.controls.single { it.name == GuyDerrickScene.SLEW }
+        assertEquals(-legs.swingDegrees / 2 to legs.swingDegrees / 2, slew.min to slew.max)
+        assertTrue("stiff legs" in frame.connectionStyles.values.map { it.name }.toSet())
+        assertTrue("guys" !in frame.connectionStyles.values.map { it.name }.toSet(), "no guys")
+        val meshes = frame.meshes.mapNotNull { it.surface.name }
+        assertTrue(meshes.containsAll(listOf("sill 1", "sill 2", "leg foot 1", "leg foot 2")), "$meshes")
+        scene.handleControl(SceneControlMessage.SetSceneControl(GuyDerrickScene.SLEW, 200.0), 0.0)
+        assertEquals(legs.swingDegrees / 2, derrick.slew.target, "clamped short of the legs")
+        // A sill runs from the mast's foot out to its leg's foot.
+        val sill = scene.store.let { store -> frame.meshes.single { it.surface.name == "sill 1" }.surface.triangles.flatMap { listOf(it.a, it.b, it.c) }.map { store.position(it) } }
+        val foot = scene.store.position(derrick.anchors[0])
+        assertTrue(sill.any { kotlin.math.hypot(it.x - foot.x, it.z - foot.z) < 0.5 }, "reaches the leg's foot")
+        assertTrue(sill.any { kotlin.math.hypot(it.x, it.z) < 0.5 }, "from the mast's foot")
+    }
 }

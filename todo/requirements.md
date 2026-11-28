@@ -317,7 +317,7 @@ targeted for visualization.
   stretch gives (`Σ falls × span` against its unstretched length, which the
   winch sets), so a span of `n` falls pulls with `n T` and the lead line's
   pull bears on the structure it runs down; it parts all at once. Added for the `towerCrane`, `luffingCrane`, `gantryCrane`,
-  `crawlerCrane` and `guyDerrick` scenes (§9.6).
+  `crawlerCrane`, `crawlerLuffingJib`, `guyDerrick` and `stiffLegDerrick` scenes (§9.6).
 - **Weighted attachment**: a stiff zero-length spring holding one particle
   at a weighted blend of others (weights summing to one), the reaction
   shared back by the same weights - so it couples without any net force or
@@ -333,7 +333,9 @@ targeted for visualization.
   particle with. Unlike a plane collider's resting contact (§12.5, §12.7),
   which projects the particle back and scales its velocity, it reports a
   reaction and holds a sideways load - what lets the `crawlerCrane` scene
-  (§9.6) stand on its pads, lift off one side and tip over.
+  (§9.6) stand on its pads, lift off one side and tip over. Moving every
+  sticking point along between steps is a crawler's tracks driving it: the
+  pads are dragged after them by friction, slipping past μN.
 - **Bull wheel**: a slewing drive that only twists - a torque toward a
   target angle (stiffness on the lag, damping on the rate) about a
   vertical axis, shared out over a group as forces tangential to it, so
@@ -441,7 +443,8 @@ run. It does not reform.
   lets a collapse spread), and tears past a rupture strain; wire rope snaps
   at its breaking force. Torn members carry nothing and aren't drawn. Turning
   failure off stops new failure without undoing what has happened. The
-  `towerCrane`, `luffingCrane`, `gantryCrane`, `crawlerCrane` and `guyDerrick` scenes' checkbox; the
+  `towerCrane`, `luffingCrane`, `gantryCrane`, `crawlerCrane`, `crawlerLuffingJib`, `guyDerrick` and
+  `stiffLegDerrick` scenes' checkbox; the
   elastic lattice (§7) has its own.
 - `[stretch]` Extending breakability to the custom forces in §5.3, or to
   constraints (§6) themselves (e.g. an anchor that gives way under enough

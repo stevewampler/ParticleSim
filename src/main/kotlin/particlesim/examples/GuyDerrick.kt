@@ -63,9 +63,10 @@ data class GuyDerrickSpec(
     val boomTipMass: Double = 600.0,
     val hookBlockMass: Double = 800.0,
     // Member cross-section areas, m^2.
-    val mastChordArea: Double = 25e-4,
+    // The mast carries the topping lift's and hoist rope's lead lines down to its foot as well.
+    val mastChordArea: Double = 30e-4,
     val mastWebArea: Double = 8e-4,
-    val mastTaperArea: Double = 30e-4,
+    val mastTaperArea: Double = 40e-4,
     val boomChordArea: Double = 25e-4,
     val boomWebArea: Double = 8e-4,
     val boomTipArea: Double = 30e-4,
@@ -97,6 +98,12 @@ data class GuyDerrickSpec(
     /** The bull wheel's grip, N·m per radian of lag, and its damping, N·m·s. */
     val bullWheelStiffness: Double = 2e8,
     val bullWheelDamping: Double = 5e6,
+    /** Each guy in this many lengths, its rope's weight at the joints between, so it sags. */
+    val guySegments: Int = 6,
+    /** 28 mm wire rope, kg/m. */
+    val guyMassPerMetre: Double = 3.2,
+    /** Where the hoist and topping-lift ropes end, on the winches' drums in the winch house. */
+    val winch: Vector3 = Vector3(-5.0, 1.5, 5.5),
 ) {
     val halfWidth: Double get() = mastWidth / 2
     val mastPanel: Double get() = (mastHeight - 2 * mastTaper) / mastPanels
@@ -146,6 +153,37 @@ data class GuyDerrickSpec(
 }
 
 /**
+ * A stiff-leg derrick's legs, replacing a [GuyDerrick]'s guys: two rigid legs from the top pin
+ * down to feet [footRadius] out on the ground, [spreadDegrees] apart in plan and centred behind
+ * the boom's slew zero. They hold the top in tension or compression, so it needs no guys all
+ * round - but the boom can't swing through them: it works over the [swingDegrees] outside them.
+ * Each leg is a square lattice ([width] across, [chordArea] a chord) modelled as one member of
+ * its four chords' steel, buckling as a column with the lattice's radius of gyration (half its
+ * width). The feet are anchored (the sills between them and the mast foot, ballasted against
+ * uplift, are drawn but carry nothing a fixed foot doesn't). Not from a data sheet: sized so the
+ * legs work at sensible stresses at the rated load anywhere in the swing.
+ */
+data class StiffLegSpec(
+    val footRadius: Double = 32.0,
+    val spreadDegrees: Double = 90.0,
+    /** The swing outside the legs, less the clearance either side. */
+    val swingDegrees: Double = 260.0,
+    val width: Double = 1.2,
+    val chordArea: Double = 25e-4,
+    val massPerMetre: Double = 160.0,
+) {
+    /** The legs' plan angles (degrees, measured as slew is: +x toward -z): behind the boom's
+     * slew zero, either side. */
+    val legAngles: List<Double> get() = listOf(180.0 - spreadDegrees / 2, 180.0 + spreadDegrees / 2)
+
+    /** Leg [k]'s foot, on the ground. */
+    fun foot(k: Int): Vector3 {
+        val a = legAngles[k] * PI / 180
+        return Vector3(footRadius * cos(a), 0.0, -footRadius * sin(a))
+    }
+}
+
+/**
  * A guy derrick ([spec]) as a pin-jointed steel [Truss] at real stiffness and real masses, moving
  * at real speed like the other cranes.
  *
@@ -162,6 +200,16 @@ data class GuyDerrickSpec(
  *   boom's angle, trimmed for stretch and sag as [LuffingCrane]'s luffing rope is.
  * - **Hook**: hangs from the boom tip on a tension-only hoist rope, held level while the boom
  *   luffs.
+ * - **Ropes to the winches** ([Truss.Reeving]): the hoist rope runs from the hook up four falls
+ *   to the boom tip, back down along the boom to a lead sheave at the mast's foot and out to its
+ *   winch; the topping lift from the boom tip up four falls to the top pin and down the mast to
+ *   the foot and its winch. The lead lines' pull adds to the boom's thrust and the mast's.
+ * - **Guys sag**: each is [GuyDerrickSpec.guySegments] lengths of rope with its weight at the
+ *   joints, so it hangs in a curve - deeper as it eases off, which is how a slack guy stops
+ *   holding.
+ *
+ * With [stiffLegs] ([StiffLegSpec]) it's a stiff-leg derrick instead: two rigid legs hold the top
+ * in place of the guys, and the swing is limited to the arc outside them.
  *
  * The derrick's classic property: the boom's thrust from a load at its tip doesn't depend on the
  * radius - the load, the topping lift and the boom make a triangle of forces similar to the one
@@ -182,6 +230,8 @@ class GuyDerrick(
     val settlingSeconds: Double = 4.0,
     val easeSeconds: Double = 2.0,
     val trimSeconds: Double = LuffingCrane.TRIM_SECONDS,
+    /** Stiff legs in place of the guys, or none. */
+    val stiffLegs: StiffLegSpec? = null,
 ) {
     val store = ParticleStore()
     val groups = Groups()
@@ -194,6 +244,12 @@ class GuyDerrick(
     }
 
     // ---- Nodes.
+
+    /** Half of each stiff leg's weight, carried at the top pin (the other half on its foot). */
+    private fun legsTopMass(): Double {
+        val legs = stiffLegs ?: return 0.0
+        return (0 until 2).sumOf { k -> legs.massPerMetre * (legs.foot(k) - Vector3(0.0, spec.mastHeight, 0.0)).length() / 2 }
+    }
 
     /** The mast's foot pin, on its base. */
     val foot: Int = node(Vector3.ZERO, 1.0, FOOT_GROUP, radius = null)
@@ -210,7 +266,7 @@ class GuyDerrick(
         }
     }
     /** The top pin, where the guys, the topping lift and the mast meet. */
-    val topPin: Int = node(Vector3(0.0, spec.mastHeight, 0.0), spec.spiderMass, DERRICK_GROUP)
+    val topPin: Int = node(Vector3(0.0, spec.mastHeight, 0.0), spec.spiderMass + legsTopMass(), DERRICK_GROUP)
     val boomFoot: List<Int> = listOf(mast[0][1], mast[0][2])
 
     private fun onBoom(degrees: Double, along: Double, up: Double, side: Double): Vector3 {
@@ -234,8 +290,25 @@ class GuyDerrick(
     private fun hookMass() = spec.hookBlockMass + 1000 * loadTonnes
     val hookNode: Int = node(Vector3(store.position(boomTip).x, hookHeight, 0.0), hookMass(), HOOK_GROUP, TowerCrane.HOOK_RADIUS)
 
-    /** The guys' anchors, fixed in the ground. */
-    val anchors: List<Int> = (0 until spec.guyCount).map { node(spec.anchor(it), 1.0, ANCHOR_GROUP, radius = null) }
+    /** The guys' anchors, fixed in the ground - or with [stiffLegs], the legs' feet. */
+    val anchors: List<Int> = if (stiffLegs == null) {
+        (0 until spec.guyCount).map { node(spec.anchor(it), 1.0, ANCHOR_GROUP, radius = null) }
+    } else {
+        (0 until 2).map { node(stiffLegs.foot(it), 1.0, ANCHOR_GROUP, radius = null) }
+    }
+
+    /** Each guy's joints between its lengths, top to bottom (none with [stiffLegs]). */
+    val guyJoints: List<List<Int>> = if (stiffLegs != null) emptyList() else anchors.map { a ->
+        val top = store.position(topPin)
+        val end = store.position(a)
+        val length = (end - top).length()
+        (1 until spec.guySegments).map { j ->
+            node(top + (end - top) * (j.toDouble() / spec.guySegments), spec.guyMassPerMetre * length / spec.guySegments, GUY_GROUP)
+        }
+    }
+
+    /** The winches' drums, where the hoist rope and topping lift end - fixed. */
+    val winch: Int = node(spec.winch, 1.0, WINCH_GROUP, radius = null)
 
     init {
         // Built at slew zero; swung to where it starts (positive turns +x toward -z).
@@ -251,21 +324,31 @@ class GuyDerrick(
     // ---- Members.
 
     /** What each member is part of, for colouring and drawing. */
-    enum class Part { MAST_CHORD, MAST_WEB, MAST_TAPER, BOOM_CHORD, BOOM_WEB, BOOM_TIP, GUY, TOPPING_LIFT, HOIST_ROPE }
+    enum class Part { MAST_CHORD, MAST_WEB, MAST_TAPER, BOOM_CHORD, BOOM_WEB, BOOM_TIP, GUY, TOPPING_LIFT, HOIST_ROPE, STIFF_LEG }
 
     private val memberList = ArrayList<Truss.Member>()
     private val partList = ArrayList<Part>()
-    private fun member(a: Int, b: Int, area: Double, part: Part): Int {
+    private fun member(a: Int, b: Int, area: Double, part: Part, falls: Int = 1): Int {
         val length = (store.position(b) - store.position(a)).length()
         memberList += when (part) {
             Part.GUY, Part.TOPPING_LIFT, Part.HOIST_ROPE -> Truss.Member(
                 a, b, area, WIRE_ROPE_MODULUS, tensionOnly = true, restLength = length, stiffnessDamping = TowerCrane.ROPE_DAMPING,
                 breakingForce = when (part) {
                     Part.GUY -> spec.guyBreakingForce
-                    Part.TOPPING_LIFT -> spec.toppingLiftBreakingForce
-                    else -> spec.hoistRopeBreakingForce
+                    Part.TOPPING_LIFT -> spec.toppingLiftBreakingForce * falls / spec.toppingLiftFalls
+                    else -> spec.hoistRopeBreakingForce * falls / spec.hoistRopeFalls
                 },
             )
+            Part.STIFF_LEG -> {
+                val legs = stiffLegs!!
+                Truss.Member(
+                    a, b, area, STEEL_YOUNGS_MODULUS,
+                    yieldStress = spec.yieldStress,
+                    // A lattice column: its chords' steel, the lattice's radius of gyration.
+                    bucklingStress = Truss.rankineBucklingStress(spec.yieldStress, STEEL_YOUNGS_MODULUS, length, legs.width / 2),
+                    ruptureStrain = spec.ruptureStrain,
+                )
+            }
             else -> Truss.Member(
                 a, b, area, STEEL_YOUNGS_MODULUS,
                 yieldStress = spec.yieldStress,
@@ -302,9 +385,21 @@ class GuyDerrick(
     val footTaper: List<Int>
     /** The six members from the boom's foot pins into its first cross-section. */
     val boomFootMembers: List<Int>
+    /** Each guy's top length, at the top pin - what it pulls the top with (none with
+     * [stiffLegs]). */
     val guys: List<Int>
+    /** Every length of every guy, top to bottom. */
+    val guyLengths: List<List<Int>>
+    /** The stiff legs, top pin to foot (none without [stiffLegs]). */
+    val legs: List<Int>
+    /** The topping lift's four falls, top pin to boom tip ([Truss.axialForce]: all four). */
     val toppingLift: Int
+    /** Its lead: down the mast from the top pin to the foot, and out to the winch. */
+    val toppingLead: List<Int>
+    /** The hoist rope's four falls, boom tip to hook. */
     val hoistRope: Int
+    /** Its lead: back along the boom from the tip to the foot, and out to the winch. */
+    val hoistLead: List<Int>
 
     init {
         // Mast: the foot's taper, its lowest square braced, box panels up, the top's taper.
@@ -330,18 +425,42 @@ class GuyDerrick(
         for (id in boom.last()) member(id, boomTip, spec.boomTipArea, Part.BOOM_TIP)
 
         // Their rest lengths are set every step (see updateCouplings).
-        guys = anchors.map { member(topPin, it, spec.guyArea, Part.GUY) }
-        toppingLift = member(topPin, boomTip, spec.toppingLiftArea, Part.TOPPING_LIFT)
-        hoistRope = member(boomTip, hookNode, spec.hoistRopeArea, Part.HOIST_ROPE)
+        guyLengths = if (stiffLegs != null) emptyList() else anchors.mapIndexed { k, a ->
+            val chain = listOf(topPin) + guyJoints[k] + a
+            chain.zipWithNext { x, y -> member(x, y, spec.guyArea, Part.GUY) }
+        }
+        guys = guyLengths.map { it.first() }
+        legs = if (stiffLegs == null) emptyList() else anchors.map { member(topPin, it, 4 * stiffLegs.chordArea, Part.STIFF_LEG) }
+        val liftFall = spec.toppingLiftArea / spec.toppingLiftFalls
+        toppingLift = member(topPin, boomTip, spec.toppingLiftArea, Part.TOPPING_LIFT, falls = spec.toppingLiftFalls)
+        toppingLead = listOf(member(topPin, foot, liftFall, Part.TOPPING_LIFT), member(foot, winch, liftFall, Part.TOPPING_LIFT))
+        val hoistFall = spec.hoistRopeArea / spec.hoistRopeFalls
+        hoistRope = member(boomTip, hookNode, spec.hoistRopeArea, Part.HOIST_ROPE, falls = spec.hoistRopeFalls)
+        hoistLead = listOf(member(boomTip, foot, hoistFall, Part.HOIST_ROPE), member(foot, winch, hoistFall, Part.HOIST_ROPE))
     }
 
     val parts: List<Part> = partList
-    val truss = Truss(store, memberList, stiffnessDamping = 3e-4, name = "steel")
-    private val guyLength = DoubleArray(guys.size) { truss.restLength(guys[it]) }
+    val truss = Truss(
+        store, memberList, stiffnessDamping = 3e-4, name = "steel",
+        reevings = listOf(
+            Truss.Reeving(listOf(toppingLift) + toppingLead, listOf(spec.toppingLiftFalls, 1, 1)),
+            Truss.Reeving(listOf(hoistRope) + hoistLead, listOf(spec.hoistRopeFalls, 1, 1)),
+        ),
+    )
+    /** The topping lift's and hoist rope's reevings in [truss]. */
+    val toppingReeving: Int = 0
+    val hoistReeving: Int = 1
+    private val guyLength: List<DoubleArray> = guyLengths.map { g -> DoubleArray(g.size) { truss.restLength(g[it]) } }
+    /** The leads' lengths that don't change: down the mast, and out to the winch. */
+    private val toppingLeadLength = toppingLead.sumOf { truss.restLength(it) }
+    private val winchLeadLength = truss.restLength(hoistLead[1])
 
     // ---- Drives and couplings.
 
-    val slew = Drive(slewDegrees, spec.slewSpeedDegrees, spec.slewAccelerationDegrees)
+    /** The swing, degrees: all the way round under guys; with stiff legs, only the arc outside
+     * them. */
+    val slew = if (stiffLegs == null) Drive(slewDegrees, spec.slewSpeedDegrees, spec.slewAccelerationDegrees)
+    else Drive(slewDegrees, spec.slewSpeedDegrees, spec.slewAccelerationDegrees, -stiffLegs.swingDegrees / 2, stiffLegs.swingDegrees / 2)
     /** The boom angle the topping lift is driving to, degrees. */
     val luff = Drive(boomAngle.coerceIn(spec.minBoomAngle, spec.maxBoomAngle), spec.luffSpeedDegrees, spec.luffAccelerationDegrees, spec.minBoomAngle, spec.maxBoomAngle)
     /** The hook's radius the boom is luffing to: [luff]'s target, as a radius. */
@@ -350,8 +469,9 @@ class GuyDerrick(
         set(value) { luff.target = spec.boomAngleFor(value) }
     var hookHeightTarget: Double = hookHeight
         set(value) { field = value.coerceIn(spec.minHookHeight, spec.tipHeight(spec.maxBoomAngle) - MIN_ROPE) }
+    /** The hook's hang below the boom tip: what the hoist controls. */
     private val hoist = Drive(truss.restLength(hoistRope), spec.hoistSpeed, spec.hoistAcceleration, MIN_ROPE, spec.tipHeight(spec.maxBoomAngle) - spec.minHookHeight)
-    private val hoistRopeStiffness = WIRE_ROPE_MODULUS * spec.hoistRopeArea
+    private val hoistFallStiffness = WIRE_ROPE_MODULUS * spec.hoistRopeArea / spec.hoistRopeFalls
 
     /** How much shorter than a straight boom's geometry the topping lift is hauled in, learnt
      * from the angle the boom actually sits at (see [LuffingCrane.luffTrim]). */
@@ -366,11 +486,13 @@ class GuyDerrick(
         BULL_WHEEL_GROUP, groups, store, spec.bullWheelStiffness, spec.bullWheelDamping, startDegrees = slewDegrees,
         target = { slew.position }, targetRate = { slew.velocity },
     )
-    val structuralDamping = SlewFrameDamping(DERRICK_GROUP, ANCHOR_GROUP, groups, { slewRate }, TowerCrane.SETTLING_DAMPING)
+    /** The guys' sag swings and whips: damped with the rest (the guys standing still). */
+    private val stillGroup = if (stiffLegs == null) GUY_GROUP else ANCHOR_GROUP
+    val structuralDamping = SlewFrameDamping(DERRICK_GROUP, stillGroup, groups, { slewRate }, TowerCrane.SETTLING_DAMPING)
     /** Damping on the hook while the derrick settles, gone once it's ready. Unnamed: there's
      * nothing to edit in it. */
     val hookSettling = SlewFrameDamping(HOOK_GROUP, ANCHOR_GROUP, groups, { 0.0 }, TowerCrane.SETTLING_DAMPING, name = null)
-    val gravity = RampedGravity(listOf(DERRICK_GROUP, HOOK_GROUP), groups, rampSeconds)
+    val gravity = RampedGravity(listOf(DERRICK_GROUP, HOOK_GROUP) + (if (stiffLegs == null) listOf(GUY_GROUP) else emptyList()), groups, rampSeconds)
 
     /** The crate a load comes in - the scene draws it, the wind pushes on it. */
     val loadCrate = LoadCrate(3.0, 1.5, 2.0)
@@ -382,8 +504,10 @@ class GuyDerrick(
         DoubleArray(truss.size) { i ->
             when (parts[i]) {
                 Part.GUY -> CraneWind.ropeDragWidth(spec.guyArea, 1)
-                Part.TOPPING_LIFT -> CraneWind.ropeDragWidth(spec.toppingLiftArea, spec.toppingLiftFalls)
-                Part.HOIST_ROPE -> CraneWind.ropeDragWidth(spec.hoistRopeArea, spec.hoistRopeFalls)
+                Part.TOPPING_LIFT -> CraneWind.ropeDragWidth(memberList[i].area, if (i == toppingLift) spec.toppingLiftFalls else 1)
+                Part.HOIST_ROPE -> CraneWind.ropeDragWidth(memberList[i].area, if (i == hoistRope) spec.hoistRopeFalls else 1)
+                // A lattice leg: its four chords.
+                Part.STIFF_LEG -> 4 * CraneWind.tubeDragWidth(memberList[i].area / 4)
                 else -> CraneWind.tubeDragWidth(memberList[i].area)
             }
         },
@@ -400,13 +524,14 @@ class GuyDerrick(
 
     /** The ground, for whatever falls once something has failed. */
     val collisions = CollisionSystem(
-        listOf(DERRICK_GROUP, HOOK_GROUP).map { group ->
+        (listOf(DERRICK_GROUP, HOOK_GROUP) + (if (stiffLegs == null) listOf(GUY_GROUP) else emptyList())).map { group ->
             ParticleColliderRule(group, PlaneCollider(VectorExpr.of(Vector3.ZERO), Vector3(0.0, 1.0, 0.0), name = "ground"), restitution = 0.0, staticFriction = 0.6, kineticFriction = 0.5)
         },
     )
     val constraints: List<Constraint> = listOf(
         FixedPosition.atCurrentPositions(FOOT_GROUP, store, groups, name = "foot pin"),
-        FixedPosition.atCurrentPositions(ANCHOR_GROUP, store, groups, name = "guy anchors"),
+        FixedPosition.atCurrentPositions(ANCHOR_GROUP, store, groups, name = if (stiffLegs == null) "guy anchors" else "leg feet"),
+        FixedPosition.atCurrentPositions(WINCH_GROUP, store, groups, name = "winches"),
     )
 
     private val integrator = Integrator()
@@ -437,6 +562,13 @@ class GuyDerrick(
     /** What the foot pin pushes the mast up with: its taper legs' thrust, together. */
     val footThrust: Vector3 get() = footTaper.fold(Vector3.ZERO) { s, m -> s - memberPull(m, foot) }
 
+    /** What the stiff legs pull the top pin with, together (zero with guys). */
+    val legForce: Vector3 get() = legs.fold(Vector3.ZERO) { s, m -> s + memberPull(m, topPin) }
+
+    /** What the lead lines down to the foot - the topping lift's down the mast, the hoist rope's
+     * back along the boom - pull the derrick with, together: toward the foot. */
+    val leadPull: Vector3 get() = memberPull(toppingLead[0], topPin) + memberPull(hoistLead[0], boomTip)
+
     /** What the boom pushes on its foot pins with, together. */
     val boomThrust: Vector3 get() = boomFootMembers.fold(Vector3.ZERO) { s, m ->
         val member = truss.members[m]
@@ -458,9 +590,13 @@ class GuyDerrick(
     private fun updateCouplings(t: Double) {
         // The guys' pretension comes on with gravity, so the mast isn't struck by it.
         val pre = spec.guyPretension * gravity.factor(t) / (WIRE_ROPE_MODULUS * spec.guyArea)
-        for ((k, g) in guys.withIndex()) truss.setRestLength(g, guyLength[k] / (1 + pre))
-        truss.setRestLength(toppingLift, maxOf(MIN_ROPE, spec.toppingLiftLength(luff.position) - luffTrim))
-        truss.setRestLength(hoistRope, hoist.position / (1 + store.mass(hookNode) * STANDARD_GRAVITY * gravity.factor(t) / hoistRopeStiffness))
+        for ((k, g) in guyLengths.withIndex()) for ((j, m) in g.withIndex()) truss.setRestLength(m, guyLength[k][j] / (1 + pre))
+        truss.setReevedRestLength(toppingReeving, spec.toppingLiftFalls * maxOf(MIN_ROPE, spec.toppingLiftLength(luff.position) - luffTrim) + toppingLeadLength)
+        // The rope that hangs the hook's weight - at gravity's current ramp - at the hoist's hang,
+        // its lead back along a straight boom at the luffing drive's angle and out to the winch.
+        val hoistLength = spec.hoistRopeFalls * hoist.position + hypot(spec.tipRadius(luff.position), spec.tipHeight(luff.position)) + winchLeadLength
+        val perFall = store.mass(hookNode) * STANDARD_GRAVITY * gravity.factor(t) / spec.hoistRopeFalls
+        truss.setReevedRestLength(hoistReeving, hoistLength / (1 + perFall / hoistFallStiffness))
     }
 
     /** One step of [dt] from time [t]: the drives move toward their targets, then the physics. */
@@ -513,6 +649,8 @@ class GuyDerrick(
         const val BULL_WHEEL_GROUP = "bull wheel"
         const val FOOT_GROUP = "foot pin"
         const val ANCHOR_GROUP = "guy anchors"
+        const val GUY_GROUP = "guys"
+        const val WINCH_GROUP = "winches"
         const val HOOK_GROUP = "hook"
         const val MIN_ROPE = 1.0
     }

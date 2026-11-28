@@ -64,6 +64,7 @@ fun main(args: Array<String>) {
         "crawlerCrane" to { CrawlerCraneScene() },
         "crawlerLuffingJib" to { CrawlerCraneScene(particlesim.examples.CrawlerJibSpec()) },
         "guyDerrick" to { GuyDerrickScene() },
+        "stiffLegDerrick" to { GuyDerrickScene(particlesim.examples.StiffLegSpec()) },
     )
     val requestedScene = args.getOrNull(0)
     if (requestedScene != null && requestedScene !in factories) {

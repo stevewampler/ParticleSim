@@ -91,21 +91,25 @@ class GuyDerrickTest {
         for ((slew, tonnes) in listOf(0.0 to 0.0, 0.0 to 20.0, 60.0 to 12.0)) {
             val d = GuyDerrick(slewDegrees = slew, boomAngle = 30.0, hookHeight = 5.0, loadTonnes = tonnes)
             val weighed = d.groups.membersOf(GuyDerrick.DERRICK_GROUP) + d.groups.membersOf(GuyDerrick.HOOK_GROUP)
-            val (gravityMoment, guys, top, foot, weight) = averaged(d, settled(d)) {
+            val sampled = averaged(d, settled(d)) {
                 var m = Vector3.ZERO; var w = Vector3.ZERO
                 for (id in weighed) {
                     val f = Vector3(0.0, -d.store.mass(id) * STANDARD_GRAVITY, 0.0)
                     m += d.store.position(id).cross(f); w += f
                 }
-                listOf(m, d.guyForce, d.store.position(d.topPin), d.footThrust, w)
+                listOf(m, d.guyForce, d.store.position(d.topPin), d.footThrust, w, d.leadPull)
             }
+            val (gravityMoment, guys, top, foot, weight) = sampled
+            val leads = sampled[5]
+            // The lead lines run down to the foot pin itself, so they have no moment about it.
             val guyMoment = top.cross(guys)
             val horizontal = { v: Vector3 -> hypot(v.x, v.z) }
             val residual = gravityMoment + guyMoment
             assertTrue(horizontal(residual) < 0.01 * horizontal(gravityMoment), "slew $slew, $tonnes t: moments ${gravityMoment} and $guyMoment")
-            val balance = foot + guys + weight
-            assertTrue(balance.length() < 0.005 * foot.length(), "slew $slew, $tonnes t: forces foot $foot guys $guys weight $weight")
-            assertTrue(foot.y > -weight.y, "the guys pull the mast down onto its foot too")
+            val balance = foot + guys + weight + leads
+            assertTrue(balance.length() < 0.005 * foot.length(), "slew $slew, $tonnes t: forces foot $foot guys $guys weight $weight leads $leads")
+            assertTrue(foot.y > -weight.y - leads.y, "the guys pull the mast down onto its foot too")
+            assertTrue(leads.y < 0.0, "and so do the ropes' lead lines: $leads")
         }
     }
 
@@ -124,16 +128,19 @@ class GuyDerrickTest {
             val empty = measure(0.0)
             val loaded = measure(20.0)
             val dw = 20e3 * STANDARD_GRAVITY
-            // At the tip: the extra load (down), the extra topping-lift pull (toward the top pin)
+            // At the tip: the extra load (down), the hoist rope's lead pulling a quarter of it
+            // back toward the foot (four falls), the extra topping-lift pull (toward the top pin)
             // and the boom's extra thrust (out along it from its pins) balance.
             val (_, pins, tip, top) = loaded
             val boom = (tip - pins).normalized()
             val lift = (top - tip).normalized()
-            // Solve dw*(0,-1) + T*lift + C*boom = 0 in the boom's vertical plane.
+            val toFoot = (Vector3.ZERO - tip).normalized()
+            // Solve dw*(0,-1) + dw/4*toFoot + T*lift + C*boom = 0 in the boom's vertical plane.
             val bh = hypot(boom.x, boom.z); val lh = -hypot(lift.x, lift.z)
+            val px = -hypot(toFoot.x, toFoot.z) * dw / 4; val py = -dw + toFoot.y * dw / 4
             val det = lh * boom.y - lift.y * bh
-            val c = (lh * dw) / det
-            val t = -(bh * dw) / det
+            val c = (lift.y * px - lh * py) / det
+            val t = (bh * py - boom.y * px) / det
             val thrust = loaded[0] - empty[0]
             assertEquals(c, thrust.length(), 0.03 * c, "boom at $angle: thrust")
             assertTrue(thrust.normalized().dot(boom * -1.0) > 0.999, "along the boom, onto its pins")
@@ -209,6 +216,109 @@ class GuyDerrickTest {
     }
 
     @Test
+    fun `the hoist rope and topping lift run down to the winch, one tension in their falls and leads`() {
+        val d = GuyDerrick(boomAngle = 35.0, hookHeight = 5.0, loadTonnes = 10.0)
+        val t = settled(d)
+        val truss = d.truss
+        val store = d.store
+        for ((reeving, falls, lead, fallsMember) in listOf(
+            listOf(d.hoistReeving, d.spec.hoistRopeFalls, d.hoistLead, d.hoistRope),
+            listOf(d.toppingReeving, d.spec.toppingLiftFalls, d.toppingLead, d.toppingLift),
+        )) {
+            @Suppress("UNCHECKED_CAST") lead as List<Int>
+            val tension = truss.reevedTension(store, reeving as Int)
+            assertTrue(tension > 10e3, "taut: $tension N")
+            assertEquals((falls as Int) * tension, truss.axialForce(store, fallsMember as Int), 1e-6 * tension)
+            for (m in lead) assertEquals(tension, truss.axialForce(store, m), 1e-6 * tension, "the lead: one part")
+            assertEquals(d.foot, truss.members[lead[0]].b, "down to the foot")
+            assertEquals(d.winch, truss.members[lead[1]].b, "and out to the winch")
+        }
+        // The hook hangs by four falls: each carries a quarter of its weight.
+        assertEquals(store.mass(d.hookNode) * STANDARD_GRAVITY / 4, truss.reevedTension(store, d.hoistReeving), 0.03 * store.mass(d.hookNode) * STANDARD_GRAVITY / 4)
+        assertEquals(35.0, d.boomAngle, 0.3, "the trim still lands the boom on its angle")
+        assertEquals(5.0, store.position(d.hookNode).y, 0.2, "and the hook at its height")
+        runUntil(d, t, t + 1.0)
+    }
+
+    @Test
+    fun `each guy sags under its own weight as a hanging rope does, deeper as it eases off`() {
+        val spec = GuyDerrickSpec()
+        val d = GuyDerrick(spec, boomAngle = spec.minBoomAngle, hookHeight = 5.0, loadTonnes = spec.maxLoadTonnes)
+        val store = d.store
+        // Each guy's mid-span sag below its chord, and its horizontal pull (from its top length's
+        // tension and slope), averaged - the guys swing a little on their sag.
+        val sampled = averaged(d, settled(d), seconds = 6.0) {
+            d.guyJoints.indices.map { k ->
+                val top = store.position(d.topPin); val anchor = store.position(d.anchors[k])
+                val mid = store.position(d.guyJoints[k][spec.guySegments / 2 - 1])
+                val first = store.position(d.guyJoints[k][0]) - top
+                // How far along the span (horizontally) the middle joint is, and how far below
+                // the chord there.
+                val f = hypot(mid.x - top.x, mid.z - top.z) / hypot(anchor.x - top.x, anchor.z - top.z)
+                Vector3(top.y + f * (anchor.y - top.y) - mid.y, d.truss.axialForce(store, d.guys[k]) * hypot(first.x, first.z) / first.length(), f)
+            }
+        }
+        for ((k, v) in sampled.withIndex()) {
+            val (sag, h, f) = Triple(v.x, v.y, v.z)
+            // Its weight w per metre over its length L_c, spread over the horizontal span L_h:
+            // a hanging rope sags w L_c L_h / 8 H at mid-span (its weight lumped at the joints
+            // too), 4 f (1 - f) of that a fraction f along.
+            val chord = store.position(d.anchors[k]) - Vector3(0.0, spec.mastHeight, 0.0)
+            val expected = 4 * f * (1 - f) * spec.guyMassPerMetre * STANDARD_GRAVITY * chord.length() * hypot(chord.x, chord.z) / (8 * h)
+            assertEquals(expected, sag, 0.05 * expected, "guy $k at ${h / 1e3} kN, $f along")
+        }
+        // Guy 0 is in front of the boom (eased), guy 4 behind it (taut).
+        assertTrue(sampled[0].x > 2 * sampled[4].x, "the eased guy hangs lower: ${sampled[0].x} m against ${sampled[4].x} m")
+    }
+
+    @Test
+    fun `a stiff-leg derrick swings only between its legs, which hold the top against the moment about the foot`() {
+        val legs = StiffLegSpec()
+        val d = GuyDerrick(boomAngle = 25.0, hookHeight = 5.0, loadTonnes = 20.0, stiffLegs = legs)
+        assertTrue(d.guys.isEmpty() && d.guyJoints.isEmpty() && d.legs.size == 2)
+        d.slew.target = 500.0
+        assertEquals(legs.swingDegrees / 2, d.slew.target)
+        d.slew.target = -500.0
+        assertEquals(-legs.swingDegrees / 2, d.slew.target)
+        d.slew.target = 0.0
+        // The legs' feet behind the boom's slew zero, either side.
+        for ((k, a) in d.anchors.withIndex()) {
+            val p = d.store.position(a)
+            assertTrue(p.x < 0.0, "behind")
+            assertEquals(legs.footRadius, hypot(p.x, p.z), 1e-9)
+            assertEquals(if (k == 0) -1.0 else 1.0, kotlin.math.sign(p.z), "one either side")
+        }
+        val weighed = d.groups.membersOf(GuyDerrick.DERRICK_GROUP) + d.groups.membersOf(GuyDerrick.HOOK_GROUP)
+        val sampled = averaged(d, settled(d)) {
+            var m = Vector3.ZERO
+            for (id in weighed) m += d.store.position(id).cross(Vector3(0.0, -d.store.mass(id) * STANDARD_GRAVITY, 0.0))
+            listOf(m, d.legForce, d.store.position(d.topPin))
+        }
+        val (gravityMoment, legForce, top) = sampled
+        val residual = gravityMoment + top.cross(legForce)
+        assertTrue(hypot(residual.x, residual.z) < 0.01 * hypot(gravityMoment.x, gravityMoment.z), "moments $gravityMoment against ${top.cross(legForce)}")
+        // The load in front pulls the top forward: both legs in tension, equally.
+        val f = d.legs.map { d.truss.axialForce(d.store, it) }
+        assertTrue(f.all { it > 50e3 }, "both pulling: $f")
+        assertEquals(f[0], f[1], 0.02 * f[0])
+    }
+
+    @Test
+    fun `swung beside a leg, the stiff-leg derrick puts it in compression and holds its rated load anywhere in the swing`() {
+        val legs = StiffLegSpec()
+        for (slew in listOf(0.0, 90.0, legs.swingDegrees / 2)) {
+            val d = GuyDerrick(slewDegrees = slew, boomAngle = 20.0, hookHeight = 5.0, stiffLegs = legs)
+            val t = settled(d)
+            d.loadTonnes = d.ratedLoadTonnes()
+            runUntil(d, t, t + 10.0)
+            val worst = (0 until d.truss.size).maxBy { d.truss.utilisation(d.store, it) }
+            assertTrue(d.truss.utilisation(d.store, worst) < 0.7, "slew $slew: ${d.parts[worst]} at ${d.truss.utilisation(d.store, worst)}")
+            val f = d.legs.map { d.truss.axialForce(d.store, it) }
+            if (slew > 45.0) assertTrue(f.min() < -50e3, "slew $slew: a leg pushing: $f")
+        }
+    }
+
+    @Test
     fun `with failure on it holds its rated load, and three times it brings it down`() {
         val spec = GuyDerrickSpec()
         val d = GuyDerrick(spec, boomAngle = spec.minBoomAngle, hookHeight = 5.0)
@@ -222,7 +332,8 @@ class GuyDerrickTest {
         val t2 = settled(over)
         val tipBefore = over.store.position(over.boomTip).y
         over.loadTonnes = 3 * over.ratedLoadTonnes()
-        runUntil(over, t2, t2 + 15.0)
+        // 60 t takes 15 s to come on; the mast, carrying the ropes' leads too, goes near the end.
+        runUntil(over, t2, t2 + 25.0)
         val failed = (0 until over.truss.size).filter { over.truss.hasBuckled(it) || over.truss.isTorn(it) }
         println("three times the rated load: ${failed.map { over.parts[it] }.distinct()} failed; tip at ${over.store.position(over.boomTip)}")
         assertTrue(failed.isNotEmpty(), "something gives")

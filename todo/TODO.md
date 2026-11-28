@@ -6893,9 +6893,48 @@ load. Full `./gradlew test -q` suite green throughout.
       angle, radius, hook height, load (to 60 t) and the wind. Scene tested,
       including 20 t swung 90° easing the guys in front and loading those
       behind.
-- [ ] Possible next steps: a stiff-leg derrick (two stiff legs instead of
-      guys, a 270° swing), the hoist and topping-lift ropes reeved down the
-      mast to winches (adding their pull to the mast and boom), guy sag.
+- [x] **Ropes reeved to the winches** (branch `crane-next`, 2026-11-28): the
+      hoist rope runs from the hook up four falls to the boom tip, back along
+      the boom to a lead sheave at the foot and out to the winch house; the
+      topping lift from the tip up four falls to the top pin, down the mast to
+      the foot and out (two `Truss.Reeving`s). The leads' pull adds about a
+      quarter of the load to the boom's thrust and bears the mast down onto
+      its foot (`leadPull`). Mast chords 25 -> 30 cm², foot and top tapers
+      30 -> 40 cm² for it; at three times the rated load the mast now goes
+      (after the 60 t has had its 15 s to come on). Tested: one tension in
+      falls and leads, the hook's weight a quarter a fall, the triangle of
+      forces at the tip with the hoist lead in it, the force balance at the
+      foot with the leads.
+- [x] **Guy sag**: each guy six lengths of 28 mm rope (3.2 kg/m) with its
+      weight at the joints, damped with the structure. ~0.3 m mid-span taut,
+      ~1.3 m eased in front of a full load. Tested: every guy's sag against
+      a hanging rope's `w L_c L_h / 8 H` (`4 f (1 - f)` of it at the middle
+      joint's place along the span), within 5%; the eased one twice the
+      taut one's.
+- [x] **Stiff-leg derrick** (`StiffLegSpec`, the `stiffLegDerrick` scene -
+      the same `GuyDerrick` with legs instead of guys): two lattice legs (one
+      member each, four 25 cm² chords' steel, buckling with a 1.2 m
+      lattice's radius of gyration) from the top pin to anchored feet 32 m
+      out, 90° apart behind it, on drawn sills; the swing limited to ±130°
+      outside them. Same ropes and winches. Tested: the swing clamped, the
+      legs holding the top against the moment about the foot (1%), both in
+      tension with the load in front, one pushing with it swung beside; the
+      rated load within 0.7 of strength at 0°, 90° and 130°. Scene tested.
+
+## Load-chart readouts (§9.6, branch `crane-next`, 2026-11-28)
+- [x] **`SceneReadout`** (`particlesim.render`): a number a scene reports
+      but can't be set - name, unit, value, an optional fraction drawn as a
+      bar (green, amber from 90%, red over 100%, the row too) and a note -
+      sent after the puffs, shown in a "readouts" section. Round-trip tested;
+      checked in the GPU browser.
+- [x] **Every crane shows its load chart**: `rated load` where it's working
+      and `load moment` (the hook's actual load, as it comes on, as a % of
+      it). Tower and luffing: `LoadChart`, flat to the maximum load's radius
+      then a constant-moment curve to the tip load (a modelling choice, not
+      a data sheet; component-tested). Gantry and derricks: their one rating.
+      Crawler: 75% of the tipping load as it stands (the luffing jib's
+      structural chart too). The luffing crane's limiter says where it
+      stopped luffing out. Tested per crane.
 
 ## Docs (ongoing, not a phase)
 - [ ] Keep `todo/requirements.md` current as design decisions change
