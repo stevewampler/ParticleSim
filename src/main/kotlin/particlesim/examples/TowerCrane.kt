@@ -76,10 +76,17 @@ data class TowerCraneSpec(
     val hookBlockMass: Double = 400.0,
     // Member cross-section areas, m^2.
     val mastChordArea: Double = 60e-4,
-    val mastWebArea: Double = 25e-4,
+    val mastWebArea: Double = 40e-4,
+    /** Each mast face braced with crossed diagonals (an X a panel) rather than one zigzagging
+     * diagonal. A modelling choice, made for the mast's twist: with one 25 cm² diagonal a face
+     * the top twisted with a 10 s period, twice its 5 s sway; crossed 40 cm² diagonals bring
+     * the twist to ~5.4 s against a ~4.5 s sway, about the 1.1 ratio of the one published
+     * tower crane's modes found (torsion 0.376 Hz, sway 0.423-0.434 Hz: Mech. Sci. 16, 907,
+     * 2025 - its mast height and jib length unstated). */
+    val mastCrossBraced: Boolean = true,
     val turntableArea: Double = 60e-4,
     val jibTopChordArea: Double = 40e-4,
-    val jibBottomChordArea: Double = 30e-4,
+    val jibBottomChordArea: Double = 34e-4,
     val jibWebArea: Double = 14e-4,
     val counterJibChordArea: Double = 60e-4,
     val counterJibWebArea: Double = 20e-4,
@@ -264,8 +271,8 @@ class SlewFrameDamping(
  * masses, so it moves at real speed: the load swings with a pendulum's period, the jib whips when
  * a slew stops.
  *
- * - **Mast**: a square lattice tower, four chords, braced on every face and in plan at every
- *   level, its base fixed to the foundation.
+ * - **Mast**: a square lattice tower, four chords, X-braced on every face and braced in plan at
+ *   every level, its base fixed to the foundation.
  * - **Slewing ring**: the turntable (a braced box) sits on the mast top, each of its four lower
  *   corners held by a [WeightedAttachment] at its position rotated by the slew angle within the
  *   mast-top square. That carries the jib's overturning moment down into the mast's chords as a
@@ -290,7 +297,7 @@ class TowerCrane(
     hookHeight: Double = 20.0,
     loadTonnes: Double = 0.0,
     val rampSeconds: Double = 3.0,
-    /** How long the heavy damping holds after the ramp - the mast's first sway takes ~7 s. */
+    /** How long the heavy damping holds after the ramp - the mast's first sway takes ~4.5 s. */
     val settlingSeconds: Double = 4.0,
     val easeSeconds: Double = 2.0,
 ) {
@@ -395,8 +402,9 @@ class TowerCrane(
     val rope: Int
 
     init {
-        // Mast: chords, a diagonal on every face (alternating), and horizontals plus both plan
-        // diagonals at every level - a square tube is a mechanism without plan bracing.
+        // Mast: chords, crossed diagonals on every face (or one, alternating), and horizontals
+        // plus both plan diagonals at every level - a square tube is a mechanism without plan
+        // bracing.
         val baseChords = ArrayList<Int>()
         for (level in 0 until spec.mastPanels) {
             val lo = mast[level]; val hi = mast[level + 1]
@@ -404,7 +412,9 @@ class TowerCrane(
                 val chord = member(lo[c], hi[c], spec.mastChordArea, Part.MAST_CHORD)
                 if (level == 0) baseChords += chord
                 val n = (c + 1) % 4
-                if ((level + c) % 2 == 0) member(lo[c], hi[n], spec.mastWebArea, Part.MAST_WEB) else member(lo[n], hi[c], spec.mastWebArea, Part.MAST_WEB)
+                if (spec.mastCrossBraced) {
+                    member(lo[c], hi[n], spec.mastWebArea, Part.MAST_WEB); member(lo[n], hi[c], spec.mastWebArea, Part.MAST_WEB)
+                } else if ((level + c) % 2 == 0) member(lo[c], hi[n], spec.mastWebArea, Part.MAST_WEB) else member(lo[n], hi[c], spec.mastWebArea, Part.MAST_WEB)
                 member(hi[c], hi[n], spec.mastWebArea, Part.MAST_WEB)
             }
             member(hi[0], hi[2], spec.mastWebArea, Part.MAST_WEB)
@@ -625,9 +635,10 @@ class TowerCrane(
          * on 20 m of rope. */
         const val ROPE_DAMPING = 0.012
         const val TROLLEY_HEIGHT_SMOOTHING = 3.0
-        /** 1/s: about critical for the mast's first sway (a 7 s period) while it settles. */
+        /** 1/s: about two-thirds of critical for the mast's first sway (a ~4.5 s period) while
+         * it settles. */
         const val SETTLING_DAMPING = 1.8
-        /** 1/s: about 6% of critical for the mast's first sway, 2-3% for the jib's modes. */
+        /** 1/s: about 4% of critical for the mast's first sway, less for the faster modes. */
         const val OPERATING_DAMPING = 0.12
     }
 }

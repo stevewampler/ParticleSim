@@ -6616,18 +6616,26 @@ load. Full `./gradlew test -q` suite green throughout.
 - [x] **Scene panel scrolls and its sections collapse** (Lightroom-style:
       click a heading; alt-click opens only that one; remembered in
       localStorage; all open by default). Checked in headless Chromium.
-- [ ] Possible next steps:
-      - mast torsion is soft (a ~10 s twisting period with realistic 15 cm²
-        diagonals, so a stopped slew whips the jib tip a metre or two); worth
-        checking against a real crane's figures;
-      - jog controls (hold to slew/move/hoist) rather than typed targets -
-        needs a viewer control type; a scripted lift cycle as a demo option;
-      - picking up and setting down loads (ground contact, slack rope);
-      - a load-chart readout and overload warning (moment limiter);
-      - weathervaning with the slew brake off (wind itself is done - see
-        "Wind on the cranes");
-      - tipping over (the foundation is fixed; real cranes can also topple
-        their base ballast).
+- [x] **Mast twist** (branch `crane-next`, 2026-11-28): the top twisted with a
+      10 s period against a 5 s sway. The one published tower crane's modes
+      found (Mech. Sci. 16, 907, 2025: torsion 0.376 Hz, sway 0.423-0.434 Hz;
+      its mast height and jib length unstated) put torsion only ~1.1 times
+      the sway period. The mast's faces are now X-braced with 40 cm²
+      diagonals (`mastCrossBraced`, a modelling choice): twist ~5.4 s, sway
+      ~4.5 s. The jib's bottom chords went 30 -> 34 cm², since the root
+      chord now takes more of a crosswind at the tip load (0.86 -> 0.74 of
+      capacity). Tested: the twist/sway ratio, and that single diagonals
+      give twice it.
+      - Not fixed by this: the jib tip still swings ~1.2 m either side after
+        a stopped slew. That's mostly the jib bending sideways and the drive's
+        stop, not the mast - stiffening the mast further made it slightly
+        worse.
+- [x] **Load-chart readout** - see "Load-chart readouts" below.
+- **Considered done** (2026-11-28): the rest are struck.
+- [ ] ~~Jog controls; a scripted lift cycle~~ **[STRUCK, 2026-11-28]**
+- [ ] ~~Picking up and setting down loads~~ **[STRUCK, 2026-11-28]**
+- [ ] ~~Weathervaning with the slew brake off~~ **[STRUCK, 2026-11-28]**
+- [ ] ~~Tipping over~~ **[STRUCK, 2026-11-28]**
 
 ## Luffing-jib crane (`luffingCrane`, branch `luffing-crane`)
 - [x] **`LuffingCrane` model** (`particlesim.examples`): a 12 t luffer with a
@@ -6715,9 +6723,10 @@ load. Full `./gradlew test -q` suite green throughout.
 - [x] **`gantryCrane` scene**: steel coloured by stress or paint, failure
       checkbox, trolley/cab/hook/load/bogie blocks, rails; controls travel,
       trolley, hook height and load (to 120 t). Scene tested.
-- [ ] Possible next steps: wheels that can lift off the rails (a
-      compression-only support), skewing when one leg's drive runs ahead,
-      cantilevers past the legs (needs open leg portals the hook can pass).
+- [x] **Load-chart readout** - see "Load-chart readouts" below.
+- **Considered done** (2026-11-28): the rest are struck.
+- [ ] ~~Wheels that can lift off the rails, skewing when one leg's drive runs
+      ahead, cantilevers past the legs~~ **[STRUCK, 2026-11-28]**
 
 ## Crawler crane (`crawlerCrane`, branch `crawler-crane`)
 - [x] **`GroundContact` force** (`particlesim.physics`): a group's particles
@@ -6795,8 +6804,9 @@ load. Full `./gradlew test -q` suite green throughout.
       - The luffing jib was too light for a crosswind at 12 t (its foot
         diagonals buckling at 1.27 of capacity): chords 30 -> 40 cm², webs
         10 -> 16 cm².
-- [ ] Possible next steps: lattice shielding, weathervaning (a tower crane
-      out of service with its slew brake off), wind arrows in the viewer.
+- [ ] Possible next steps: lattice shielding, wind arrows in the viewer.
+      (~~Weathervaning~~ **[STRUCK, 2026-11-28]** with the tower crane's
+      other next steps.)
 
 ## Guy derrick (`guyDerrick`, branch `derrick-crane-and-wind`)
 - [x] **`BullWheel` force** (`particlesim.physics`, §5.1): turns a group

@@ -80,7 +80,8 @@ class TowerCraneTest {
             assertEquals(w, lift, 0.01 * w, "load $load t: holds up the weight")
             // 2%: the hook still swings a little from settling, adding a sideways pull of its own.
             assertEquals(m, moment, 0.02 * abs(m) + 1e3, "load $load t: resists the overturning moment")
-            assertTrue(chordMoment / moment in 0.9..1.1, "load $load t: the chords carry the moment (${chordMoment / moment})")
+            // Mostly: the faces' crossed diagonals shorten with the chords and take a share.
+            assertTrue(chordMoment / moment in 0.7..1.1, "load $load t: the chords carry the moment (${chordMoment / moment})")
             // Balanced like a real crane: unloaded the back chords (x < 0) are the more compressed,
             // loaded the front.
             val chords = crane.mastBaseChords.map { crane.truss.axialForce(store, it) }
@@ -149,6 +150,49 @@ class TowerCraneTest {
             maxOffset = maxOf(maxOffset, sqrt((hook.x - trolley.x) * (hook.x - trolley.x) + (hook.z - trolley.z) * (hook.z - trolley.z)))
         }
         assertTrue(maxOffset > 0.1, "swinging: $maxOffset m")
+    }
+
+    /** The period of [signal]'s swing about its mean, from its crossings. */
+    private fun period(signal: List<Pair<Double, Double>>): Double {
+        val mean = signal.map { it.second }.average()
+        val crossings = signal.zipWithNext().filter { (a, b) -> (a.second - mean) * (b.second - mean) < 0 }.map { it.second.first }
+        return 2 * (crossings.last() - crossings.first()) / (crossings.size - 1)
+    }
+
+    /** The top's twisting period after a 20° slew stops, and the mast's swaying period after
+     * 4 t comes onto the hook at 30 m, seconds. */
+    private fun twistAndSway(spec: TowerCraneSpec): Pair<Double, Double> {
+        val twist = ArrayList<Pair<Double, Double>>()
+        val slewed = TowerCrane(spec, radius = 30.0)
+        var t = settled(slewed)
+        slewed.slew.target = 20.0
+        while (slewed.slew.moving) { slewed.step(t); t += slewed.dt }
+        var n = 0
+        runUntil(slewed, t, t + 30.0) { now ->
+            if (n++ % 48 != 0) return@runUntil
+            val d = slewed.store.position(slewed.mastTop[1]) - slewed.store.position(slewed.mastTop[3])
+            twist += now to atan2(-d.z, d.x)
+        }
+        val sway = ArrayList<Pair<Double, Double>>()
+        val loaded = TowerCrane(spec, radius = 30.0)
+        val start = settled(loaded)
+        loaded.loadTonnes = 4.0
+        runUntil(loaded, start, start + 30.0) { now ->
+            // From when the load is on (it comes on over a second).
+            if (n++ % 48 != 0 || now < start + 2.0) return@runUntil
+            sway += now to loaded.mastTop.sumOf { loaded.store.position(it).x } / 4
+        }
+        return period(twist) to period(sway)
+    }
+
+    @Test
+    fun `the mast twists about as fast as it sways, as a real tower crane's does, and slower with single diagonals`() {
+        // A published tower crane's modes: torsion 0.376 Hz, sway 0.423-0.434 Hz - a ratio of
+        // about 1.1 (Mech. Sci. 16, 907, 2025).
+        val (twist, sway) = twistAndSway(TowerCraneSpec())
+        assertTrue(twist / sway in 1.0..1.4, "twist $twist s against sway $sway s")
+        val (singleTwist, singleSway) = twistAndSway(TowerCraneSpec(mastCrossBraced = false, mastWebArea = 25e-4))
+        assertTrue(singleTwist / singleSway > 1.6, "single diagonals: twist $singleTwist s against sway $singleSway s")
     }
 
     @Test
