@@ -505,6 +505,9 @@ class GuyDerrick(
         return TowerCrane.SETTLING_DAMPING + (TowerCrane.OPERATING_DAMPING - TowerCrane.SETTLING_DAMPING) * f
     }
 
+    /** What the hook is carrying now, tonnes: the load as it has come on (see [step]). */
+    val hookLoadTonnes: Double get() = (store.mass(hookNode) - spec.hookBlockMass) / 1000
+
     companion object {
         const val DERRICK_GROUP = "mast and boom"
         const val BULL_WHEEL_GROUP = "bull wheel"

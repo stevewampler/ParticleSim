@@ -434,6 +434,13 @@ class GantryCrane(
     val travelPosition: Double get() = feet.sumOf { store.position(it).z } / 4
     val trolleyPosition: Double get() = store.position(trolleyNode).x
 
+    /** What it's rated to lift: [GantryCraneSpec.maxLoadTonnes] anywhere across the span - the
+     * girder is sized for it mid-span, where it works hardest. */
+    fun ratedLoadTonnes(): Double = spec.maxLoadTonnes
+
+    /** What the hook is carrying now, tonnes: the load as it has come on (see [step]). */
+    val hookLoadTonnes: Double get() = (store.mass(hookNode) - spec.hookBlockMass) / 1000
+
     companion object {
         const val GANTRY_GROUP = "gantry"
         const val TROLLEY_GROUP = "trolley"

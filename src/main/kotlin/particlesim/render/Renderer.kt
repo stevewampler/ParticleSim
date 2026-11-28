@@ -148,6 +148,27 @@ data class SceneControl(
     init { require(min < max) { "min must be below max" } }
 }
 
+/**
+ * A number the scene reports but the person can't set (§9.6), shown in the viewer's "readouts"
+ * section - e.g. a crane's rated load at its radius and how much of it the hook carries. [value]
+ * in [unit]s; [fraction], if given, also draws a bar filled that far (0-1, clipped), green below
+ * [WARN_FRACTION], amber from there and red from 1, where the row also turns red - a load moment
+ * indicator's warning and overload. [note] is a line of text under it (e.g. what a limiter has
+ * stopped), empty for none.
+ */
+data class SceneReadout(
+    val name: String,
+    val unit: String,
+    val value: Double,
+    val fraction: Double? = null,
+    val note: String = "",
+) {
+    companion object {
+        /** Where the bar turns amber: 90%, as crane load moment indicators warn. */
+        const val WARN_FRACTION = 0.9
+    }
+}
+
 /** The colour bar explaining a mesh's [SurfaceRenderer.vertexColors]: [stops] spread evenly
  * from [min] to [max] (in [unit]s), titled [label]. Values past [max] show the last stop. */
 data class ColorLegend(val label: String, val unit: String, val min: Double, val max: Double, val stops: List<Color>)

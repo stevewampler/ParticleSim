@@ -49,6 +49,16 @@
     width: 58px; font: 11px monospace; color: #ddd; background: #222; border: 1px solid #555; border-radius: 3px;
   }
   #sceneControlsBody .controlUnit { color: #aaa; font-size: 10px; min-width: 10px; }
+  #sceneReadoutsBody .readoutRow { margin-bottom: 5px; }
+  #sceneReadoutsBody .readoutHead { display: flex; justify-content: space-between; gap: 6px; }
+  #sceneReadoutsBody .readoutValue { color: #9f9; white-space: nowrap; }
+  #sceneReadoutsBody .readoutRow.warn .readoutValue { color: #fc4; }
+  #sceneReadoutsBody .readoutRow.over .readoutValue, #sceneReadoutsBody .readoutRow.over .readoutName { color: #f55; font-weight: bold; }
+  #sceneReadoutsBody .readoutBar { height: 5px; background: #333; border-radius: 2px; margin-top: 2px; overflow: hidden; }
+  #sceneReadoutsBody .readoutFill { height: 100%; background: #4c4; }
+  #sceneReadoutsBody .readoutRow.warn .readoutFill { background: #fc4; }
+  #sceneReadoutsBody .readoutRow.over .readoutFill { background: #f44; }
+  #sceneReadoutsBody .readoutNote { color: #f88; font-size: 10px; }
   #controlPanel section { margin-bottom: 10px; }
   #controlPanel section:last-child { margin-bottom: 0; }
   #statsPanel { white-space: pre; color: #9f9; }
@@ -229,6 +239,10 @@
     <section id="sceneControls" style="display:none;">
       <h4>controls</h4>
       <div id="sceneControlsBody"></div>
+    </section>
+    <section id="sceneReadouts" style="display:none;">
+      <h4>readouts</h4>
+      <div id="sceneReadoutsBody"></div>
     </section>
     <section>
       <h4>display</h4>
@@ -569,6 +583,43 @@ function updateSceneControls(controls) {
     if (slider !== document.activeElement && !controlPointerDown) slider.value = c.value;
     if (box !== document.activeElement) box.value = formatControl(c.value);
     row.querySelector(".controlNow").textContent = c.current === null ? "" : `now ${formatControl(c.current)} ${c.unit}`;
+  }
+}
+
+// §9.6 readouts: a name and a value per row, a bar under it when it has a fraction - green, then
+// amber from READOUT_WARN (SceneReadout.WARN_FRACTION), red past 1 - and a note under that.
+const READOUT_WARN = 0.9;
+const sceneReadoutsEl = document.getElementById("sceneReadouts");
+const sceneReadoutsBodyEl = document.getElementById("sceneReadoutsBody");
+let shownReadoutsShape = null;
+function updateSceneReadouts(readouts) {
+  const shape = JSON.stringify(readouts.map((r) => [r.name, r.unit, r.fraction !== null]));
+  if (shape !== shownReadoutsShape) {
+    shownReadoutsShape = shape;
+    sceneReadoutsEl.style.display = readouts.length > 0 ? "block" : "none";
+    sceneReadoutsBodyEl.innerHTML = "";
+    for (const r of readouts) {
+      const row = document.createElement("div");
+      row.className = "readoutRow";
+      row.dataset.name = r.name;
+      row.innerHTML = '<div class="readoutHead"><span class="readoutName"></span><span class="readoutValue"></span></div>' +
+        (r.fraction !== null ? '<div class="readoutBar"><div class="readoutFill"></div></div>' : "") +
+        '<div class="readoutNote"></div>';
+      row.querySelector(".readoutName").textContent = r.name;
+      sceneReadoutsBodyEl.appendChild(row);
+    }
+  }
+  for (const r of readouts) {
+    const row = sceneReadoutsBodyEl.querySelector(`.readoutRow[data-name="${CSS.escape(r.name)}"]`);
+    if (!row) continue;
+    row.querySelector(".readoutValue").textContent = `${formatControl(r.value)} ${r.unit}`;
+    row.classList.toggle("warn", r.fraction !== null && r.fraction >= READOUT_WARN && r.fraction < 1);
+    row.classList.toggle("over", r.fraction !== null && r.fraction >= 1);
+    const fill = row.querySelector(".readoutFill");
+    if (fill) fill.style.width = `${Math.max(0, Math.min(1, r.fraction)) * 100}%`;
+    const note = row.querySelector(".readoutNote");
+    note.textContent = r.note;
+    note.style.display = r.note ? "block" : "none";
   }
 }
 
@@ -1883,6 +1934,7 @@ function applyFrame(frame) {
   updateColorLegends(frame);
   updateSceneOptions(frame.options);
   updateSceneControls(frame.controls);
+  updateSceneReadouts(frame.readouts);
   // Follow the scene's suggested exaggeration whenever it changes (on load, or e.g. down to 1
   // once a beam has failed); the slider overrides it in between.
   const suggestedDeformation = frame.rest.size > 0 ? frame.suggestedDeformation : null;
@@ -2531,12 +2583,25 @@ function decodeFrame(buffer) {
     offset += 15;
     puffs.push({ id, radius, opacity, r, g, b });
   }
+  // §9.6 readouts: numbers shown but not set, some with a bar (e.g. a crane's load chart).
+  const readoutCount = view.getInt32(offset, true); offset += 4;
+  const readouts = [];
+  for (let i = 0; i < readoutCount; i++) {
+    const name = readString();
+    const unit = readString();
+    const value = view.getFloat64(offset, true); offset += 8;
+    const hasFraction = view.getUint8(offset) !== 0; offset += 1;
+    let fraction = null;
+    if (hasFraction) { fraction = view.getFloat64(offset, true); offset += 8; }
+    const note = readString();
+    readouts.push({ name, unit, value, fraction, note });
+  }
 
   return {
     t, step, particles, connections, camera: cam, spheres, particleColors, meshes, arrowGroups, visibleIds, registry,
     colliders, events, availableScenes, activeScene, lights, hiddenByDefaultGroups, connectionStyles, shownByDefaultArrows,
     skyColor, solidParticleColors, trailSeconds, options, lineLegend, rest, suggestedDeformation, controls,
-    puffs, skyHorizonColor,
+    puffs, skyHorizonColor, readouts,
   };
 }
 

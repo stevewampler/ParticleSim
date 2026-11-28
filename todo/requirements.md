@@ -1215,6 +1215,13 @@ external image onto a mesh's surface.
   and a number box, with the current value beside them. Setting one sends
   `set_scene_control`; it isn't an edit, so "pause on edit" doesn't apply
   (e.g. `towerCrane`'s slew, radius, hook height and load).
+- **Scene readouts** (§9.6): numbers a scene reports but the person can't
+  set (`SceneReadout`: name, unit, value, optionally a fraction of some
+  limit, and a note), shown in a "readouts" section. A fraction draws a bar
+  - green, amber from 90%, red past 100% (the row too) - as a crane's load
+  moment indicator warns. Every crane scene shows its load chart this way:
+  the rated load where it's working and the hook's load as a % of it,
+  from the actual hook mass as the load comes on, not the load asked for.
 - N-body gravity and custom forces (§5.3) are lower priority / `[stretch]`
   — N-body isn't localized to a renderable pair (force exists between
   every pair), and custom forces don't have a defined shape yet.

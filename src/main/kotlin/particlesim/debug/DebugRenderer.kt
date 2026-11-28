@@ -74,6 +74,7 @@ class DebugRenderer(
         controls: List<particlesim.render.SceneControl> = emptyList(),
         puffs: Map<Int, particlesim.render.Puff> = emptyMap(),
         skyHorizonColor: Color? = null,
+        readouts: List<particlesim.render.SceneReadout> = emptyList(),
     ) {
         // Fills in a default-region arrow group (§10.2) for any named UniformFieldForce the
         // registry carries that arrowGroups didn't already cover - this is the single call site
@@ -95,7 +96,7 @@ class DebugRenderer(
                 allArrowGroups, visibleIds, registry, colliders.filter { it.active }, events, availableScenes, activeScene, lights,
                 hiddenByDefaultGroups, connectionStyles, shownByDefaultArrows, skyColor, solidParticleColors,
                 accelerations, trailSeconds, options, lineLegend, restPositions, deformationScale, controls,
-                puffs, skyHorizonColor,
+                puffs, skyHorizonColor, readouts,
             ),
         )
     }

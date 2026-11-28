@@ -139,6 +139,7 @@ fun main(args: Array<String>) {
                 lineLegend = frame.lineLegend,
                 controls = frame.controls,
                 puffs = frame.puffs,
+                readouts = frame.readouts,
             )
         } catch (e: Exception) {
             System.err.println("scene loop error on '${library.activeName}': $e")

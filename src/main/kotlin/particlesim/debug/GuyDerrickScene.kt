@@ -12,6 +12,7 @@ import particlesim.render.ConnectionStyle
 import particlesim.render.Light
 import particlesim.render.SceneControl
 import particlesim.render.SceneOption
+import particlesim.render.SceneReadout
 import particlesim.render.SceneRegistry
 import particlesim.render.srgbToLinear
 
@@ -182,6 +183,9 @@ class GuyDerrickScene : DemoScene {
     }
 
     /** The operator's controls: each target, with where the derrick has got to. */
+    /** The load moment indicator: rated load where it's working, and how much of it is on. */
+    internal fun readouts(t: Double = 0.0): List<SceneReadout> = loadChartReadouts(derrick.ratedLoadTonnes(), derrick.hookLoadTonnes)
+
     internal fun controls(t: Double = 0.0): List<SceneControl> = listOf(
         SceneControl(SLEW, "°", -360.0, 360.0, derrick.slew.target, derrick.slewDegrees),
         SceneControl(BOOM_ANGLE, "°", spec.minBoomAngle, spec.maxBoomAngle, derrick.luff.target, derrick.boomAngle),
@@ -218,6 +222,7 @@ class GuyDerrickScene : DemoScene {
             skyColor = TowerCraneScene.SKY,
             options = listOf(SceneOption.toggle(FAILURE_OPTION, failure), SceneOption(COLOURS_OPTION, COLOUR_MODES, colours), windControls.option()),
             controls = controls(t),
+            readouts = readouts(t),
             registry = SceneRegistry.build(forces = derrick.forces, constraints = derrick.constraints, groups = derrick.groups, lights = lights),
         )
     }

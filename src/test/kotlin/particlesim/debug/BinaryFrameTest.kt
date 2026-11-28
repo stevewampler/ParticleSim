@@ -339,6 +339,23 @@ class BinaryFrameTest {
     }
 
     @Test
+    fun `readouts round-trip after the puffs, with and without a bar and a note, defaulting to none`() {
+        val store = ParticleStore()
+        val a = store.create(position = Vector3.ZERO)
+        assertEquals(emptyList(), BinaryFrame.decode(BinaryFrame.encode(t = 0.0, step = 0L, store = store, ids = listOf(a), connections = emptyList())).readouts)
+        val puffs = mapOf(a to particlesim.render.Puff(radius = 2.0, opacity = 0.5, color = Color(0.5, 0.5, 0.5)))
+        val readouts = listOf(
+            particlesim.render.SceneReadout("rated load", "t", 5.25),
+            particlesim.render.SceneReadout("load moment", "%", 104.0, fraction = 1.04, note = "luffing out stopped"),
+        )
+        val decoded = BinaryFrame.decode(
+            BinaryFrame.encode(t = 0.0, step = 0L, store = store, ids = listOf(a), connections = emptyList(), puffs = puffs, readouts = readouts),
+        )
+        assertEquals(readouts, decoded.readouts)
+        assertEquals(setOf(a), decoded.puffs.keys, "the puffs before them still decode")
+    }
+
+    @Test
     fun `smoke puffs round-trip after the controls, defaulting to none`() {
         val store = ParticleStore()
         val a = store.create(position = Vector3.ZERO)

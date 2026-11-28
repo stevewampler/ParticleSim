@@ -84,6 +84,9 @@ data class SceneFrame(
     /** §9.6's scene controls: numbers the viewer offers as sliders under "controls" (e.g.
      * [TowerCraneScene]'s slew, radius, hook height and load). */
     val controls: List<particlesim.render.SceneControl> = emptyList(),
+    /** §9.6's readouts: numbers the viewer shows under "readouts" that the person can't set
+     * (e.g. a crane's load chart: rated load and how much of it is on the hook). */
+    val readouts: List<particlesim.render.SceneReadout> = emptyList(),
     /** Particles drawn as lit, translucent smoke puffs ([particlesim.render.Puff]) rather than
      * dots - leave them out of [visibleIds] so they don't also get a dot. */
     val puffs: Map<Int, particlesim.render.Puff> = emptyMap(),

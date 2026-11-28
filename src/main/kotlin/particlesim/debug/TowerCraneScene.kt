@@ -12,6 +12,7 @@ import particlesim.render.ConnectionStyle
 import particlesim.render.Light
 import particlesim.render.SceneControl
 import particlesim.render.SceneOption
+import particlesim.render.SceneReadout
 import particlesim.render.SceneRegistry
 import particlesim.render.srgbToLinear
 
@@ -175,6 +176,9 @@ class TowerCraneScene : DemoScene {
     }
 
     /** The operator's controls: each target, with where the crane has got to. */
+    /** The load moment indicator: rated load where it's working, and how much of it is on. */
+    internal fun readouts(t: Double = 0.0): List<SceneReadout> = loadChartReadouts(crane.ratedLoadTonnes(), crane.hookLoadTonnes)
+
     internal fun controls(t: Double = 0.0): List<SceneControl> = listOf(
         SceneControl(SLEW, "°", -360.0, 360.0, crane.slew.target, crane.slewDegrees),
         SceneControl(RADIUS, "m", spec.minRadius, spec.maxRadius, crane.trolley.target, crane.radius),
@@ -211,6 +215,7 @@ class TowerCraneScene : DemoScene {
             skyColor = SKY,
             options = listOf(SceneOption.toggle(FAILURE_OPTION, failure), SceneOption(COLOURS_OPTION, COLOUR_MODES, colours), windControls.option()),
             controls = controls(t),
+            readouts = readouts(t),
             registry = SceneRegistry.build(forces = crane.forces, constraints = crane.constraints, groups = crane.groups, lights = lights),
         )
     }

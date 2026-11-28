@@ -8,6 +8,7 @@ import particlesim.render.Color
 import particlesim.render.Material
 import particlesim.render.SceneControl
 import particlesim.render.SceneOption
+import particlesim.render.SceneReadout
 import particlesim.render.SurfaceRenderer
 import particlesim.surface.Surface
 import particlesim.surface.Triangle
@@ -66,6 +67,26 @@ private val BOX_FACES = listOf(
     listOf(0, 1, 5, 4), listOf(2, 6, 7, 3),
     listOf(0, 2, 3, 1), listOf(4, 5, 7, 6),
 )
+
+/**
+ * A load moment indicator's readouts, which every crane scene shows: `rated load` (tonnes at the
+ * radius it's working at, from its load chart) and `load moment` (the hook's load as a % of that,
+ * with a bar - amber from 90%, red past 100% with "over the load chart" under it unless [note]
+ * says something else, e.g. what a limiter has stopped).
+ */
+internal fun loadChartReadouts(ratedTonnes: Double, hookTonnes: Double, note: String = ""): List<SceneReadout> {
+    val fraction = if (ratedTonnes > 0.0) hookTonnes / ratedTonnes else if (hookTonnes > 0.0) MAX_SHOWN_FRACTION else 0.0
+    val shown = fraction.coerceAtMost(MAX_SHOWN_FRACTION)
+    return listOf(
+        SceneReadout(RATED_LOAD, "t", ratedTonnes),
+        SceneReadout(LOAD_MOMENT, "%", 100 * shown, shown, note.ifEmpty { if (fraction > 1.0) "over the load chart" else "" }),
+    )
+}
+
+internal const val RATED_LOAD = "rated load"
+internal const val LOAD_MOMENT = "load moment"
+/** The most the load moment readout shows: 999%. */
+private const val MAX_SHOWN_FRACTION = 9.99
 
 /**
  * The wind controls every crane scene has: `wind` (the mean speed at 10 m, m/s, showing the speed

@@ -609,6 +609,16 @@ class TowerCrane(
 
     /** The trolley's actual radius and the hook's actual height. */
     val radius: Double get() = trolley.position
+
+    /** Its load chart: [TowerCraneSpec.maxLoadTonnes] out to [TowerCraneSpec.maxLoadRadius],
+     * falling to the tip load at the trolley's furthest radius. */
+    val loadChart = LoadChart(spec.maxLoadTonnes, spec.maxLoadRadius, spec.tipLoadTonnes, spec.maxRadius)
+
+    /** What it's rated to lift at the trolley's radius, tonnes. */
+    fun ratedLoadTonnes(): Double = loadChart.ratedTonnes(radius)
+
+    /** What the hook is carrying now, tonnes: the load as it has come on (see [step]). */
+    val hookLoadTonnes: Double get() = (store.mass(hookNode) - spec.hookBlockMass) / 1000
     val slewDegrees: Double get() = slew.position
 
     companion object {

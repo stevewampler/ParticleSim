@@ -13,6 +13,7 @@ import particlesim.render.Color
 import particlesim.render.ColorLegend
 import particlesim.render.ScalarField
 import particlesim.render.SceneControl
+import particlesim.render.SceneReadout
 import particlesim.render.SceneOption
 import particlesim.render.ConnectionStyle
 import particlesim.render.ConnectionShape
@@ -223,6 +224,9 @@ import kotlin.math.roundToInt
  * i32  puffCount; puffCount * { i32 particleId, f32 radius, f32 opacity, u8 r, g, b }
  *                (particles drawn as lit, translucent smoke puffs rather than dots - see
  *                [particlesim.render.Puff]. f32 because they're only ever drawn)
+ * i32  readoutCount; readoutCount * { i32 nameLen, name, i32 unitLen, unit, f64 value,
+ *                u8 hasFraction, [f64 fraction], i32 noteLen, note }
+ *                (§9.6 readouts: numbers shown but not set - see [particlesim.render.SceneReadout])
  * ```
  *
  * The event section is §9.1's discrete-event channel ([SimEvent]) — everything above it in this
@@ -412,6 +416,7 @@ object BinaryFrame {
         puffs: Map<Int, Puff> = emptyMap(),
         /** With [skyColor], makes the sky a gradient: [skyColor] overhead, this at the horizon. */
         skyHorizonColor: Color? = null,
+        readouts: List<SceneReadout> = emptyList(),
     ): ByteBuffer {
         val coloredArrowGroups = arrowGroups.withIndex().filter { (_, g) -> g.samples.any { it.color != null } }
         val styleTable = connectionStyles.values.distinct()
@@ -457,7 +462,8 @@ object BinaryFrame {
             (if (lineLegend != null && lineLegend.label.isNotEmpty()) stringSize(lineLegend.unit) + 8 + 8 + 4 + lineLegend.stops.size * 3 else 0) +
             4 + restPositions.size * 16 + 8 +
             4 + controls.sumOf { stringSize(it.name) + stringSize(it.unit) + 24 + 1 + (if (it.current != null) 8 else 0) } +
-            4 + puffs.size * PUFF_SIZE
+            4 + puffs.size * PUFF_SIZE +
+            4 + readouts.sumOf { stringSize(it.name) + stringSize(it.unit) + 8 + 1 + (if (it.fraction != null) 8 else 0) + stringSize(it.note) }
         val buffer = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
 
         buffer.putDouble(t)
@@ -710,6 +716,15 @@ object BinaryFrame {
             buffer.putFloat(puff.opacity.toFloat())
             buffer.put(colorChannelToByte(puff.color.r)); buffer.put(colorChannelToByte(puff.color.g)); buffer.put(colorChannelToByte(puff.color.b))
         }
+        buffer.putInt(readouts.size)
+        for (readout in readouts) {
+            putString(buffer, readout.name)
+            putString(buffer, readout.unit)
+            buffer.putDouble(readout.value)
+            buffer.put(if (readout.fraction != null) 1 else 0)
+            if (readout.fraction != null) buffer.putDouble(readout.fraction)
+            putString(buffer, readout.note)
+        }
 
         buffer.flip()
         return buffer
@@ -924,11 +939,18 @@ object BinaryFrame {
         val puffs = (0 until buf.int).associate {
             buf.int to Puff(buf.float.toDouble(), buf.float.toDouble(), Color(byteToColorChannel(buf.get()), byteToColorChannel(buf.get()), byteToColorChannel(buf.get())))
         }
+        val readouts = (0 until buf.int).map {
+            val name = getString(buf)
+            val unit = getString(buf)
+            val value = buf.double
+            val fraction = if (buf.get().toInt() != 0) buf.double else null
+            SceneReadout(name, unit, value, fraction, getString(buf))
+        }
         return DecodedFrame(
             t, step, particles, connections, camera, spheres, particleColors, meshes, coloredArrowGroups, visibleIds, registry,
             colliders, events, availableScenes, activeScene, lights, hiddenByDefaultGroups, connectionStyles, shownByDefaultArrows,
             skyColor, solidParticleColors, accelerations, trailSeconds, options, lineLegend, restPositions, deformationScale, controls,
-            puffs, skyHorizonColor,
+            puffs, skyHorizonColor, readouts,
         )
     }
 
@@ -1378,4 +1400,5 @@ data class DecodedFrame(
     val controls: List<SceneControl> = emptyList(),
     val puffs: Map<Int, Puff> = emptyMap(),
     val skyHorizonColor: Color? = null,
+    val readouts: List<SceneReadout> = emptyList(),
 )
