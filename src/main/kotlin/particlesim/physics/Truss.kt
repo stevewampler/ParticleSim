@@ -14,8 +14,20 @@ import kotlin.math.sqrt
  * cost one tight loop rather than a few thousand [Spring] objects, and so each member's axial
  * force and stress can be read back for colouring.
  *
- * [Member.tensionOnly] members (tie bars, wire rope) go slack instead of pushing. A member's rest
- * length can be changed while it runs ([setRestLength]) - a hoist paying out rope.
+ * [Member.tensionOnly] members (tie bars, wire rope) go slack instead of pushing;
+ * [Member.compressionOnly] ones (a buffer, a strut that only bears once it touches) push but never
+ * pull. A member's rest length can be changed while it runs ([setRestLength]) - a hoist paying out
+ * rope.
+ *
+ * **Reeving**: a wire rope running over sheaves is several members ([Reeving.members], each one
+ * span of the rope between two sheaves or a sheave and the drum) carrying [Reeving.falls] parts of
+ * the same rope each - six falls between a jib head and an A-frame, one lead line down to the
+ * winch. Every part carries the one tension `T = EA_fall (L - L0) / L0`, from the whole rope's
+ * length `L = Σ falls × span` against its unstretched length `L0` ([setReevedRestLength] - the
+ * winch hauling in), so a span of `n` falls pulls its ends together with `n T`. The sheaves turn
+ * freely (no friction). Each member's area is its falls' steel, its [axialForce] `n T`, its
+ * breaking force its falls' - so the whole rope parts at once. Its damping is along the rope as a
+ * whole, from how fast its length changes.
  *
  * Damping is along each member only, proportional to its stiffness ([stiffnessDamping] seconds:
  * `c = stiffnessDamping * EA / L`), so it damps the truss's fast vibration without braking any
@@ -39,7 +51,18 @@ class Truss(
     val members: List<Member>,
     private val stiffnessDamping: Double = 0.0,
     override val name: String? = null,
+    val reevings: List<Reeving> = emptyList(),
 ) : Force {
+    /** One wire rope reeved over sheaves: [members] in order along it, [falls] parts of rope in
+     * each, [restLength] its unstretched length (null: as built). Every member must be
+     * [Member.tensionOnly], with an area of its falls' steel - the same steel a fall throughout. */
+    data class Reeving(val members: List<Int>, val falls: List<Int>, val restLength: Double? = null) {
+        init {
+            require(members.isNotEmpty() && members.size == falls.size) { "one fall count a member" }
+            require(falls.all { it >= 1 }) { "every span needs at least one fall" }
+        }
+    }
+
     /** One straight member from particle [a] to [b]. [restLength] defaults to their distance when
      * the truss is built; [stiffnessDamping], if given, replaces the truss's own for this member
      * (wire rope damps far more than solid steel). The failure limits (see [Truss]) are null for
@@ -56,10 +79,12 @@ class Truss(
         val bucklingStress: Double? = null,
         val ruptureStrain: Double? = null,
         val breakingForce: Double? = null,
+        val compressionOnly: Boolean = false,
     ) {
         init {
             require(a != b) { "a member needs two different ends" }
             require(area > 0.0 && youngsModulus > 0.0) { "area and Young's modulus must be positive" }
+            require(!(tensionOnly && compressionOnly)) { "a member can't be both tension-only and compression-only" }
         }
     }
 
@@ -69,6 +94,11 @@ class Truss(
     private val slotB = IntArray(members.size) { store.slotOf(members[it].b) }
     private val axialStiffness = DoubleArray(members.size) { members[it].area * members[it].youngsModulus }
     private val tensionOnly = BooleanArray(members.size) { members[it].tensionOnly }
+    private val compressionOnly = BooleanArray(members.size) { members[it].compressionOnly }
+    /** Each member's reeving (an index into [reevings]), or -1. */
+    private val reevingOf = IntArray(members.size) { -1 }
+    /** Each member's falls within its reeving (1 for a member not reeved). */
+    private val fallsOf = IntArray(members.size) { 1 }
     private val damping = DoubleArray(members.size) { members[it].stiffnessDamping ?: stiffnessDamping }
     /** The unstressed length the stiffness is measured against. */
     private val rest = DoubleArray(members.size) { i ->
@@ -82,8 +112,84 @@ class Truss(
     private val breakingForce = DoubleArray(members.size) { members[it].breakingForce ?: Double.POSITIVE_INFINITY }
     private val torn = BooleanArray(members.size)
 
+    /** Each reeving's members' slots, falls, one fall's `EA`, and unstretched length. */
+    private val reevedA: List<IntArray>
+    private val reevedB: List<IntArray>
+    private val reevedFalls: List<IntArray> = reevings.map { it.falls.toIntArray() }
+    private val fallStiffness: DoubleArray
+    private val reevedRest: DoubleArray
+
     init {
         for (i in members.indices) require(rest[i] > 0.0) { "member $i has no length" }
+        for ((r, reeving) in reevings.withIndex()) {
+            for ((j, m) in reeving.members.withIndex()) {
+                require(reevingOf[m] == -1) { "member $m is in two reevings" }
+                require(tensionOnly[m]) { "a reeved member must be tension-only" }
+                reevingOf[m] = r
+                fallsOf[m] = reeving.falls[j]
+            }
+        }
+        reevedA = reevings.map { r -> IntArray(r.members.size) { slotA[r.members[it]] } }
+        reevedB = reevings.map { r -> IntArray(r.members.size) { slotB[r.members[it]] } }
+        fallStiffness = DoubleArray(reevings.size) { r ->
+            val first = reevings[r].members[0]
+            val ea = axialStiffness[first] / fallsOf[first]
+            for (m in reevings[r].members) require(abs(axialStiffness[m] / fallsOf[m] - ea) <= 1e-9 * ea) { "reeving $r: every fall must be the same rope" }
+            ea
+        }
+        reevedRest = DoubleArray(reevings.size) { r ->
+            reevings[r].restLength ?: reevings[r].members.indices.sumOf { j -> reevings[r].falls[j] * rest[reevings[r].members[j]] }
+        }
+        for (r in reevings.indices) require(reevedRest[r] > 0.0) { "reeving $r has no length" }
+    }
+
+    /** Reeving [r]'s length now: `Σ falls × span`. */
+    fun reevedLength(store: ParticleStore, r: Int): Double {
+        val a = reevedA[r]; val b = reevedB[r]; val n = reevedFalls[r]
+        var total = 0.0
+        for (j in a.indices) {
+            val dx = store.xAt(b[j]) - store.xAt(a[j]); val dy = store.yAt(b[j]) - store.yAt(a[j]); val dz = store.zAt(b[j]) - store.zAt(a[j])
+            total += n[j] * sqrt(dx * dx + dy * dy + dz * dz)
+        }
+        return total
+    }
+
+    /** Reeving [r]'s unstretched length. */
+    fun reevedRestLength(r: Int): Double = reevedRest[r]
+
+    /** Sets reeving [r]'s unstretched length - the winch hauling in or paying out. Safe between
+     * steps, never during one. */
+    fun setReevedRestLength(r: Int, length: Double) {
+        require(length > 0.0 && length.isFinite()) { "rest length must be positive, was $length" }
+        reevedRest[r] = length
+    }
+
+    /** One fall's `EA` in reeving [r]. */
+    fun fallStiffness(r: Int): Double = fallStiffness[r]
+
+    /** The tension in each part of reeving [r]'s rope, newtons, from its stretch (zero slack or
+     * parted) - before damping. */
+    fun reevedTension(store: ParticleStore, r: Int): Double =
+        if (torn[reevings[r].members[0]]) 0.0 else stretchTension(store, r)
+
+    /** Reeving [r]'s tension from its stretch alone - read only from positions, so every chunk
+     * gets the same answer whatever the others have done this step. */
+    private fun stretchTension(store: ParticleStore, r: Int): Double =
+        maxOf(0.0, fallStiffness[r] / reevedRest[r] * (reevedLength(store, r) - reevedRest[r]))
+
+    /** [reevedTension] plus the rope's damping, from how fast its length changes. */
+    private fun dampedReevedTension(store: ParticleStore, r: Int, elastic: Double): Double {
+        val c = damping[reevings[r].members[0]]
+        if (c == 0.0 || elastic <= 0.0) return elastic
+        val a = reevedA[r]; val b = reevedB[r]; val n = reevedFalls[r]
+        var rate = 0.0
+        for (j in a.indices) {
+            val dx = store.xAt(b[j]) - store.xAt(a[j]); val dy = store.yAt(b[j]) - store.yAt(a[j]); val dz = store.zAt(b[j]) - store.zAt(a[j])
+            val len = sqrt(dx * dx + dy * dy + dz * dz)
+            if (len == 0.0) continue
+            rate += n[j] * ((store.vxAt(b[j]) - store.vxAt(a[j])) * dx + (store.vyAt(b[j]) - store.vyAt(a[j])) * dy + (store.vzAt(b[j]) - store.vzAt(a[j])) * dz) / len
+        }
+        return maxOf(0.0, elastic + c * fallStiffness[r] / reevedRest[r] * rate)
     }
 
     val size: Int get() = members.size
@@ -147,6 +253,8 @@ class Truss(
      * failure included. */
     fun axialForce(store: ParticleStore, member: Int): Double {
         if (torn[member]) return 0.0
+        val r = reevingOf[member]
+        if (r >= 0) return fallsOf[member] * reevedTension(store, r)
         val n = elasticForce(member, length(store, member))
         return if (failure) n.coerceIn(-compressionCapacity(member), yieldForce[member]) else n
     }
@@ -156,7 +264,7 @@ class Truss(
 
     private fun elasticForce(i: Int, length: Double): Double {
         val n = axialStiffness[i] / rest[i] * (length - plasticRest[i])
-        return if (tensionOnly[i] && n < 0.0) 0.0 else n
+        return if ((tensionOnly[i] && n < 0.0) || (compressionOnly[i] && n > 0.0)) 0.0 else n
     }
 
     override fun accumulate(store: ParticleStore, groups: Groups, t: Double, chunk: ChunkAccumulator, chunkIndex: Int, chunkCount: Int) {
@@ -169,6 +277,26 @@ class Truss(
             val dx = store.xAt(b) - store.xAt(a)
             val dy = store.yAt(b) - store.yAt(a)
             val dz = store.zAt(b) - store.zAt(a)
+            val r = reevingOf[i]
+            if (r >= 0) {
+                // A part of a reeved rope: its falls times the rope's one tension, worked out from
+                // the whole rope (the same in every chunk, so each can work it out for itself).
+                val elastic = stretchTension(store, r)
+                if (failing && elastic * fallsOf[i] > breakingForce[i]) {
+                    torn[i] = true; hasTorn = true
+                    i += chunkCount
+                    continue
+                }
+                val tension = fallsOf[i] * dampedReevedTension(store, r, elastic)
+                val length = sqrt(dx * dx + dy * dy + dz * dz)
+                if (tension > 0.0 && length > 0.0) {
+                    val inv = tension / length
+                    chunk.add(a, dx * inv, dy * inv, dz * inv)
+                    chunk.add(b, -dx * inv, -dy * inv, -dz * inv)
+                }
+                i += chunkCount
+                continue
+            }
             // Floored so a member crushed to nothing can't divide by zero.
             val length = maxOf(sqrt(dx * dx + dy * dy + dz * dz), MIN_LENGTH_FRACTION * rest[i])
             val k = axialStiffness[i] / rest[i]
@@ -185,13 +313,16 @@ class Truss(
                 }
             }
             if (tensionOnly[i] && tension <= 0.0) { i += chunkCount; continue }
+            if (compressionOnly[i] && tension >= 0.0) { i += chunkCount; continue }
             val inv = 1.0 / length
             val nx = dx * inv; val ny = dy * inv; val nz = dz * inv
             if (damping[i] != 0.0) {
                 val opening = (store.vxAt(b) - store.vxAt(a)) * nx + (store.vyAt(b) - store.vyAt(a)) * ny + (store.vzAt(b) - store.vzAt(a)) * nz
                 tension += damping[i] * k * opening
-                // A slack-going rope can't push back, even while it's closing fast.
+                // A slack-going rope can't push back, even while it's closing fast; a buffer
+                // coming away can't pull.
                 if (tensionOnly[i] && tension < 0.0) tension = 0.0
+                if (compressionOnly[i] && tension > 0.0) tension = 0.0
             }
             chunk.add(a, nx * tension, ny * tension, nz * tension)
             chunk.add(b, -nx * tension, -ny * tension, -nz * tension)

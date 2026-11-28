@@ -77,6 +77,105 @@ class TrussTest {
     }
 
     @Test
+    fun `a compression-only member pushes once it's shorter than its rest length and never pulls`() {
+        val store = ParticleStore()
+        val a = store.create(position = Vector3.ZERO)
+        val b = store.create(position = Vector3(3.0, 0.0, 0.0), velocity = Vector3(5.0, 0.0, 0.0))
+        val buffer = Truss(store, listOf(Truss.Member(a, b, 1e-4, steel, restLength = 2.9, compressionOnly = true)), stiffnessDamping = 1e-3)
+        assertEquals(0.0, buffer.axialForce(store, 0), "clear of it")
+        assertEquals(Vector3.ZERO, forcesOf(buffer, store).getValue(b), "coming away fast: still nothing")
+        store.setPosition(b, Vector3(2.8, 0.0, 0.0))
+        store.setVelocity(b, Vector3.ZERO)
+        val k = 1e-4 * steel / 2.9
+        assertEquals(-k * 0.1, buffer.axialForce(store, 0), 1e-6 * k)
+        assertTrue((forcesOf(buffer, store).getValue(b) - Vector3(k * 0.1, 0.0, 0.0)).length() < 1e-9 * k, "pushes it away")
+        // Bearing but coming away fast: the damping can't turn the push into a pull.
+        store.setVelocity(b, Vector3(1e4, 0.0, 0.0))
+        assertTrue(forcesOf(buffer, store).getValue(b).x >= 0.0)
+        assertTrue(runCatching { Truss.Member(a, b, 1e-4, steel, tensionOnly = true, compressionOnly = true) }.isFailure)
+    }
+
+    /** A rope from a fixed drum up over a fixed sheave and down in [falls] parts to a hook block,
+     * its other end fixed at the sheave: members drum-sheave (1 fall), sheave-hook ([falls]). */
+    private fun tackle(falls: Int, fallArea: Double = 1e-4, modulus: Double = 100e9): Triple<ParticleStore, List<Int>, Truss> {
+        val store = ParticleStore()
+        val drum = store.create(position = Vector3(-6.0, 0.0, 0.0))
+        val sheave = store.create(position = Vector3(0.0, 8.0, 0.0))
+        val hook = store.create(position = Vector3(0.0, 0.0, 0.0), mass = ScalarExpr.of(500.0))
+        val members = listOf(
+            Truss.Member(drum, sheave, fallArea, modulus, tensionOnly = true, breakingForce = 100e3),
+            Truss.Member(sheave, hook, falls * fallArea, modulus, tensionOnly = true, breakingForce = falls * 100e3),
+        )
+        val truss = Truss(store, members, reevings = listOf(Truss.Reeving(listOf(0, 1), listOf(1, falls))))
+        return Triple(store, listOf(drum, sheave, hook), truss)
+    }
+
+    @Test
+    fun `every part of a reeved rope carries the one tension, from the whole rope's stretch`() {
+        val (store, ids, truss) = tackle(falls = 4)
+        val (drum, sheave, hook) = ids
+        assertEquals(10.0 + 4 * 8.0, truss.reevedRestLength(0), 1e-12, "as built: falls times spans")
+        assertEquals(0.0, truss.reevedTension(store, 0), "unstretched")
+        // Haul in 4 cm of rope: T = EA (L - L0) / L0 in every part.
+        val l0 = 42.0 - 0.04
+        truss.setReevedRestLength(0, l0)
+        val tension = 1e-4 * 100e9 * 0.04 / l0
+        assertEquals(tension, truss.reevedTension(store, 0), 1e-9 * tension)
+        assertEquals(tension, truss.axialForce(store, 0), 1e-9 * tension, "the lead line: one fall")
+        assertEquals(4 * tension, truss.axialForce(store, 1), 1e-9 * tension, "four falls to the hook")
+        assertEquals(tension / 1e-4, truss.stress(store, 1), 1e-6 * tension / 1e-4, "each fall's stress")
+        val f = forcesOf(truss, store)
+        assertTrue((f.getValue(hook) - Vector3(0.0, 4 * tension, 0.0)).length() < 1e-9 * tension, "the hook block: four falls")
+        val lead = (store.position(sheave) - store.position(drum)).normalized() * tension
+        assertTrue((f.getValue(drum) - lead).length() < 1e-9 * tension, "the drum: the lead line")
+        assertTrue((f.getValue(sheave) + lead + Vector3(0.0, 4 * tension, 0.0)).length() < 1e-9 * tension, "the sheave takes both")
+        // Paid out past slack: nothing.
+        truss.setReevedRestLength(0, 43.0)
+        assertEquals(0.0, truss.reevedTension(store, 0))
+        assertEquals(Vector3.ZERO, forcesOf(truss, store).getValue(hook))
+    }
+
+    @Test
+    fun `a hook on a tackle settles where its weight stretches the whole rope - n squared falls stiffer than one`() {
+        for (falls in listOf(1, 4)) {
+            val (store, ids, truss) = tackle(falls, fallArea = 2e-6)
+            val (drum, sheave, hook) = ids
+            val groups = Groups()
+            groups.add("fixed", drum); groups.add("fixed", sheave); groups.add("hook", hook)
+            val weight = 500.0 * 9.81
+            val forces = listOf(truss, ConstantForce("hook", Vector3(0.0, -weight, 0.0)), Drag("hook", 2000.0))
+            val constraints = listOf(FixedPosition.atCurrentPositions("fixed", store, groups))
+            val integrator = Integrator()
+            var t = 0.0
+            repeat(40000) { integrator.step(store, groups, forces, constraints, t, 1e-4); t += 1e-4 }
+            // Each part carries W / n; the rope stretches T L0 / EA, all of it taken up by the
+            // n falls' span: the hook drops W L0 / (n^2 EA).
+            val ea = 2e-6 * 100e9
+            val drop = weight * truss.reevedRestLength(0) / (falls * falls * ea)
+            assertEquals(weight / falls, truss.reevedTension(store, 0), 1e-3 * weight)
+            assertEquals(-drop, store.position(hook).y, 2e-3 * drop, "$falls falls")
+        }
+    }
+
+    @Test
+    fun `a reeved rope's forces don't depend on the chunks, and with failure on the whole rope parts at once`() {
+        val (store, ids, truss) = tackle(falls = 3)
+        val (_, _, hook) = ids
+        store.setVelocity(hook, Vector3(0.1, -0.3, 0.0))
+        truss.setReevedRestLength(0, truss.reevedRestLength(0) - 0.02)
+        assertEquals(forcesOf(truss, store, 1).getValue(hook).y, forcesOf(truss, store, 5).getValue(hook).y, 1e-9)
+        truss.failure = true
+        // 100 kN a fall: 0.02 m on 34 m of 1 cm² rope is ~5.9 kN - holds; 0.4 m is ~118 kN - parts.
+        forcesOf(truss, store, 2)
+        assertTrue(!truss.hasTorn)
+        truss.setReevedRestLength(0, truss.reevedRestLength(0) - 0.38)
+        forcesOf(truss, store, 2)
+        assertTrue(truss.isTorn(0) && truss.isTorn(1), "every part")
+        assertEquals(0.0, truss.reevedTension(store, 0))
+        assertEquals(Vector3.ZERO, forcesOf(truss, store).getValue(hook))
+    }
+
+    @Test
     fun `member forces don't depend on how the members are split into chunks, beyond rounding`() {
         val store = ParticleStore()
         val ids = (0 until 6).map { store.create(position = Vector3(it.toDouble(), (it * it % 5).toDouble(), (it % 2).toDouble()), velocity = Vector3(0.1 * it, 0.0, -0.2)) }
