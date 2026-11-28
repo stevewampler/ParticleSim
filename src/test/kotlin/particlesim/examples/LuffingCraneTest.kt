@@ -203,6 +203,93 @@ class LuffingCraneTest {
         assertTrue(runCatching { crane.loadTonnes = -1.0 }.isFailure)
     }
 
+    @Test
+    fun `the luffing rope is reeved from a winch on the counter-jib over the apex, one tension in its lead and six falls`() {
+        val crane = LuffingCrane(jibAngle = 50.0, loadTonnes = 6.0)
+        val t = settled(crane)
+        val store = crane.store
+        val truss = crane.truss
+        val tension = truss.reevedTension(store, crane.luffingReeving)
+        assertTrue(tension > 10e3, "taut: $tension N")
+        assertEquals(tension, truss.axialForce(store, crane.luffingLead), 1e-9 * tension, "the lead line: one part")
+        assertEquals(6 * tension, truss.axialForce(store, crane.luffingRope), 1e-9 * tension, "six falls to the head")
+        val lead = truss.members[crane.luffingLead]
+        assertEquals(crane.counterJibTop[crane.luffingWinchPanel], lead.a, "from the luffing winch")
+        assertEquals(crane.apex, lead.b, "up to the apex")
+        // The rope as a whole: six falls' span plus the lead, stretched by T L0 / EA.
+        val l0 = truss.reevedRestLength(crane.luffingReeving)
+        assertEquals(tension * l0 / truss.fallStiffness(crane.luffingReeving), truss.reevedLength(store, crane.luffingReeving) - l0, 1e-6)
+        assertEquals(50.0, crane.jibAngle, 0.3, "the trim still puts the jib where it was told")
+        runUntil(crane, t, t + 1.0)
+    }
+
+    @Test
+    fun `the backstops stand clear over the whole working range and catch the jib blown back past it`() {
+        val spec = LuffingCraneSpec()
+        val top = LuffingCrane(spec, jibAngle = spec.maxJibAngle)
+        settled(top)
+        for (b in top.backstops) assertEquals(0.0, top.truss.axialForce(top.store, b), "clear at ${spec.maxJibAngle}°")
+        // Parked right up in a 40 m/s storm from in front: the rope goes slack and the wind would
+        // push the jib over backwards; the backstops stop it a few degrees past the top.
+        fun storm(backstop: Boolean): Pair<Double, Double> {
+            val crane = LuffingCrane(LuffingCraneSpec(backstop = backstop), jibAngle = spec.maxJibAngle)
+            crane.wind.set(0.0, 180.0); crane.wind.speedTarget = 40.0
+            var peak = 0.0; var worst = 0.0
+            runUntil(crane, 0.0, crane.readyAt + 30.0) {
+                peak = maxOf(peak, crane.jibAngle)
+                for (b in crane.backstops) worst = maxOf(worst, crane.truss.utilisation(crane.store, b))
+            }
+            return peak to worst
+        }
+        val (held, worst) = storm(true)
+        val (over, _) = storm(false)
+        assertTrue(held < 97.0, "held a few degrees past the top: $held°")
+        assertTrue(worst < 0.8, "the struts within their strength: $worst")
+        assertTrue(over > 105.0, "without them it goes back over: $over°")
+    }
+
+    @Test
+    fun `the limiter stops it luffing out past where the chart rates the load, and lets it luff in`() {
+        val spec = LuffingCraneSpec()
+        val crane = LuffingCrane(spec, jibAngle = spec.jibAngleFor(spec.maxLoadRadius), loadTonnes = 8.0)
+        var t = settled(crane)
+        val limit = crane.loadChart.maxRadiusFor(8.0)
+        assertTrue(limit in 25.0..30.0, "8 t goes out to $limit m")
+        crane.radiusTarget = 45.0
+        t = runUntil(crane, t, t + 40.0)
+        assertTrue(crane.luffingOutStopped, "stopped")
+        assertEquals(limit, crane.radiusTarget, 1e-6, "held at the chart's limit for 8 t")
+        assertEquals(limit, crane.radius, 0.8, "and the jib is there")
+        assertTrue(crane.hookLoadTonnes <= crane.ratedLoadTonnes() * 1.02, "on the chart: ${crane.hookLoadTonnes} t of ${crane.ratedLoadTonnes()} t")
+        crane.radiusTarget = 15.0
+        assertTrue(!crane.luffingOutStopped)
+        t = runUntil(crane, t, t + 25.0)
+        assertEquals(15.0, crane.radius, 0.6, "luffing in is always allowed")
+        // Off, it goes where it's told.
+        crane.limiter = false
+        crane.radiusTarget = 40.0
+        runUntil(crane, t, t + 45.0)
+        // Twice what the chart allows there bends the jib and mast further out than the trim has
+        // caught up with yet.
+        assertEquals(40.0, crane.radius, 1.5)
+        assertTrue(crane.hookLoadTonnes > crane.ratedLoadTonnes(), "over the chart")
+    }
+
+    @Test
+    fun `a load put on beyond the chart holds the jib where it is rather than luffing it in`() {
+        val crane = LuffingCrane(jibAngle = 30.0)
+        var t = settled(crane)
+        val start = crane.radius
+        crane.loadTonnes = 8.0
+        crane.radiusTarget = 48.0
+        t = runUntil(crane, t, t + 10.0)
+        assertTrue(crane.luffingOutStopped)
+        assertEquals(start, crane.radius, 0.6, "held, not moved")
+        // It had started out in the second or two before the load was on enough to stop it.
+        assertTrue(crane.luff.target in 29.5..30.0, "the drive held about where the jib was: ${crane.luff.target}°")
+        runUntil(crane, t, t + 1.0)
+    }
+
     private fun anythingFailed(crane: LuffingCrane) =
         (0 until crane.truss.size).any { crane.truss.hasBuckled(it) || crane.truss.yieldStrain(it) > 0.0 || crane.truss.isTorn(it) }
 

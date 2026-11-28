@@ -93,6 +93,13 @@ class TrussTest {
         store.setVelocity(b, Vector3(1e4, 0.0, 0.0))
         assertTrue(forcesOf(buffer, store).getValue(b).x >= 0.0)
         assertTrue(runCatching { Truss.Member(a, b, 1e-4, steel, tensionOnly = true, compressionOnly = true) }.isFailure)
+        // With failure on, standing well clear (far past a pulled member's rupture strain) it
+        // neither yields nor tears.
+        val failing = Truss(store, listOf(Truss.Member(a, b, 1e-4, steel, restLength = 1.0, compressionOnly = true, yieldStress = 300e6, ruptureStrain = 0.1)))
+        failing.failure = true
+        store.setPosition(b, Vector3(3.0, 0.0, 0.0))
+        forcesOf(failing, store)
+        assertTrue(!failing.isTorn(0) && failing.yieldStrain(0) == 0.0, "clear, and unharmed")
     }
 
     /** A rope from a fixed drum up over a fixed sheave and down in [falls] parts to a hook block,

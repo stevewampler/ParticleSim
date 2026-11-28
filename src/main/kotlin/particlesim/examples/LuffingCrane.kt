@@ -102,6 +102,12 @@ data class LuffingCraneSpec(
     val hoistSpeed: Double = 1.5,
     val hoistAcceleration: Double = 0.6,
     val minHookHeight: Double = 3.0,
+    /** Backstop struts from the turntable's back corners to the jib's foot, bearing once the jib
+     * passes [backstopAngle] - so a jib flung up (a load dropped, the rope eased) or blown back
+     * stops there instead of going over backwards. */
+    val backstop: Boolean = true,
+    val backstopAngle: Double = 87.0,
+    val backstopArea: Double = 80e-4,
 ) {
     val halfWidth: Double get() = mastWidth / 2
     val turntableTop: Double get() = mastHeight + turntableHeight
@@ -154,9 +160,14 @@ data class LuffingCraneSpec(
  *   pivots freely about them, with a head sheave at its far end. Nothing but the luffing rope
  *   holds it up.
  * - **A-frame**: four legs from the turntable's top corners to an apex above the mast. The
- *   luffing rope runs from the apex to the jib head - its length, paid out or hauled in by the
- *   luffing winch, sets the jib's angle. The counter-jib, carrying both winches and the ballast,
- *   hangs from the apex on a tie bar and pulls it back against the rope.
+ *   luffing rope is reeved ([Truss.Reeving]) from the luffing winch on the counter-jib up over
+ *   the apex's sheaves and down in six falls to the jib head - the length the winch hauls in sets
+ *   the jib's angle, and the lead line's pull bears on the apex too. The counter-jib, carrying
+ *   both winches and the ballast, hangs from the apex on a tie bar and pulls it back against the
+ *   rope.
+ * - **Backstop** ([LuffingCraneSpec.backstop]): two compression-only struts from the turntable's
+ *   back corners to the jib's first panel, clear of it over the whole working range and bearing
+ *   once it passes [LuffingCraneSpec.backstopAngle].
  * - **Hook**: hangs from the jib head on a tension-only hoist rope.
  *
  * The luffing drive moves the jib angle ([luff], degrees); the rope's length follows from the
@@ -164,6 +175,12 @@ data class LuffingCraneSpec(
  * the jib's sag so the jib really sits at the angle asked for. The hoist holds the hook at
  * [hookHeightTarget] while the jib luffs - "level luffing" - by paying out or hauling in as the
  * head rises and falls.
+ *
+ * Its [loadChart] rates [LuffingCraneSpec.maxLoadTonnes] out to [LuffingCraneSpec.maxLoadRadius],
+ * falling to the tip load with the jib right down. With the [limiter] on, as a real crane's load
+ * moment limiter does, it won't luff out past where the chart rates what's on the hook: the
+ * luffing drive is held there (or where the jib is, if a load came on beyond it) - luffing in is
+ * always allowed.
  *
  * Gravity ramps on over [rampSeconds] under heavy structural damping, held for [settlingSeconds]
  * more and then eased off; the drives answer from [readyAt].
@@ -266,16 +283,26 @@ class LuffingCrane(
     // ---- Members.
 
     /** What each member is part of, for colouring and drawing. */
-    enum class Part { MAST_CHORD, MAST_WEB, TURNTABLE, JIB_CHORD, JIB_WEB, JIB_HEAD, COUNTER_JIB_CHORD, COUNTER_JIB_WEB, A_FRAME, TIE, LUFFING_ROPE, HOIST_ROPE }
+    enum class Part { MAST_CHORD, MAST_WEB, TURNTABLE, JIB_CHORD, JIB_WEB, JIB_HEAD, COUNTER_JIB_CHORD, COUNTER_JIB_WEB, A_FRAME, TIE, LUFFING_ROPE, HOIST_ROPE, BACKSTOP }
 
     private val memberList = ArrayList<Truss.Member>()
     private val partList = ArrayList<Part>()
-    private fun member(a: Int, b: Int, area: Double, part: Part): Int {
+    private fun member(a: Int, b: Int, area: Double, part: Part, falls: Int = 1, restLength: Double? = null): Int {
         val length = (store.position(b) - store.position(a)).length()
         memberList += when (part) {
-            Part.LUFFING_ROPE, Part.HOIST_ROPE -> Truss.Member(
+            Part.LUFFING_ROPE -> Truss.Member(
                 a, b, area, WIRE_ROPE_MODULUS, tensionOnly = true, restLength = length, stiffnessDamping = TowerCrane.ROPE_DAMPING,
-                breakingForce = if (part == Part.LUFFING_ROPE) spec.luffingRopeBreakingForce else spec.hoistRopeBreakingForce,
+                breakingForce = spec.luffingRopeBreakingForce * falls / spec.luffingRopeFalls,
+            )
+            Part.HOIST_ROPE -> Truss.Member(
+                a, b, area, WIRE_ROPE_MODULUS, tensionOnly = true, restLength = length, stiffnessDamping = TowerCrane.ROPE_DAMPING,
+                breakingForce = spec.hoistRopeBreakingForce,
+            )
+            Part.BACKSTOP -> Truss.Member(
+                a, b, area, STEEL_YOUNGS_MODULUS, restLength = restLength, compressionOnly = true,
+                yieldStress = spec.yieldStress,
+                bucklingStress = Truss.rankineBucklingStress(spec.yieldStress, STEEL_YOUNGS_MODULUS, length, Truss.tubeRadiusOfGyration(area)),
+                ruptureStrain = spec.ruptureStrain,
             )
             Part.TIE -> Truss.Member(a, b, area, STEEL_YOUNGS_MODULUS, tensionOnly = true, yieldStress = spec.yieldStress, ruptureStrain = spec.ruptureStrain)
             else -> Truss.Member(
@@ -292,8 +319,13 @@ class LuffingCrane(
     /** The bottom panel's four chords, in corner order. */
     val mastBaseChords: List<Int>
     val counterJibTie: Int
+    /** The luffing rope's six falls, apex to jib head ([axialForce][Truss.axialForce]: all six). */
     val luffingRope: Int
+    /** The luffing rope's lead line, from the winch on the counter-jib up to the apex. */
+    val luffingLead: Int
     val hoistRope: Int
+    /** The backstop struts (-z side, +z side), or none. */
+    val backstops: List<Int>
 
     /** One panel of a square lattice from cross-section [lo] to [hi] (four nodes each, going
      * round): chords, a diagonal on every face (alternating with [parity]), and [hi]'s edges and
@@ -367,13 +399,29 @@ class LuffingCrane(
         }
         counterJibTie = member(apex, top.last()!!, spec.tieArea, Part.TIE)
 
-        // The ropes' rest lengths are set every step (see updateRopes).
-        luffingRope = member(apex, jibHead, spec.luffingRopeArea, Part.LUFFING_ROPE)
+        // The ropes' rest lengths are set every step (see updateCouplings).
+        luffingLead = member(counterJibTop[luffingWinchPanel]!!, apex, spec.luffingRopeArea / spec.luffingRopeFalls, Part.LUFFING_ROPE)
+        luffingRope = member(apex, jibHead, spec.luffingRopeArea, Part.LUFFING_ROPE, falls = spec.luffingRopeFalls)
         hoistRope = member(jibHead, hookNode, spec.hoistRopeArea, Part.HOIST_ROPE)
+
+        // Backstops: their length with the jib at the backstop angle, so they bear from there.
+        backstops = if (!spec.backstop) emptyList() else listOf(0 to 0, 3 to 1).map { (c, k) ->
+            val (x, z) = corner(c)
+            val bears = onJib(spec.backstopAngle, spec.jibPanel, 0.0, z) - Vector3(x, spec.turntableTop, z)
+            member(turntableUpper[c], jib[0][k], spec.backstopArea, Part.BACKSTOP, restLength = bears.length())
+        }
     }
 
     val parts: List<Part> = partList
-    val truss = Truss(store, memberList, stiffnessDamping = 3e-4, name = "steel")
+    val truss = Truss(
+        store, memberList, stiffnessDamping = 3e-4, name = "steel",
+        reevings = listOf(Truss.Reeving(listOf(luffingLead, luffingRope), listOf(1, spec.luffingRopeFalls))),
+    )
+    /** The luffing rope's reeving, in [truss]'s [Truss.reevings]. */
+    val luffingReeving: Int = 0
+    /** The lead line's length as built: the winch and apex are both on the crane, so it barely
+     * changes. */
+    private val leadLength = truss.restLength(luffingLead)
 
     // ---- Drives and couplings.
 
@@ -383,7 +431,35 @@ class LuffingCrane(
     /** The hook's radius the jib is luffing to: [luff]'s target, as a radius. */
     var radiusTarget: Double
         get() = spec.headRadius(luff.target)
-        set(value) { luff.target = spec.jibAngleFor(value) }
+        set(value) { luff.target = spec.jibAngleFor(value); luffingOutStopped = false }
+
+    /** Its load chart: [LuffingCraneSpec.maxLoadTonnes] out to [LuffingCraneSpec.maxLoadRadius],
+     * falling to the tip load with the jib right down. */
+    val loadChart = LoadChart(spec.maxLoadTonnes, spec.maxLoadRadius, spec.tipLoadTonnes, spec.maxRadius)
+
+    /** Luffs to [degrees] above horizontal (clamped to the jib's range), as [radiusTarget] does
+     * to a radius. */
+    fun luffTo(degrees: Double) { luff.target = degrees; luffingOutStopped = false }
+
+    /** The load moment limiter (see [LuffingCrane]): on unless turned off. */
+    var limiter: Boolean = true
+
+    /** Whether the limiter has held the jib short of where it was asked to luff out to - until a
+     * new radius is asked for. */
+    var luffingOutStopped: Boolean = false
+        private set
+    /** Where the limiter is holding a jib that was already beyond the chart's limit for its load. */
+    private var heldAt: Double? = null
+
+    /** The jib angle the limiter won't let it luff out past (smaller angles are further out). */
+    fun limitAngle(): Double = spec.jibAngleFor(loadChart.maxRadiusFor(hookLoadTonnes))
+
+    private fun applyLimiter() {
+        if (!limiter) { heldAt = null; return }
+        val limit = limitAngle()
+        val floor = if (luff.position >= limit) { heldAt = null; limit } else heldAt ?: luff.position.also { heldAt = it }
+        if (luff.target < floor) { luff.target = floor; luffingOutStopped = true }
+    }
     var hookHeightTarget: Double = hookHeight
         set(value) { field = value.coerceIn(spec.minHookHeight, spec.headHeight(spec.maxJibAngle) - MIN_ROPE) }
     /** The hoist rope's length from head to hook with the hook hanging still. */
@@ -429,7 +505,7 @@ class LuffingCrane(
             truss, store, groups,
             DoubleArray(truss.size) { i ->
                 when (parts[i]) {
-                    Part.LUFFING_ROPE -> CraneWind.ropeDragWidth(spec.luffingRopeArea, spec.luffingRopeFalls)
+                    Part.LUFFING_ROPE -> CraneWind.ropeDragWidth(memberList[i].area, if (i == luffingLead) 1 else spec.luffingRopeFalls)
                     Part.HOIST_ROPE -> CraneWind.ropeDragWidth(spec.hoistRopeArea, spec.hoistRopeFalls)
                     else -> CraneWind.tubeDragWidth(memberList[i].area)
                 }
@@ -467,11 +543,16 @@ class LuffingCrane(
     fun ringWeights(c: Int, degrees: Double): List<Pair<Int, Double>> = slewedCornerWeights(mastTop, h, c, degrees)
 
     /** The angle the jib actually sits at, degrees above horizontal: from its foot pins to its
-     * head, less the head's offset above the jib's bottom chords. */
+     * head, less the head's offset above the jib's bottom chords. Past 90 once it has gone back
+     * over the mast. */
     val jibAngle: Double get() {
         val foot = (store.position(jibFoot[0]) + store.position(jibFoot[1])) * 0.5
         val d = store.position(jibHead) - foot
-        return (atan2(d.y, hypot(d.x, d.z)) - atan2(spec.jibDepth / 2, spec.jibLength)) * 180 / PI
+        // Out along the way the turntable faces (its slew), so going over backwards reads as
+        // more than 90 degrees, not less.
+        val theta = slew.position * PI / 180
+        val out = d.x * cos(theta) - d.z * sin(theta)
+        return (atan2(d.y, out) - atan2(spec.jibDepth / 2, spec.jibLength)) * 180 / PI
     }
 
     /** The hook's actual radius: the head sheave's distance from the mast's axis. */
@@ -480,7 +561,7 @@ class LuffingCrane(
 
     private fun updateCouplings(t: Double) {
         for ((c, ring) in slewingRing.withIndex()) ring.setTarget(ringWeights(c, slew.position))
-        truss.setRestLength(luffingRope, maxOf(MIN_ROPE, spec.luffingRopeLength(luff.position) - luffTrim))
+        truss.setReevedRestLength(luffingReeving, spec.luffingRopeFalls * maxOf(MIN_ROPE, spec.luffingRopeLength(luff.position) - luffTrim) + leadLength)
         // The unstretched rope that hangs the hook's weight - at gravity's current ramp - at the
         // hoist's length.
         truss.setRestLength(hoistRope, hoist.position / (1 + store.mass(hookNode) * STANDARD_GRAVITY * gravity.factor(t) / hoistRopeStiffness))
@@ -489,6 +570,7 @@ class LuffingCrane(
     /** One step of [dt] from time [t]: the drives move toward their targets, then the physics. */
     fun step(t: Double) {
         if (t >= readyAt) {
+            applyLimiter()
             slew.advance(dt)
             luff.advance(dt)
         }
@@ -525,6 +607,12 @@ class LuffingCrane(
         val f = (t - easeStart) / easeSeconds
         return TowerCrane.SETTLING_DAMPING + (TowerCrane.OPERATING_DAMPING - TowerCrane.SETTLING_DAMPING) * f
     }
+
+    /** What it's rated to lift where the jib is, tonnes. */
+    fun ratedLoadTonnes(): Double = loadChart.ratedTonnes(radius)
+
+    /** What the hook is carrying now, tonnes: the load as it has come on (see [step]). */
+    val hookLoadTonnes: Double get() = (store.mass(hookNode) - spec.hookBlockMass) / 1000
 
     companion object {
         const val MAST_GROUP = "mast"

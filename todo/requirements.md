@@ -307,10 +307,16 @@ targeted for visualization.
   it depends only on relative velocity, not rest length.
 - **Truss**: a pin-jointed structure's members as one force, each member
   axial-only with its own stiffness `EA / L` (area, Young's modulus, rest
-  length), optionally tension-only (tie bars, wire rope), with a rest length
+  length), optionally tension-only (tie bars, wire rope) or compression-only
+  (a buffer, a backstop that only bears once it touches), with a rest length
   that can change while running (a hoist paying out rope) and damping along
   the member proportional to its stiffness. Reads back each member's axial
-  force and stress for colouring. Added for the `towerCrane`, `luffingCrane`, `gantryCrane`,
+  force and stress for colouring. A wire rope reeved over sheaves is a
+  *reeving*: several of its members (each span between sheaves) carrying a
+  number of falls each, every part at the one tension the whole rope's
+  stretch gives (`Σ falls × span` against its unstretched length, which the
+  winch sets), so a span of `n` falls pulls with `n T` and the lead line's
+  pull bears on the structure it runs down; it parts all at once. Added for the `towerCrane`, `luffingCrane`, `gantryCrane`,
   `crawlerCrane` and `guyDerrick` scenes (§9.6).
 - **Weighted attachment**: a stiff zero-length spring holding one particle
   at a weighted blend of others (weights summing to one), the reaction

@@ -6678,10 +6678,33 @@ load. Full `./gradlew test -q` suite green throughout.
       moving one moves both), hook height and load (to 30 t). The block,
       fixed-box and frame helpers moved to `CraneSceneParts.kt`, shared with
       `towerCrane`. Scene tested; checked in headless Chromium.
-- [ ] Possible next steps: a jib backstop at the top of its range, the
-      luffing rope reeved over the apex to a winch on the counter-jib (rather
-      than one member apex to head), a load chart that limits luffing out
-      with a heavy load.
+- [x] **`Truss` compression-only members and reevings** (branch
+      `crane-next`, 2026-11-28): a compression-only member bears once shorter
+      than its rest length and never pulls (a clear one doesn't yield or
+      tear with failure on); a `Reeving` runs one rope over frictionless
+      sheaves through several members, each carrying its falls times the
+      one tension from the whole rope's stretch, damped along the rope,
+      parting all at once. Component-tested: forces at drum, sheave and
+      hook; a hook settling on 1 and 4 falls (`W L0 / n² EA`); slack;
+      chunk independence; parting.
+- [x] **Luffing rope reeved** from the luffing winch on the counter-jib up
+      over the apex and down in six falls to the jib head (`luffingLead`,
+      `luffingRope`, `luffingReeving`): the lead line's pull now bears on
+      the apex and counter-jib. Tested: one tension in the lead and six in
+      the falls, the stretch, the trim still landing the jib on its angle.
+- [x] **Jib backstops**: two compression-only struts (80 cm²) from the
+      turntable's back corners to the jib's first panel, bearing past 87°.
+      Clear over the working range; parked at the top in a 40 m/s storm from
+      in front the jib stops at ~94° (struts at 0.68 of capacity) where
+      without them it goes back over past 115°. `jibAngle` now reads past
+      90° once the jib leans back, instead of folding back below it.
+- [x] **Load chart and limiter**: 12 t to 20 m then a constant-moment curve
+      to 3 t at 49 m (`LoadChart`). With `limiter` on (the scene's `load
+      limiter` checkbox), the luffing drive is held at the chart's radius for
+      the hook's load - or where the jib is, if the load came on beyond it -
+      and luffing in is always allowed; the readout says where it stopped.
+      Tested: 8 t stopped at ~27 m and luffing back in, off it goes to
+      40 m; a load put on at 30° holds the jib there.
 
 ## Goliath (gantry) crane (`gantryCrane`, branch `gantry-crane`)
 - [x] **`GantryCrane` model** (`particlesim.examples`): 40 t over a 30 m span,

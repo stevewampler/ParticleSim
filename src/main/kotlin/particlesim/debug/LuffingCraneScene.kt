@@ -12,6 +12,7 @@ import particlesim.render.ConnectionStyle
 import particlesim.render.Light
 import particlesim.render.SceneControl
 import particlesim.render.SceneOption
+import particlesim.render.SceneReadout
 import particlesim.render.SceneRegistry
 import particlesim.render.srgbToLinear
 
@@ -40,6 +41,11 @@ import particlesim.render.srgbToLinear
  * `paint` shows the crane's yellow. The load chart's limits are 12 t out to 20 m and 3 t with the
  * jib right down (49 m).
  *
+ * **Load chart** (readouts: `rated load` where the jib is, `load moment` - the hook's load as a %
+ * of it, amber from 90%, red over 100%): with `load limiter` (options, a checkbox, on by default)
+ * the crane won't luff out past where the chart rates what's on the hook - the readout says where
+ * it stopped. Luffing in is always allowed. Off, it luffs wherever it's told.
+ *
  * **Failure** (options: `failure`, a checkbox, off by default): off, the members just work
  * harder past the load chart; on, they yield, buckle and tear (see [particlesim.physics.Truss]) -
  * about 2.5-3 times the chart's load brings the jib down, and the crane with it. Torn members
@@ -65,6 +71,7 @@ class LuffingCraneScene : DemoScene {
         val tie = ConnectionStyles.cable("tie bars", Color(0.25, 0.25, 0.27), radius = 0.06)
         val luffing = ConnectionStyles.cable("luffing rope", Color(0.2, 0.2, 0.22), radius = 0.04)
         val hoist = ConnectionStyles.cable("hoist rope", Color(0.2, 0.2, 0.22), radius = 0.02)
+        val backstop = ConnectionStyles.paintedSteel("backstops", TowerCraneScene.CRANE_YELLOW, radius = 0.1)
         members.indices.associate { i ->
             members[i] to when (crane.parts[i]) {
                 Part.MAST_CHORD, Part.JIB_CHORD, Part.JIB_HEAD, Part.COUNTER_JIB_CHORD -> chord
@@ -74,6 +81,7 @@ class LuffingCraneScene : DemoScene {
                 Part.TIE -> tie
                 Part.LUFFING_ROPE -> luffing
                 Part.HOIST_ROPE -> hoist
+                Part.BACKSTOP -> backstop
             }
         }
     }
@@ -159,6 +167,7 @@ class LuffingCraneScene : DemoScene {
                 COLOURS_OPTION -> if (message.choice in COLOUR_MODES) colours = message.choice
                 FAILURE_OPTION -> if (message.choice in SceneOption.ON_OFF) { failure = message.choice == "on"; crane.failure = failure }
                 WindControls.GUSTS_OPTION -> windControls.setGusts(message.choice)
+                LIMITER_OPTION -> if (message.choice in SceneOption.ON_OFF) crane.limiter = message.choice == "on"
             }
             is SceneControlMessage.SetSceneControl -> setControl(message.name, message.value)
             else -> {}
@@ -171,7 +180,7 @@ class LuffingCraneScene : DemoScene {
         if (!value.isFinite()) return false
         when (name) {
             SLEW -> crane.slew.target = value
-            JIB_ANGLE -> crane.luff.target = value
+            JIB_ANGLE -> crane.luffTo(value)
             RADIUS -> crane.radiusTarget = value
             HOOK_HEIGHT -> crane.hookHeightTarget = value
             LOAD -> { if (value < 0.0) return false; crane.loadTonnes = value }
@@ -179,6 +188,12 @@ class LuffingCraneScene : DemoScene {
         }
         return true
     }
+
+    /** The load moment indicator, saying so when the limiter has stopped it luffing out. */
+    internal fun readouts(): List<SceneReadout> = loadChartReadouts(
+        crane.ratedLoadTonnes(), crane.hookLoadTonnes,
+        if (crane.luffingOutStopped) "luffing out stopped at %.1f m".format(spec.headRadius(crane.luff.target)) else "",
+    )
 
     /** The operator's controls: each target, with where the crane has got to. */
     internal fun controls(t: Double = 0.0): List<SceneControl> = listOf(
@@ -215,8 +230,12 @@ class LuffingCraneScene : DemoScene {
             visibleIds = emptySet(),
             lights = lights,
             skyColor = TowerCraneScene.SKY,
-            options = listOf(SceneOption.toggle(FAILURE_OPTION, failure), SceneOption(COLOURS_OPTION, COLOUR_MODES, colours), windControls.option()),
+            options = listOf(
+                SceneOption.toggle(FAILURE_OPTION, failure), SceneOption(COLOURS_OPTION, COLOUR_MODES, colours), windControls.option(),
+                SceneOption.toggle(LIMITER_OPTION, crane.limiter),
+            ),
             controls = controls(t),
+            readouts = readouts(),
             registry = SceneRegistry.build(forces = crane.forces, constraints = crane.constraints, groups = crane.groups, lights = lights),
         )
     }
@@ -224,6 +243,7 @@ class LuffingCraneScene : DemoScene {
     companion object {
         const val COLOURS_OPTION = "colours"
         const val FAILURE_OPTION = "failure"
+        const val LIMITER_OPTION = "load limiter"
         const val SLEW = "slew"
         const val JIB_ANGLE = "jib angle"
         const val RADIUS = "radius"

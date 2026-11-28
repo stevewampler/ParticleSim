@@ -301,7 +301,8 @@ class Truss(
             val length = maxOf(sqrt(dx * dx + dy * dy + dz * dz), MIN_LENGTH_FRACTION * rest[i])
             val k = axialStiffness[i] / rest[i]
             var tension = k * (length - plasticRest[i])
-            if (failing) {
+            // A compression-only member standing clear isn't being pulled: nothing to yield or tear.
+            if (failing && !(compressionOnly[i] && tension >= 0.0)) {
                 // Each member belongs to exactly one chunk, so writing its own entries is safe.
                 if (tension > yieldForce[i]) { plasticRest[i] = length - yieldForce[i] / k; tension = yieldForce[i] }
                 val cap = compressionCapacity(i)

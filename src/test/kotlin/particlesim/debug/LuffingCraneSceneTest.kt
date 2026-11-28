@@ -29,7 +29,7 @@ class LuffingCraneSceneTest {
         assertEquals(members, frame.connections, "no load yet, so no slings")
         assertEquals(members.toSet(), frame.connectionStyles.keys)
         assertEquals(
-            setOf("chords", "lattice", "turntable", "A-frame", "tie bars", "luffing rope", "hoist rope"),
+            setOf("chords", "lattice", "turntable", "A-frame", "tie bars", "luffing rope", "hoist rope", "backstops"),
             frame.connectionStyles.values.map { it.name }.toSet(),
         )
         val rope = crane.luffingRope
@@ -37,8 +37,8 @@ class LuffingCraneSceneTest {
         assertEquals("member stress", frame.lineLegend!!.label)
         assertEquals(emptySet(), frame.visibleIds)
         assertEquals(listOf("ballast", "hoist winch", "luffing winch", "cab", "hook block", "foundation", "ground"), frame.meshes.map { it.surface.name })
-        assertEquals(listOf("failure" to "off", "colours" to "stress", "gusts" to "off"), frame.options.map { it.name to it.selected })
-        assertEquals(listOf(true, false, true), frame.options.map { it.toggle }, "failure and gusts are checkboxes")
+        assertEquals(listOf("failure" to "off", "colours" to "stress", "gusts" to "off", "load limiter" to "on"), frame.options.map { it.name to it.selected })
+        assertEquals(listOf(true, false, true, true), frame.options.map { it.toggle }, "failure, gusts and the limiter are checkboxes")
     }
 
     @Test
@@ -78,6 +78,24 @@ class LuffingCraneSceneTest {
         assertEquals(4, slings.size)
         assertTrue(slings.all { frame.connectionStyles.getValue(it).name == "slings" })
         assertTrue("load" in frame.meshes.map { it.surface.name })
+    }
+
+    @Test
+    fun `the load limiter is a checkbox, and the readouts say where it stopped luffing out`() {
+        val scene = LuffingCraneScene()
+        val crane = scene.model
+        assertTrue(scene.frame(0.0).options.single { it.name == LuffingCraneScene.LIMITER_OPTION }.selected == "on")
+        scene.setControl(LuffingCraneScene.LOAD, 10.0)
+        scene.setControl(LuffingCraneScene.RADIUS, 45.0)
+        val t = run(scene, crane.readyAt + 12.0)
+        val readouts = scene.frame(t).readouts
+        assertEquals(crane.ratedLoadTonnes(), readouts.single { it.name == RATED_LOAD }.value, 1e-12)
+        val moment = readouts.single { it.name == LOAD_MOMENT }
+        assertTrue(crane.luffingOutStopped)
+        assertTrue(moment.note.startsWith("luffing out stopped at"), moment.note)
+        scene.handleControl(SceneControlMessage.SetSceneOption(LuffingCraneScene.LIMITER_OPTION, "off"), t)
+        assertTrue(!crane.limiter)
+        assertTrue(scene.frame(t).options.single { it.name == LuffingCraneScene.LIMITER_OPTION }.selected == "off")
     }
 
     @Test
