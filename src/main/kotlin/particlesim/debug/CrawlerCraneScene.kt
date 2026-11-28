@@ -256,7 +256,7 @@ class CrawlerCraneScene(jib: CrawlerJibSpec? = null) : DemoScene {
         val byStress = colours == "stress"
         val drawn = if (crane.truss.hasTorn) standing().map { members[it] } else members
         return SceneFrame(
-            camera = CAMERA,
+            camera = if (crane.jib != null) JIB_CAMERA else CAMERA,
             connections = drawn + slings,
             connectionStyles = (if (crane.truss.hasTorn) connectionStyles.filterKeys { it in drawn.toSet() } else connectionStyles) +
                 (slings styledAs ConnectionStyles.cable("slings", Color(0.2, 0.2, 0.22), radius = 0.02)),
@@ -291,5 +291,7 @@ class CrawlerCraneScene(jib: CrawlerJibSpec? = null) : DemoScene {
         const val SLING_DROP = 1.2
         val BOOM_RED = Color(0.75, 0.12, 0.1)
         val CAMERA = CameraPose(position = Vector3(30.0, 18.0, 62.0), lookAt = Vector3(12.0, 16.0, 0.0))
+        /** Back far enough to take in the boom, the jib (its tip up to ~60 m) and the hook. */
+        val JIB_CAMERA = CameraPose(position = Vector3(48.0, 30.0, 100.0), lookAt = Vector3(16.0, 30.0, 0.0))
     }
 }

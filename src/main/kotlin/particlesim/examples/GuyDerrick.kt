@@ -290,11 +290,14 @@ class GuyDerrick(
     private fun hookMass() = spec.hookBlockMass + 1000 * loadTonnes
     val hookNode: Int = node(Vector3(store.position(boomTip).x, hookHeight, 0.0), hookMass(), HOOK_GROUP, TowerCrane.HOOK_RADIUS)
 
+    /** The group the guys' anchors (or the stiff legs' feet) are in. */
+    val anchorGroup: String get() = if (stiffLegs == null) ANCHOR_GROUP else LEG_FEET_GROUP
+
     /** The guys' anchors, fixed in the ground - or with [stiffLegs], the legs' feet. */
     val anchors: List<Int> = if (stiffLegs == null) {
-        (0 until spec.guyCount).map { node(spec.anchor(it), 1.0, ANCHOR_GROUP, radius = null) }
+        (0 until spec.guyCount).map { node(spec.anchor(it), 1.0, anchorGroup, radius = null) }
     } else {
-        (0 until 2).map { node(stiffLegs.foot(it), 1.0, ANCHOR_GROUP, radius = null) }
+        (0 until 2).map { node(stiffLegs.foot(it), 1.0, anchorGroup, radius = null) }
     }
 
     /** Each guy's joints between its lengths, top to bottom (none with [stiffLegs]). */
@@ -487,11 +490,11 @@ class GuyDerrick(
         target = { slew.position }, targetRate = { slew.velocity },
     )
     /** The guys' sag swings and whips: damped with the rest (the guys standing still). */
-    private val stillGroup = if (stiffLegs == null) GUY_GROUP else ANCHOR_GROUP
+    private val stillGroup = if (stiffLegs == null) GUY_GROUP else anchorGroup
     val structuralDamping = SlewFrameDamping(DERRICK_GROUP, stillGroup, groups, { slewRate }, TowerCrane.SETTLING_DAMPING)
     /** Damping on the hook while the derrick settles, gone once it's ready. Unnamed: there's
      * nothing to edit in it. */
-    val hookSettling = SlewFrameDamping(HOOK_GROUP, ANCHOR_GROUP, groups, { 0.0 }, TowerCrane.SETTLING_DAMPING, name = null)
+    val hookSettling = SlewFrameDamping(HOOK_GROUP, anchorGroup, groups, { 0.0 }, TowerCrane.SETTLING_DAMPING, name = null)
     val gravity = RampedGravity(listOf(DERRICK_GROUP, HOOK_GROUP) + (if (stiffLegs == null) listOf(GUY_GROUP) else emptyList()), groups, rampSeconds)
 
     /** The crate a load comes in - the scene draws it, the wind pushes on it. */
@@ -530,7 +533,7 @@ class GuyDerrick(
     )
     val constraints: List<Constraint> = listOf(
         FixedPosition.atCurrentPositions(FOOT_GROUP, store, groups, name = "foot pin"),
-        FixedPosition.atCurrentPositions(ANCHOR_GROUP, store, groups, name = if (stiffLegs == null) "guy anchors" else "leg feet"),
+        FixedPosition.atCurrentPositions(anchorGroup, store, groups, name = anchorGroup),
         FixedPosition.atCurrentPositions(WINCH_GROUP, store, groups, name = "winches"),
     )
 
@@ -649,6 +652,7 @@ class GuyDerrick(
         const val BULL_WHEEL_GROUP = "bull wheel"
         const val FOOT_GROUP = "foot pin"
         const val ANCHOR_GROUP = "guy anchors"
+        const val LEG_FEET_GROUP = "leg feet"
         const val GUY_GROUP = "guys"
         const val WINCH_GROUP = "winches"
         const val HOOK_GROUP = "hook"
