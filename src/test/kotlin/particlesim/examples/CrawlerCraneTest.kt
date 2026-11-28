@@ -217,6 +217,54 @@ class CrawlerCraneTest {
     }
 
     @Test
+    fun `a luffing jib stands on the boom at its boom angle, its rope reeved up the boom over the strut`() {
+        val jib = CrawlerJibSpec()
+        val crane = CrawlerCrane(jib = jib, jibAngle = 40.0, hookHeight = 20.0)
+        assertEquals(jib.boomAngle, crane.boomAngle, 1e-9, "built at the jib's boom angle")
+        assertEquals(40.0, crane.jibAngle, 1e-9)
+        assertEquals(crane.jibTipRadius(40.0), crane.radius, 1e-9, "the hook hangs from the jib's tip")
+        assertEquals(crane.jibTip, crane.hookSheave)
+        assertEquals(crane.jibRopeLength(40.0), crane.truss.length(crane.store, crane.jibLuffingRope), 1e-9)
+        assertEquals(40.0, crane.jibAngleFor(crane.jibTipRadius(40.0)), 1e-9)
+        val t = settled(crane)
+        val tension = crane.truss.reevedTension(crane.store, crane.jibReeving)
+        assertTrue(tension > 5e3, "holding the jib up: $tension N")
+        assertEquals(jib.luffingRopeFalls * tension, crane.truss.axialForce(crane.store, crane.jibLuffingRope), 1e-6 * tension)
+        assertEquals(tension, crane.truss.axialForce(crane.store, crane.jibLuffingLead), 1e-6 * tension, "the lead up the boom")
+        assertEquals(40.0, crane.jibAngle, 0.3, "sits where it was built")
+        assertEquals(jib.boomAngle, crane.boomAngle, 0.5, "and so does the boom")
+        runUntil(crane, t, t + 1.0)
+    }
+
+    @Test
+    fun `the jib luffs out and in with the hook held level and the boom standing, and holds its chart's limits`() {
+        val jib = CrawlerJibSpec()
+        val crane = CrawlerCrane(jib = jib, jibAngle = 45.0, hookHeight = 20.0)
+        var t = settled(crane)
+        val chart = crane.jibChart!!
+        for ((radius, tonnes) in listOf(jib.maxLoadRadius to jib.maxLoadTonnes, chart.tipRadius to jib.tipLoadTonnes)) {
+            crane.radiusTarget = radius
+            var low = Double.MAX_VALUE; var high = -Double.MAX_VALUE; var boom = 0.0
+            t = runUntil(crane, t, t + 70.0) {
+                val y = crane.store.position(crane.hookNode).y
+                low = minOf(low, y); high = maxOf(high, y)
+                boom = maxOf(boom, abs(crane.boomAngle - jib.boomAngle))
+            }
+            assertTrue(!crane.jibLuff.moving, "arrived")
+            assertTrue(low > 18.5 && high < 21.5, "level luffing to $radius m: the hook stayed between $low and $high m")
+            assertTrue(boom < 1.0, "the boom stood: off by $boom°")
+            assertEquals(radius, crane.radius, 1.0, "luffed to $radius m")
+            crane.loadTonnes = tonnes
+            t = runUntil(crane, t, t + 12.0)
+            assertEquals(tonnes, crane.ratedLoadTonnes(t), 0.1 * tonnes, "the chart's limit there: radius ${crane.radius}, chart ${chart.ratedTonnes(crane.radius)}, tipping ${crane.tippingLoadTonnes(t)}")
+            val worst = (0 until crane.truss.size).maxBy { crane.truss.utilisation(crane.store, it) }
+            assertTrue(crane.truss.utilisation(crane.store, worst) < 0.7, "$tonnes t at $radius m: ${crane.parts[worst]} at ${crane.truss.utilisation(crane.store, worst)}")
+            crane.loadTonnes = 0.0
+            t = runUntil(crane, t, t + 4.0)
+        }
+    }
+
+    @Test
     fun `targets are clamped to the crane's reach`() {
         val spec = CrawlerCraneSpec()
         val crane = CrawlerCrane(spec)

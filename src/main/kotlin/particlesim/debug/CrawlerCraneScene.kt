@@ -3,6 +3,7 @@ package particlesim.debug
 import particlesim.core.ParticleStore
 import particlesim.core.Vector3
 import particlesim.examples.CrawlerCrane
+import particlesim.examples.CrawlerJibSpec
 import particlesim.examples.CrawlerCrane.Part
 import particlesim.render.CameraPose
 import particlesim.render.Color
@@ -49,9 +50,14 @@ import particlesim.render.srgbToLinear
  * **Failure** (options: `failure`, a checkbox, off by default): off, the members just work
  * harder; on, they yield, buckle and tear (see [particlesim.physics.Truss]) - a boom that hits
  * the ground as the crane goes over breaks up. Torn members disappear.
+ *
+ * **Luffing jib** (`CrawlerCraneScene(CrawlerJibSpec())`, the `crawlerLuffingJib` scene): the boom
+ * stands at 80 degrees with a 30 m luffing jib on its top, and `jib angle` (15-75 degrees) replaces
+ * `boom angle` - `radius` then moves the jib. Its luffing rope runs up the boom from a winch on the
+ * deck to a strut head held back to the boom's foot, and down to the jib's tip.
  */
-class CrawlerCraneScene : DemoScene {
-    private val crane = CrawlerCrane()
+class CrawlerCraneScene(jib: CrawlerJibSpec? = null) : DemoScene {
+    private val crane = if (jib == null) CrawlerCrane() else CrawlerCrane(jib = jib, hookHeight = 20.0)
     override val dt: Double = crane.dt
     override val store: ParticleStore = crane.store
     private val spec = crane.spec
@@ -71,6 +77,11 @@ class CrawlerCraneScene : DemoScene {
         val pendant = ConnectionStyles.cable("pendants", Color(0.25, 0.25, 0.27), radius = 0.05)
         val boomHoist = ConnectionStyles.cable("boom hoist rope", Color(0.2, 0.2, 0.22), radius = 0.04)
         val hoist = ConnectionStyles.cable("hoist rope", Color(0.2, 0.2, 0.22), radius = 0.03)
+        val jibChord = ConnectionStyles.paintedSteel("jib chords", BOOM_RED, radius = 0.06)
+        val jibWeb = ConnectionStyles.paintedSteel("jib lattice", BOOM_RED, radius = 0.03, joints = false)
+        val strut = ConnectionStyles.paintedSteel("jib strut", TowerCraneScene.CRANE_YELLOW, radius = 0.1)
+        val backstay = ConnectionStyles.cable("backstays", Color(0.25, 0.25, 0.27), radius = 0.05)
+        val jibLuffing = ConnectionStyles.cable("jib luffing rope", Color(0.2, 0.2, 0.22), radius = 0.035)
         members.indices.associate { i ->
             members[i] to when (crane.parts[i]) {
                 Part.BOOM_CHORD, Part.BOOM_TIP -> boomChord
@@ -81,6 +92,11 @@ class CrawlerCraneScene : DemoScene {
                 Part.PENDANT -> pendant
                 Part.BOOM_HOIST_ROPE -> boomHoist
                 Part.HOIST_ROPE -> hoist
+                Part.JIB_CHORD, Part.JIB_TIP -> jibChord
+                Part.JIB_WEB -> jibWeb
+                Part.STRUT -> strut
+                Part.BACKSTAY -> backstay
+                Part.JIB_LUFFING_ROPE -> jibLuffing
             }
         }
     }
@@ -118,15 +134,18 @@ class CrawlerCraneScene : DemoScene {
     private val cab = MovingBlock(store, Vector3(-2.2, 0.0, 0.1), Vector3(0.0, 2.2, 1.4), "cab") {
         upperFrame(pos(crane.deckLower[2]))
     }
+    /** Out along the boom, the way the hook block and load face. */
+    private fun outward() = pos(crane.boomTip) - mean(crane.boomFoot)
+
     private val hookBlock = MovingBlock(store, Vector3(-0.45, -0.25, -0.3), Vector3(0.45, 0.9, 0.3), "hook block") {
-        levelFrame(pos(crane.hookNode), pos(crane.boomTip) - mean(crane.boomFoot))
+        levelFrame(pos(crane.hookNode), outward())
     }
 
     /** The load hangs on slings below the hook, tilted with the rope. */
     private val loadBlock = MovingBlock(store, Vector3.ZERO, Vector3.ZERO, "load") {
         val hook = pos(crane.hookNode)
-        val y = (pos(crane.boomTip) - hook).normalized()
-        val z = (pos(crane.boomTip) - mean(crane.boomFoot)).cross(y).normalized()
+        val y = (pos(crane.hookSheave) - hook).normalized()
+        val z = outward().cross(y).normalized()
         CraneFrame(hook, y.cross(z), y, z)
     }
 
@@ -188,13 +207,24 @@ class CrawlerCraneScene : DemoScene {
         when (name) {
             SLEW -> crane.slew.target = value
             TRAVEL -> crane.travel.target = value
-            BOOM_ANGLE -> crane.luff.target = value
+            BOOM_ANGLE -> { if (crane.jib != null) return false; crane.luff.target = value }
+            JIB_ANGLE -> { if (crane.jib == null) return false; crane.jibLuff.target = value }
             RADIUS -> crane.radiusTarget = value
             HOOK_HEIGHT -> crane.hookHeightTarget = value
             LOAD -> { if (value < 0.0) return false; crane.loadTonnes = value }
             else -> return windControls.set(name, value)
         }
         return true
+    }
+
+    private val minRadius = jib?.let { crane.jibTipRadius(it.maxAngle) } ?: spec.minRadius
+    private val maxRadius = jib?.let { crane.jibTipRadius(it.minAngle) } ?: spec.maxRadius
+    private val maxHookHeight = (jib?.let { crane.jibTipHeight(it.maxAngle) } ?: spec.tipHeight(spec.maxBoomAngle)) - CrawlerCrane.MIN_ROPE
+
+    /** The boom angle - or with a jib, the jib angle. */
+    private fun luffControl(): SceneControl {
+        val j = crane.jib ?: return SceneControl(BOOM_ANGLE, "°", spec.minBoomAngle, spec.maxBoomAngle, crane.luff.target, crane.boomAngle)
+        return SceneControl(JIB_ANGLE, "°", j.minAngle, j.maxAngle, crane.jibLuff.target, crane.jibAngle)
     }
 
     /** The load moment indicator: rated load where it's working, and how much of it is on. */
@@ -204,9 +234,9 @@ class CrawlerCraneScene : DemoScene {
     internal fun controls(t: Double = 0.0): List<SceneControl> = listOf(
         SceneControl(SLEW, "°", -360.0, 360.0, crane.slew.target, crane.slewDegrees),
         SceneControl(TRAVEL, "m", -spec.maxTravel, spec.maxTravel, crane.travel.target, crane.travelled),
-        SceneControl(BOOM_ANGLE, "°", spec.minBoomAngle, spec.maxBoomAngle, crane.luff.target, crane.boomAngle),
-        SceneControl(RADIUS, "m", spec.minRadius, spec.maxRadius, crane.radiusTarget, crane.radius),
-        SceneControl(HOOK_HEIGHT, "m", spec.minHookHeight, spec.tipHeight(spec.maxBoomAngle) - CrawlerCrane.MIN_ROPE, crane.hookHeightTarget, store.position(crane.hookNode).y),
+        luffControl(),
+        SceneControl(RADIUS, "m", minRadius, maxRadius, crane.radiusTarget, crane.radius),
+        SceneControl(HOOK_HEIGHT, "m", spec.minHookHeight, maxHookHeight, crane.hookHeightTarget, store.position(crane.hookNode).y),
         SceneControl(LOAD, "t", 0.0, MAX_LOAD_CONTROL, crane.loadTonnes, (store.mass(crane.hookNode) - spec.hookBlockMass) / 1000),
     ) + windControls.controls(t)
 
@@ -249,6 +279,7 @@ class CrawlerCraneScene : DemoScene {
         const val SLEW = "slew"
         const val TRAVEL = "travel"
         const val BOOM_ANGLE = "boom angle"
+        const val JIB_ANGLE = "jib angle"
         const val RADIUS = "radius"
         const val HOOK_HEIGHT = "hook height"
         const val LOAD = "load"

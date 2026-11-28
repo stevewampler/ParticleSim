@@ -163,6 +163,61 @@ data class CrawlerCraneSpec(
 }
 
 /**
+ * A luffing jib rigged on a [CrawlerCrane]'s boom: the boom stands fixed at [boomAngle] and the
+ * jib, pinned at its top, luffs between [minAngle] and [maxAngle] (degrees above horizontal) to
+ * bring the hook in and out - reach well out over an obstruction the boom alone couldn't clear.
+ * Not from a data sheet: sizes and masses of about what a 100 t-class crawler's 30 m luffing jib
+ * weighs, the members chosen to work at sensible stresses at its rated loads.
+ *
+ * - The jib's luffing rope is reeved from a winch on the upperworks up the boom to a strut head
+ *   [strutHeight] up and back from the boom's top, and down in [luffingRopeFalls] falls to the
+ *   jib's tip.
+ * - Its load chart is structural: [maxLoadTonnes] out to [maxLoadRadius], falling to
+ *   [tipLoadTonnes] with the jib right down ([LoadChart]) - the rope's leverage from the strut
+ *   shrinks as the jib comes down, so what it can lift there is set by the jib and its rope, not
+ *   the crane's stability.
+ * - The strut (two legs to the jib's foot pins) is held back by two backstays to the boom's foot.
+ */
+data class CrawlerJibSpec(
+    val boomAngle: Double = 80.0,
+    val length: Double = 30.0,
+    val panels: Int = 12,
+    val width: Double = 1.4,
+    val depth: Double = 1.4,
+    val tipLength: Double = 1.0,
+    val minAngle: Double = 15.0,
+    val maxAngle: Double = 75.0,
+    val strutHeight: Double = 10.0,
+    /** How far the strut leans back from the boom's axis, degrees: square to the boom (90) its
+     * legs and the backstays (down along the boom) brace it best, but the rope then runs nearly
+     * along a jib luffed down and holds it with too little leverage - it snaps through; along the
+     * boom (0) the reverse. 45 gives the rope 7-9 m of leverage over the whole range. */
+    val strutAngle: Double = 45.0,
+    val maxLoadTonnes: Double = 12.0,
+    val maxLoadRadius: Double = 18.0,
+    val tipLoadTonnes: Double = 4.0,
+    // Masses, kg.
+    val massPerMetre: Double = 120.0,
+    val tipMass: Double = 500.0,
+    val strutMass: Double = 1500.0,
+    // Member cross-section areas, m^2.
+    val chordArea: Double = 35e-4,
+    val webArea: Double = 12e-4,
+    val tipArea: Double = 40e-4,
+    val strutArea: Double = 90e-4,
+    /** Each of the two backstays: steel bars. */
+    val backstayArea: Double = 30e-4,
+    /** Six falls of 20 mm rope's steel between the strut head and the jib tip. */
+    val luffingRopeArea: Double = 6 * 1.9e-4,
+    val luffingRopeFalls: Int = 6,
+    val luffingRopeBreakingForce: Double = 6 * 250e3,
+    val luffSpeedDegrees: Double = 1.0,
+    val luffAccelerationDegrees: Double = 0.3,
+) {
+    val panel: Double get() = (length - tipLength) / panels
+}
+
+/**
  * A crawler crane ([spec]) as a pin-jointed steel [Truss] at real stiffness and real masses,
  * moving at real speed like the other cranes - but standing on the ground rather than fixed to
  * it, so it can tip over. What it can lift is set by its stability more than its steel.
@@ -189,6 +244,10 @@ data class CrawlerCraneSpec(
  * outermost pads: over the end of the tracks or over their outer edges. Over the side that line
  * is nearer, so a load it can hold over the end can tip it over the side ([tippingLoadTonnes]).
  *
+ * Rigged with a luffing [jib] ([CrawlerJibSpec]), the boom stands at the jib's boom angle (the
+ * boom hoist holding it there) and the hook hangs from the jib's tip instead: [radiusTarget],
+ * [radius] and the level luffing then work the jib ([jibLuff], [jibAngle]).
+ *
  * Gravity ramps on over [rampSeconds] under heavy structural damping, held for [settlingSeconds]
  * more and then eased off; the drives answer from [readyAt].
  */
@@ -197,6 +256,10 @@ class CrawlerCrane(
     val dt: Double = CRANE_DT,
     slewDegrees: Double = 0.0,
     boomAngle: Double = 60.0,
+    /** A luffing jib on the boom, or none. */
+    val jib: CrawlerJibSpec? = null,
+    /** Where the jib starts, degrees above horizontal (with a [jib]). */
+    jibAngle: Double = 45.0,
     hookHeight: Double = 10.0,
     loadTonnes: Double = 0.0,
     val rampSeconds: Double = 3.0,
@@ -209,6 +272,9 @@ class CrawlerCrane(
     val store = ParticleStore()
     val groups = Groups()
     private val r = spec.ringHalf
+    /** The boom's angle as built: the jib's boom angle when one is rigged. */
+    private val startBoom = jib?.boomAngle ?: boomAngle
+    private val startJib = jib?.let { jibAngle.coerceIn(it.minAngle, it.maxAngle) } ?: 0.0
 
     private fun node(p: Vector3, mass: Double, group: String, radius: Double? = TowerCrane.NODE_RADIUS): Int {
         val id = store.create(position = p, mass = ScalarExpr.of(mass), radius = radius?.let { ScalarExpr.of(it) })
@@ -260,16 +326,57 @@ class CrawlerCrane(
         return Vector3(r + along * cos(a) - up * sin(a), spec.ringHeight + along * sin(a) + up * cos(a), side)
     }
 
+    /** The middle of the jib's foot pins (the boom's top at its last cross-section), the boom
+     * straight at the jib's boom angle, at slew zero. */
+    private fun jibPinsAt(): Vector3 = onBoom(jib!!.boomAngle, spec.boomPanels * spec.boomPanel, spec.boomDepth, 0.0)
+
+    /** A point of the jib straight at [degrees] above horizontal, at slew zero: [along] it from
+     * its foot pins, [up] off its bottom chords, [side] across. */
+    private fun onJib(degrees: Double, along: Double, up: Double, side: Double): Vector3 {
+        val a = degrees * PI / 180
+        return jibPinsAt() + Vector3(along * cos(a) - up * sin(a), along * sin(a) + up * cos(a), side)
+    }
+
+    /** The strut head: [CrawlerJibSpec.strutHeight] out from the jib's foot pins, leaning back
+     * [CrawlerJibSpec.strutAngle] from the boom's axis. */
+    private fun strutHeadAt(): Vector3 {
+        val a = (jib!!.boomAngle + jib.strutAngle) * PI / 180
+        return jibPinsAt() + Vector3(cos(a), sin(a), 0.0) * jib.strutHeight
+    }
+
+    /** The jib tip sheave's distance from the slewing axis, the jib straight at [degrees]. */
+    fun jibTipRadius(degrees: Double): Double = onJib(degrees, jib!!.length, jib.depth / 2, 0.0).x
+
+    /** The jib tip sheave's height, the jib straight at [degrees]. */
+    fun jibTipHeight(degrees: Double): Double = onJib(degrees, jib!!.length, jib.depth / 2, 0.0).y
+
+    /** The jib's luffing rope's span, strut head to tip, the jib straight at [degrees]. */
+    fun jibRopeLength(degrees: Double): Double = (onJib(degrees, jib!!.length, jib.depth / 2, 0.0) - strutHeadAt()).length()
+
+    /** The jib angle that puts its tip at [radius], clamped to its range. */
+    fun jibAngleFor(radius: Double): Double {
+        val j = jib!!
+        if (radius >= jibTipRadius(j.minAngle)) return j.minAngle
+        if (radius <= jibTipRadius(j.maxAngle)) return j.maxAngle
+        var lo = j.minAngle
+        var hi = j.maxAngle
+        repeat(60) {
+            val mid = (lo + hi) / 2
+            if (jibTipRadius(mid) > radius) lo = mid else hi = mid
+        }
+        return (lo + hi) / 2
+    }
+
     private val boomNodeMass = spec.boomMassPerMetre * spec.boomLength / (4 * spec.boomPanels)
     private val bw = spec.boomWidth / 2
     /** The boom's cross-sections from panel point 1, each four nodes going round it: bottom -z,
      * bottom +z, top +z, top -z. */
     val boom: List<List<Int>> = (1..spec.boomPanels).map { k ->
         listOf(0.0 to -bw, 0.0 to bw, spec.boomDepth to bw, spec.boomDepth to -bw).map { (up, side) ->
-            node(onBoom(boomAngle, k * spec.boomPanel, up, side), boomNodeMass, UPPER_GROUP)
+            node(onBoom(startBoom, k * spec.boomPanel, up, side), boomNodeMass, UPPER_GROUP)
         }
     }
-    val boomTip: Int = node(onBoom(boomAngle, spec.boomLength, spec.boomDepth / 2, 0.0), spec.boomTipMass, UPPER_GROUP)
+    val boomTip: Int = node(onBoom(startBoom, spec.boomLength, spec.boomDepth / 2, 0.0), spec.boomTipMass, UPPER_GROUP)
     /** The floating bail: the pendants from the boom tip and the boom hoist rope from the gantry
      * meet here. */
     val bail: Int = run {
@@ -278,10 +385,29 @@ class CrawlerCrane(
         node(tip + toApex * spec.pendantLength, spec.bailMass, UPPER_GROUP)
     }
 
+    // ---- The luffing jib, if rigged (all built at slew zero, like the rest).
+
+    /** The jib's foot pins: the boom's last cross-section's top nodes (-z, +z). */
+    val jibFoot: List<Int> = if (jib == null) emptyList() else listOf(boom.last()[3], boom.last()[2])
+    /** The jib's cross-sections from panel point 1, each four nodes going round it: bottom -z,
+     * bottom +z, top +z, top -z (the bottom ones on the line of its foot pins). */
+    val jibSections: List<List<Int>> = if (jib == null) emptyList() else (1..jib.panels).map { k ->
+        val jw = jib.width / 2
+        listOf(0.0 to -jw, 0.0 to jw, jib.depth to jw, jib.depth to -jw).map { (up, side) ->
+            node(onJib(startJib, k * jib.panel, up, side), jib.massPerMetre * jib.length / (4 * jib.panels), UPPER_GROUP)
+        }
+    }
+    /** The jib's tip sheave, the hook's when rigged. */
+    val jibTip: Int? = jib?.let { node(onJib(startJib, it.length, it.depth / 2, 0.0), it.tipMass, UPPER_GROUP) }
+    /** The strut head the jib's luffing rope runs over. */
+    val strutHead: Int? = jib?.let { node(strutHeadAt(), it.strutMass, UPPER_GROUP) }
+    /** The sheave the hook hangs from: the jib's tip if one is rigged, else the boom's. */
+    val hookSheave: Int = jibTip ?: boomTip
+
     var loadTonnes: Double = loadTonnes
         set(value) { require(value >= 0.0 && value.isFinite()); field = value }
     private fun hookMass() = spec.hookBlockMass + 1000 * loadTonnes
-    val hookNode: Int = node(Vector3(store.position(boomTip).x, hookHeight, 0.0), hookMass(), HOOK_GROUP, TowerCrane.HOOK_RADIUS)
+    val hookNode: Int = node(Vector3(store.position(hookSheave).x, hookHeight, 0.0), hookMass(), HOOK_GROUP, TowerCrane.HOOK_RADIUS)
 
     init {
         // Built at slew zero; turned to where it starts (positive turns +x toward -z, as the
@@ -298,13 +424,18 @@ class CrawlerCrane(
     // ---- Members.
 
     /** What each member is part of, for colouring and drawing. */
-    enum class Part { TRACK, CARBODY, UPPERWORKS, GANTRY, BOOM_CHORD, BOOM_WEB, BOOM_TIP, PENDANT, BOOM_HOIST_ROPE, HOIST_ROPE }
+    enum class Part { TRACK, CARBODY, UPPERWORKS, GANTRY, BOOM_CHORD, BOOM_WEB, BOOM_TIP, PENDANT, BOOM_HOIST_ROPE, HOIST_ROPE, JIB_CHORD, JIB_WEB, JIB_TIP, STRUT, BACKSTAY, JIB_LUFFING_ROPE }
 
     private val memberList = ArrayList<Truss.Member>()
     private val partList = ArrayList<Part>()
-    private fun member(a: Int, b: Int, area: Double, part: Part): Int {
+    private fun member(a: Int, b: Int, area: Double, part: Part, falls: Int = 1): Int {
         val length = (store.position(b) - store.position(a)).length()
         memberList += when (part) {
+            Part.JIB_LUFFING_ROPE -> Truss.Member(
+                a, b, area, WIRE_ROPE_MODULUS, tensionOnly = true, restLength = length, stiffnessDamping = TowerCrane.ROPE_DAMPING,
+                breakingForce = jib!!.luffingRopeBreakingForce * falls / jib.luffingRopeFalls,
+            )
+            Part.BACKSTAY -> Truss.Member(a, b, area, STEEL_YOUNGS_MODULUS, tensionOnly = true, yieldStress = spec.yieldStress, ruptureStrain = spec.ruptureStrain)
             Part.BOOM_HOIST_ROPE, Part.HOIST_ROPE -> Truss.Member(
                 a, b, area, WIRE_ROPE_MODULUS, tensionOnly = true, restLength = length, stiffnessDamping = TowerCrane.ROPE_DAMPING,
                 breakingForce = if (part == Part.BOOM_HOIST_ROPE) spec.boomHoistRopeBreakingForce else spec.hoistRopeBreakingForce,
@@ -361,6 +492,10 @@ class CrawlerCrane(
     val pendant: Int
     val boomHoistRope: Int
     val hoistRope: Int
+    /** The jib's luffing rope: its falls (strut head to tip) and its lead (up the boom from the
+     * winch), or -1 without a jib. */
+    val jibLuffingRope: Int
+    val jibLuffingLead: Int
 
     init {
         // Tracks, each a box lattice along x.
@@ -406,11 +541,42 @@ class CrawlerCrane(
         pendant = member(boomTip, bail, spec.pendantArea, Part.PENDANT)
         // The ropes' rest lengths are set every step (see updateCouplings).
         boomHoistRope = member(apex, bail, spec.boomHoistRopeArea, Part.BOOM_HOIST_ROPE)
-        hoistRope = member(boomTip, hookNode, spec.hoistRopeArea, Part.HOIST_ROPE)
+        hoistRope = member(hookSheave, hookNode, spec.hoistRopeArea, Part.HOIST_ROPE)
+
+        if (jib == null) {
+            jibLuffingRope = -1; jibLuffingLead = -1
+        } else {
+            // Jib: its first cross-section braced on itself and back to its foot pins, box panels
+            // out to the tip.
+            val first = jibSections[0]
+            bracedSection(first, jib.webArea, Part.JIB_WEB)
+            val (pinMinus, pinPlus) = jibFoot
+            member(pinMinus, first[0], jib.chordArea, Part.JIB_CHORD)
+            member(pinPlus, first[1], jib.chordArea, Part.JIB_CHORD)
+            member(pinPlus, first[2], jib.chordArea, Part.JIB_CHORD)
+            member(pinMinus, first[3], jib.chordArea, Part.JIB_CHORD)
+            member(pinMinus, first[1], jib.webArea, Part.JIB_WEB)
+            member(pinPlus, first[3], jib.webArea, Part.JIB_WEB)
+            for (k in 0 until jibSections.lastIndex) boxPanel(jibSections[k], jibSections[k + 1], k, jib.chordArea, jib.webArea, Part.JIB_CHORD, Part.JIB_WEB)
+            for (id in jibSections.last()) member(id, jibTip!!, jib.tipArea, Part.JIB_TIP)
+            // The strut on the jib's foot pins, held back to the boom's foot.
+            for (pin in jibFoot) member(strutHead!!, pin, jib.strutArea, Part.STRUT)
+            for (pin in boomFoot) member(strutHead!!, pin, jib.backstayArea, Part.BACKSTAY)
+            // The luffing rope: up the boom from its winch on the deck, over the strut head, down
+            // to the tip.
+            jibLuffingLead = member(deckUpper[1], strutHead!!, jib.luffingRopeArea / jib.luffingRopeFalls, Part.JIB_LUFFING_ROPE)
+            jibLuffingRope = member(strutHead, jibTip!!, jib.luffingRopeArea, Part.JIB_LUFFING_ROPE, falls = jib.luffingRopeFalls)
+        }
     }
 
     val parts: List<Part> = partList
-    val truss = Truss(store, memberList, stiffnessDamping = 3e-4, name = "steel")
+    val truss = Truss(
+        store, memberList, stiffnessDamping = 3e-4, name = "steel",
+        reevings = if (jib == null) emptyList() else listOf(Truss.Reeving(listOf(jibLuffingLead, jibLuffingRope), listOf(1, jib.luffingRopeFalls))),
+    )
+    /** The jib's luffing rope's reeving in [truss], with a jib. */
+    val jibReeving: Int = 0
+    private val jibLeadLength = if (jib == null) 0.0 else truss.restLength(jibLuffingLead)
 
     // ---- Drives and couplings.
 
@@ -418,19 +584,30 @@ class CrawlerCrane(
     /** How far along its tracks (+x) the travel drive has taken it from where it started, m. */
     val travel = Drive(0.0, spec.travelSpeed, spec.travelAcceleration, -spec.maxTravel, spec.maxTravel)
     /** The boom angle the boom hoist is driving to, degrees. */
-    val luff = Drive(boomAngle.coerceIn(spec.minBoomAngle, spec.maxBoomAngle), spec.luffSpeedDegrees, spec.luffAccelerationDegrees, spec.minBoomAngle, spec.maxBoomAngle)
+    val luff = Drive(startBoom.coerceIn(spec.minBoomAngle, spec.maxBoomAngle), spec.luffSpeedDegrees, spec.luffAccelerationDegrees, spec.minBoomAngle, spec.maxBoomAngle)
     /** The hook's radius the boom is luffing to: [luff]'s target, as a radius. */
+    /** The jib angle the jib's luffing winch is driving to, degrees (with a [jib]; else unused). */
+    val jibLuff = Drive(startJib, jib?.luffSpeedDegrees ?: 1.0, jib?.luffAccelerationDegrees ?: 1.0, jib?.minAngle ?: 0.0, jib?.maxAngle ?: 1.0)
+    /** The hook's radius it's luffing to: [luff]'s target as a radius - or with a [jib],
+     * [jibLuff]'s. */
     var radiusTarget: Double
-        get() = spec.tipRadius(luff.target)
-        set(value) { luff.target = spec.boomAngleFor(value) }
+        get() = if (jib != null) jibTipRadius(jibLuff.target) else spec.tipRadius(luff.target)
+        set(value) { if (jib != null) jibLuff.target = jibAngleFor(value) else luff.target = spec.boomAngleFor(value) }
+    /** The hook's sheave's height as the luffing drive stands, a straight boom or jib's. */
+    private fun sheaveHeight(): Double = if (jib != null) jibTipHeight(jibLuff.position) else spec.tipHeight(luff.position)
+    /** The highest the hook's sheave goes. */
+    private val topSheaveHeight = if (jib != null) jibTipHeight(jib.maxAngle) else spec.tipHeight(spec.maxBoomAngle)
     var hookHeightTarget: Double = hookHeight
-        set(value) { field = value.coerceIn(spec.minHookHeight, spec.tipHeight(spec.maxBoomAngle) - MIN_ROPE) }
-    private val hoist = Drive(truss.restLength(hoistRope), spec.hoistSpeed, spec.hoistAcceleration, MIN_ROPE, spec.tipHeight(spec.maxBoomAngle) - spec.minHookHeight)
+        set(value) { field = value.coerceIn(spec.minHookHeight, topSheaveHeight - MIN_ROPE) }
+    private val hoist = Drive(truss.restLength(hoistRope), spec.hoistSpeed, spec.hoistAcceleration, MIN_ROPE, topSheaveHeight - spec.minHookHeight)
     private val hoistRopeStiffness = WIRE_ROPE_MODULUS * spec.hoistRopeArea
 
     /** How much shorter than a straight boom's geometry the boom hoist rope is hauled in, learnt
      * from the angle the boom actually sits at (see [LuffingCrane.luffTrim]). */
     var luffTrim: Double = 0.0
+        private set
+    /** The same for the jib's luffing rope (each fall's span), with a [jib]. */
+    var jibTrim: Double = 0.0
         private set
     private var tipOffset = 0.0
 
@@ -480,6 +657,8 @@ class CrawlerCrane(
                     Part.PENDANT -> 2 * CraneWind.tubeDragWidth(spec.pendantArea / 2)
                     Part.BOOM_HOIST_ROPE -> CraneWind.ropeDragWidth(spec.boomHoistRopeArea, spec.boomHoistRopeFalls)
                     Part.HOIST_ROPE -> CraneWind.ropeDragWidth(spec.hoistRopeArea, spec.hoistRopeFalls)
+                    Part.JIB_LUFFING_ROPE -> CraneWind.ropeDragWidth(memberList[i].area, if (i == jibLuffingLead) 1 else jib!!.luffingRopeFalls)
+                    Part.BACKSTAY -> CraneWind.tubeDragWidth(memberList[i].area)
                     else -> CraneWind.tubeDragWidth(memberList[i].area)
                 }
             },
@@ -510,7 +689,10 @@ class CrawlerCrane(
 
     private val integrator = Integrator()
 
-    init { updateCouplings(0.0) }
+    init {
+        if (jib != null) luff.target = jib.boomAngle
+        updateCouplings(0.0)
+    }
 
     fun ringWeights(c: Int, degrees: Double): List<Pair<Int, Double>> = slewedCornerWeights(ringSquare, r, c, degrees)
 
@@ -524,10 +706,19 @@ class CrawlerCrane(
     /** Where the slewing axis is: the middle of the carbody's ring square. */
     fun axis(): Vector3 = ringSquare.fold(Vector3.ZERO) { s, id -> s + store.position(id) } * 0.25
 
-    /** The hook's actual radius: the tip sheave's horizontal distance from the slewing axis. */
+    /** The hook's actual radius: its sheave's horizontal distance from the slewing axis. */
     val radius: Double get() {
-        val d = store.position(boomTip) - axis()
+        val d = store.position(hookSheave) - axis()
         return hypot(d.x, d.z)
+    }
+
+    /** The angle the jib actually sits at, degrees above horizontal (with a [jib]). */
+    val jibAngle: Double get() {
+        val j = jib ?: return Double.NaN
+        val pins = (store.position(jibFoot[0]) + store.position(jibFoot[1])) * 0.5
+        val d = store.position(jibTip!!) - pins
+        val theta = slew.position * PI / 180
+        return (atan2(d.y, d.x * cos(theta) - d.z * sin(theta)) - atan2(j.depth / 2, j.length)) * 180 / PI
     }
     val slewDegrees: Double get() = slew.position
 
@@ -604,7 +795,11 @@ class CrawlerCrane(
     /** What it's rated to lift as it stands, in the wind blowing at [t]:
      * [CrawlerCraneSpec.ratingFraction] of the tipping load, and no more than
      * [CrawlerCraneSpec.maxLoadTonnes]. */
-    fun ratedLoadTonnes(t: Double): Double = minOf(spec.maxLoadTonnes, spec.ratingFraction * tippingLoadTonnes(t))
+    fun ratedLoadTonnes(t: Double): Double =
+        minOf(jibChart?.ratedTonnes(radius) ?: spec.maxLoadTonnes, spec.ratingFraction * tippingLoadTonnes(t))
+
+    /** The jib's structural load chart, with a [jib]: to its tip with it right down. */
+    val jibChart: LoadChart? = jib?.let { LoadChart(it.maxLoadTonnes, it.maxLoadRadius, it.tipLoadTonnes, jibTipRadius(it.minAngle)) }
 
     /** How far the carbody has tilted from level, degrees. */
     val tilt: Double get() {
@@ -617,6 +812,9 @@ class CrawlerCrane(
         for ((c, ring) in slewingRing.withIndex()) ring.setTarget(ringWeights(c, slew.position))
         truss.setRestLength(boomHoistRope, maxOf(MIN_ROPE, spec.boomLineLength(luff.position) - spec.pendantLength - luffTrim))
         truss.setRestLength(hoistRope, hoist.position / (1 + store.mass(hookNode) * STANDARD_GRAVITY * gravity.factor(t) / hoistRopeStiffness))
+        if (jib != null) {
+            truss.setReevedRestLength(jibReeving, jib.luffingRopeFalls * maxOf(MIN_ROPE, jibRopeLength(jibLuff.position) - jibTrim) + jibLeadLength)
+        }
     }
 
     /** One step of [dt] from time [t]: the drives move toward their targets, then the physics. */
@@ -624,6 +822,7 @@ class CrawlerCrane(
         if (t >= readyAt) {
             slew.advance(dt)
             luff.advance(dt)
+            jibLuff.advance(dt)
             travel.advance(dt)
             val move = travelVelocity() * dt
             if (move.x != 0.0 || move.z != 0.0) ground.advance(move.x, move.z)
@@ -631,9 +830,13 @@ class CrawlerCrane(
         val trimTime = if (t < readyAt) LuffingCrane.SETTLING_TRIM_SECONDS else trimSeconds
         val error = spec.boomLineLength(boomAngle) - spec.boomLineLength(luff.position)
         luffTrim = (luffTrim + error * dt / trimTime).coerceIn(-LuffingCrane.MAX_TRIM, LuffingCrane.MAX_TRIM)
-        tipOffset += (store.position(boomTip).y - spec.tipHeight(luff.position) - tipOffset) * (dt / trimTime)
+        if (jib != null) {
+            val jibError = jibRopeLength(jibAngle) - jibRopeLength(jibLuff.position)
+            jibTrim = (jibTrim + jibError * dt / trimTime).coerceIn(-LuffingCrane.MAX_TRIM, LuffingCrane.MAX_TRIM)
+        }
+        tipOffset += (store.position(hookSheave).y - sheaveHeight() - tipOffset) * (dt / trimTime)
         if (t >= readyAt) {
-            hoist.target = spec.tipHeight(luff.position) + tipOffset - hookHeightTarget
+            hoist.target = sheaveHeight() + tipOffset - hookHeightTarget
             hoist.advance(dt)
         }
         val mass = store.mass(hookNode)

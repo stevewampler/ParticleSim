@@ -126,4 +126,22 @@ class CrawlerCraneSceneTest {
         val track = centre(scene, scene.frame(t), "track 2")
         assertTrue(track.y > 1.5, "the +z track lifted: $track")
     }
+
+    @Test
+    fun `with a luffing jib, the jib angle replaces the boom angle and the radius moves the jib`() {
+        val scene = CrawlerCraneScene(particlesim.examples.CrawlerJibSpec())
+        val crane = scene.model
+        val controls = scene.frame(0.0).controls
+        assertEquals(listOf("slew", "travel", "jib angle", "radius", "hook height", "load", "wind", "wind direction"), controls.map { it.name })
+        assertEquals(crane.jib!!.minAngle to crane.jib!!.maxAngle, controls[2].min to controls[2].max)
+        assertTrue(!scene.setControl("boom angle", 60.0), "the boom stands")
+        scene.handleControl(SceneControlMessage.SetSceneControl("radius", 25.0), 0.0)
+        assertEquals(crane.jibAngleFor(25.0), crane.jibLuff.target, 1e-9)
+        scene.handleControl(SceneControlMessage.SetSceneControl("jib angle", 50.0), 0.0)
+        assertEquals(50.0, crane.jibLuff.target)
+        val frame = scene.frame(0.0)
+        val names = frame.connectionStyles.values.map { it.name }.toSet()
+        assertTrue(names.containsAll(setOf("jib chords", "jib lattice", "jib strut", "backstays", "jib luffing rope")), "$names")
+        assertEquals(crane.jibChart!!.ratedTonnes(crane.radius).coerceAtMost(crane.ratedLoadTonnes(0.0)), frame.readouts.single { it.name == RATED_LOAD }.value, 1e-9)
+    }
 }

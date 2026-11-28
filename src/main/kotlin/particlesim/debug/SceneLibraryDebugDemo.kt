@@ -62,6 +62,7 @@ fun main(args: Array<String>) {
         "luffingCrane" to { LuffingCraneScene() },
         "gantryCrane" to { GantryCraneScene() },
         "crawlerCrane" to { CrawlerCraneScene() },
+        "crawlerLuffingJib" to { CrawlerCraneScene(particlesim.examples.CrawlerJibSpec()) },
         "guyDerrick" to { GuyDerrickScene() },
     )
     val requestedScene = args.getOrNull(0)

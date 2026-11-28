@@ -6802,7 +6802,23 @@ load. Full `./gradlew test -q` suite green throughout.
       slipping against too much drag; the damping about a moved axis);
       tested on the crane: 10 m with 10 t on, the tracks not slipping, the
       pads still carrying the weight, the load swinging after the stop.
-- [ ] **A luffing jib on the boom** - in progress.
+- [x] **A luffing jib on the boom** (`CrawlerJibSpec`, the
+      `crawlerLuffingJib` scene - a separate scene so the main-boom crane
+      and its tests stay as they were): the boom stands at 80° and a 30 m
+      box jib pinned at its top luffs 15-75°, on a six-fall rope reeved from
+      a winch on the deck up the boom to a strut head and down to the jib's
+      tip; the strut (two legs on the jib's foot pins) is held back by two
+      backstays to the boom's foot. The hook hangs from the jib's tip, held
+      level as it luffs. A structural jib chart: 12 t to 18 m, 4 t at 36.7 m
+      (capped by the crane's stability).
+      - The strut leans back 45° from the boom: square to it (best braced)
+        the rope's leverage fell to ~1.3 m as the jib sagged and 4 t at the
+        tip snapped it through; straight up, the legs and backstays ran
+        nearly parallel and the strut tipped forward. 45° gives 7-9 m.
+      - Tested: geometry, the reeving (one tension in the lead, six in the
+        falls), luffing to both chart limits with the hook level and the
+        boom standing, steel and rope under 0.7 there; scene controls (jib
+        angle replaces boom angle) and readouts.
 
 ## Wind on the cranes (branch `derrick-crane-and-wind`)
 - [x] **`TrussWind` force** (`particlesim.physics`, §5.1): quasi-steady drag
