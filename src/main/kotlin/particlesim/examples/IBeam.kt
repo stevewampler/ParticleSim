@@ -300,7 +300,8 @@ class IBeam(
     val collisions = CollisionSystem(
         colliders.map { ParticleColliderRule(BEAM_GROUP, it, restitution = 0.0, staticFriction = 0.6, kineticFriction = 0.5) },
     )
-    private val integrator = Integrator()
+    // Shared out across threads: the lattice is most of the work (same result either way, §9.3).
+    private val integrator = Integrator(executor = Integrator.sharedPool)
     private var stepCount = 0L
 
     /** Whether the steel has given way (see the class doc) and the settling damping is cut. */

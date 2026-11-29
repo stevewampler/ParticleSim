@@ -455,6 +455,16 @@ run. It does not reform.
   `towerCrane`, `luffingCrane`, `gantryCrane`, `crawlerCrane`, `crawlerLuffingJib`, `guyDerrick` and
   `stiffLegDerrick` scenes' checkbox; the
   elastic lattice (§7) has its own.
+- **Elastic lattice failure** (the `iBeam` scene's checkbox): each cube of
+  the solid yields by von Mises - it carries a plastic strain, and past the
+  yield stress that grows along the stress deviator just enough to bring it
+  back (radial return, elastic-perfectly-plastic) - so plain tension yields
+  at the yield stress and pure shear at `yield / √3`. The part of a cube's
+  deformation that isn't an even strain (bending within the cube) yields
+  separately past a quarter of the yield strain, or plastic hinges lock. A
+  spring stretched past the rupture strain tears for good; cubes see a tear
+  from the next step on, so the result doesn't depend on visiting order
+  (§11).
 - `[stretch]` Extending breakability to the custom forces in §5.3, or to
   constraints (§6) themselves (e.g. an anchor that gives way under enough
   load), rather than just spring/damper connectors.

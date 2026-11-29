@@ -148,33 +148,124 @@ class ElasticLatticeTest {
         assertEquals(8 * v, block.nodeIds.sumOf { block.nodeVolume(it) }, 1e-12)
     }
 
+    /** Moves every node to where the uniform strain tensor (tensor shear components) takes it. */
+    private fun deform(lattice: ElasticLattice, store: ParticleStore, xx: Double, yy: Double, zz: Double, xy: Double = 0.0, yz: Double = 0.0, zx: Double = 0.0) {
+        for ((id, rest) in lattice.restPositions) {
+            val d = rest - lattice.origin
+            store.setPosition(id, lattice.origin + d + Vector3(
+                xx * d.x + xy * d.y + zx * d.z,
+                xy * d.x + yy * d.y + yz * d.z,
+                zx * d.x + yz * d.y + zz * d.z,
+            ))
+        }
+    }
+
+    /** Every cube's von Mises stress. */
+    private fun vonMises(lattice: ElasticLattice, store: ParticleStore) = lattice.cellStresses(store).map { it.vonMises }
+
     @Test
-    fun `with failure on, a spring stretched past yield takes a permanent set and holds the yield force`() {
+    fun `with failure on, a cube pulled past yield in tension comes back to the yield stress`() {
         val store = ParticleStore(); val groups = Groups()
         val bar = lattice(box(3, 2, 2), store, groups)
-        val yieldStrain = bar.yieldStress / e
-        val xEdges = (0 until bar.springCount).filter { s ->
+        val y = bar.yieldStress / e
+        // Plain tension: stretched along x, narrowing by Poisson's ratio 1/4 - von Mises is E times
+        // the stretch, 3x the yield stress.
+        deform(bar, store, 3 * y, -0.75 * y, -0.75 * y)
+        netForces(bar, store, groups)
+        assertEquals(0.0, bar.maxPlasticStrain(), "off: nothing yields")
+        assertTrue(vonMises(bar, store).all { abs(it / bar.yieldStress - 3.0) < 0.03 }, "elastic: ${vonMises(bar, store).map { it / bar.yieldStress }}")
+
+        bar.failure = true
+        netForces(bar, store, groups)
+        // (Within 2%: the return measures stress along the springs' unloaded directions, the
+        // readout along their stretched ones - a difference of order the strain, here ~0.4%,
+        // times the large hydrostatic part this held-sideways pull leaves.)
+        assertTrue(vonMises(bar, store).all { abs(it / bar.yieldStress - 1.0) < 0.02 }, "every cube back on the yield surface: ${vonMises(bar, store).map { it / bar.yieldStress }}")
+        // The plastic strain grew along the stress deviator - (2, -1, -1)/3 - by (q - yield) / 3G
+        // times 3/2: 2 y / 1.2 along x for G = E / 2.5.
+        val xEdge = (0 until bar.springCount).first { s ->
             val (p, q) = bar.springEnds(s)
             bar.isEdge(s) && bar.indexOf(p)!!.i != bar.indexOf(q)!!.i
         }
-        // Off: stretched 3x the yield strain, nothing yields.
-        strain(bar, store, 3 * yieldStrain, 0.0, 0.0)
+        // (To 0.5%: a spring's strain is its finite stretch, L / L0 - 1, not quite d.strain.d.)
+        assertEquals(2 * y / 1.2, bar.plasticStrain(xEdge), 1e-5)
+        // Each cube's equivalent plastic strain, sqrt(2/3 ep:ep), is the same along-x amount.
+        for (c in bar.cells.indices) assertEquals(2 * y / 1.2, bar.cellPlasticStrain(c), 1e-5)
+        // Evaluating again at the same state changes nothing: it's on the surface already.
+        val before = bar.plasticStrain(xEdge)
         netForces(bar, store, groups)
-        assertTrue((0 until bar.springCount).all { bar.plasticStrain(it) == 0.0 })
-        assertEquals(3 * yieldStrain, bar.elasticStrain(store, xEdges.first()), 1e-9)
+        assertEquals(before, bar.plasticStrain(xEdge), 1e-15)
 
-        // On: each spring along the stretch yields, keeping the yield strain as its elastic part.
-        bar.failure = true
-        netForces(bar, store, groups)
-        for (s in xEdges) {
-            assertEquals(2 * yieldStrain, bar.plasticStrain(s), 1e-9)
-            assertEquals(yieldStrain, bar.elasticStrain(store, s), 1e-9)
+        // Let go: it doesn't spring all the way back - the edges along x are now too long and push.
+        deform(bar, store, 0.0, 0.0, 0.0)
+        assertTrue(bar.tension(store, xEdge) < 0.0, "tension ${bar.tension(store, xEdge)}")
+        assertTrue(bar.nodePlasticStrains(bar.nodeIds).values.max() > 1.6 * y, "node sets ${bar.nodePlasticStrains(bar.nodeIds).values.max() / y}")
+    }
+
+    @Test
+    fun `in pure shear a cube yields at the von Mises shear stress, yield over root 3 - not early`() {
+        val tauYield = 250e6 / kotlin.math.sqrt(3.0)
+        val shearModulus = e / 2.5
+        fun shearedTo(tau: Double): Pair<Double, Double> {
+            val store = ParticleStore(); val groups = Groups()
+            val block = lattice(box(2, 2, 2), store, groups)
+            block.failure = true
+            // Tensor shear strain gamma/2 with tau = G gamma.
+            deform(block, store, 0.0, 0.0, 0.0, xy = tau / shearModulus / 2.0)
+            netForces(block, store, groups)
+            return block.cellStresses(store).maxOf { abs(it.xy) } to block.maxPlasticStrain()
         }
-        // Let go: it doesn't spring all the way back - the springs that yielded are now too long
-        // and push (compression), a permanent set.
-        strain(bar, store, 0.0, 0.0, 0.0)
-        for (s in xEdges) assertTrue(bar.tension(store, s) < 0.0)
-        assertTrue(bar.nodePlasticStrains(bar.nodeIds).values.max() > 1.9 * yieldStrain)
+        // Just under: elastic, at the shear stress asked for.
+        val (under, underSet) = shearedTo(0.97 * tauYield)
+        assertEquals(0.97 * tauYield, under, 0.01 * tauYield)
+        assertEquals(0.0, underSet)
+        // Past it: held at the shear yield stress, with a permanent set.
+        val (over, overSet) = shearedTo(1.5 * tauYield)
+        assertEquals(tauYield, over, 0.01 * tauYield)
+        assertTrue(overSet > 0.0)
+    }
+
+    @Test
+    fun `squeezed or stretched evenly all round, a cube never yields`() {
+        val store = ParticleStore(); val groups = Groups()
+        val block = lattice(box(2, 2, 2), store, groups)
+        block.failure = true
+        val y = block.yieldStress / e
+        deform(block, store, 5 * y, 5 * y, 5 * y)
+        netForces(block, store, groups)
+        deform(block, store, -5 * y, -5 * y, -5 * y)
+        netForces(block, store, groups)
+        assertEquals(0.0, block.maxPlasticStrain())
+    }
+
+    @Test
+    fun `a yielding lattice steps the same on one thread or a pool`() {
+        fun run(executor: java.util.concurrent.ExecutorService?): List<Vector3> {
+            val store = ParticleStore(); val groups = Groups()
+            val bar = ElasticLattice(store, groups, "solid", box(6, 2, 2), a, Vector3.ZERO, e,
+                nodeMass = ElasticLattice.stableNodeMass(e, a, 1e-4), stiffnessDamping = 1e-5)
+            bar.failure = true
+            // Pull one end far past yield, hold the other.
+            for (id in bar.nodeIds) when (bar.indexOf(id)!!.i) {
+                0 -> groups.add("held", id)
+                6 -> groups.add("pulled", id)
+            }
+            val constraints = listOf(
+                FixedPosition.atCurrentPositions("held", store, groups),
+                FixedVelocity("pulled", Vector3(0.5, 0.2, 0.0)),
+            )
+            val integrator = Integrator(chunkCount = 4, executor = executor)
+            var t = 0.0
+            repeat(400) { integrator.step(store, groups, listOf(bar), constraints, t, 1e-4); t += 1e-4 }
+            assertTrue(bar.maxPlasticStrain() > 0.0)
+            return bar.nodeIds.map { store.position(it) }
+        }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(3)
+        try {
+            assertEquals(run(null), run(pool))
+        } finally {
+            pool.shutdown()
+        }
     }
 
     @Test

@@ -6561,15 +6561,47 @@ load. Full `./gradlew test -q` suite green throughout.
       - collapse plays in slow motion (masses are scaled about 1.4e5×, so
         motion runs about 400× slower than real steel). Torn-off pieces
         don't fall; they're only pushed by the weight;
-      - shear yields early (see Failure); a von Mises yield per cube (spring
-        shares per cube, a return map) would fix it at roughly twice the
-        cost per step;
+      - ~~shear yields early~~ fixed 2026-11-29, see "Von Mises yield per
+        cube" below;
       - stress concentrates where the supports and the weight press on
         single rows of nodes; bearing plates would spread it;
       - the viewer rebuilds every mesh's geometry and edge overlay each
         frame. Fine at 6.5k triangles, and smooth in a GPU browser by
         report;
       - Poisson's ratio is fixed at 1/4.
+
+- [x] **Von Mises yield per cube** (2026-11-29): replaces each spring
+      yielding on its own (which made shear yield at about 0.3 of the yield
+      stress).
+      - Each cube carries a plastic strain. Every step its stress, from its
+        springs measured along their unloaded directions, is checked
+        against von Mises and returned to the yield surface. A cube's own
+        springs make an isotropic material, so the return is exact: plain
+        tension yields at the yield stress, pure shear at `yield / √3`.
+      - With only that, a plastic hinge locked: bending within each cube
+        stayed elastic however far the hinge turned, and the test beam
+        stopped at 3 cm (then 7 cm with a full-yield-strain cap) under 1.5×
+        its collapse load. The uneven part of each cube's strain now yields
+        on its own past a quarter of the yield strain, with its even part
+        taken back out so it leaves the von Mises step alone. The beam now
+        holds 1.1× beam theory's collapse load and gives way at 1.2× (coarse
+        lattice, and the weight on one row of nodes).
+      - Forces are summed cube by cube, since each spring is shared by up
+        to four cubes with different plastic strains. A tear is stamped
+        with its time and cubes skip it from the next step on, so the result
+        doesn't depend on chunk scheduling. The old spring-by-spring loop is
+        kept for an elastic lattice nothing in which has yielded.
+      - Cost: cube by cube is about twice the work, so the I-beam now steps
+        on `Integrator.sharedPool` (a daemon pool, same result): 0.55 ms a
+        step elastic and 0.84 ms with failure on, against 0.76 and 0.79
+        before. The viewer keeps up while elastic (939 steps/s of 1000) but
+        falls behind during a collapse (about 660 steps/s).
+      - Tested: tension returns to the yield stress with the predicted
+        plastic strain; shear holds at `yield / √3` and stays elastic just
+        under it; hydrostatic strain never yields; permanent set on release;
+        the same result on a thread pool; every I-beam test, including
+        collapse and tearing past the collapse load. Checked a 600 t
+        collapse in the GPU viewer.
 
 ## Tower crane (§5.1/§9.6/§10.2, new requirement) — not yet phased
 - [x] **`Truss`** (`particlesim.physics`): pin-jointed members as one force,

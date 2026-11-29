@@ -62,19 +62,22 @@ data class Stress(val xx: Double, val yy: Double, val zz: Double, val xy: Double
  * which damps the lattice's fast vibrations; damping of the slow, whole-body motion is better
  * done with linear [Drag].
  *
- * **Failure** (off unless [failure] is set). Each spring then yields on its own: once its stretch
- * or squeeze passes its yield strain its rest length moves with it, holding its force at the yield
- * value (elastic-perfectly-plastic, the way mild steel behaves) and leaving a permanent set when the
- * load comes off. An edge spring's yield strain is `yieldStress / E`; a face diagonal's is
- * [DIAGONAL_YIELD_FRACTION] of that - in plain tension the diagonals stretch only that fraction as
- * much as the edges, so with it every spring carrying the load yields at once and the solid as a
- * whole yields at exactly [yieldStress] and then carries no more (with equal yield strains the
- * diagonals keep carrying load, and the solid only gives way at twice [yieldStress]). The catch -
- * a lattice of central springs can't match von Mises in every direction with one limit per
- * spring - is that shear yields early, at about 0.3 [yieldStress] rather than 0.58: right for
- * bending, the way beams fail, but not for a solid failing in shear. A spring stretched past
- * [ruptureStrain] of its original length tears - for good (§5.4) - after contributing its force
- * that step, like [MeshSprings]' breaking.
+ * **Failure** (off unless [failure] is set). Each cube yields by von Mises, as a ductile metal
+ * does: it carries a plastic strain of its own, and every step compares its stress - from its
+ * springs, measured along their unloaded directions so a cube that only turns isn't stressed -
+ * with [yieldStress]. Past it, the plastic strain grows by just enough to bring the von Mises
+ * stress back to [yieldStress] (radial return: elastic-perfectly-plastic, the way mild steel
+ * behaves, leaving a permanent set when the load comes off). Each of the cube's springs then
+ * pulls toward a rest length stretched by that plastic strain along its own direction. A cube's
+ * springs on their own make an isotropic material (Poisson's ratio 1/4), so the return is exact:
+ * the cube yields in plain tension at [yieldStress] and in pure shear at `yieldStress / sqrt(3)`
+ * (0.58 of it), as von Mises says. (Earlier each spring yielded on its own, which got tension
+ * right but let shear yield at about 0.3 [yieldStress].) Forces are summed cube by cube rather
+ * than spring by spring - each spring is shared by up to four cubes, each with its own plastic
+ * strain - which costs about twice as much per step. A spring stretched past [ruptureStrain] of
+ * its original length tears - for good (§5.4) - after contributing its force that step, like
+ * [MeshSprings]' breaking; the cubes around it see it torn from the next step on, so the order
+ * cubes are visited in doesn't matter.
  * Live-editable: `yieldStressMPa`, `ruptureStrainPercent` (the switch itself is the scene's).
  */
 class ElasticLattice(
@@ -196,10 +199,25 @@ class ElasticLattice(
         bondRest = DoubleArray(bondA.size) { (store.position(bondB[it]) - store.position(bondA[it])).length() }
     }
 
-    /** Each spring's rest length after any yielding (its original one until it yields). */
-    private val plasticRest: DoubleArray = bondRest.copyOf()
-    /** Each spring's yield strain as a fraction of an edge's (see the class doc). */
-    private val yieldFraction = DoubleArray(bondA.size) { if (bondRest[it] < spacing * 1.2) 1.0 else DIAGONAL_YIELD_FRACTION }
+    /** Each cube's plastic strain, 6 per cube in [cells] order: xx, yy, zz, then the tensor
+     * shear components xy, yz, zx. Each is written only while computing its own cube. */
+    private val plastic = DoubleArray(this.cells.size * 6)
+    /** Each cube share's own extra permanent set, a strain along it - the part of a cube's
+     * yielding that isn't an even strain of the whole cube (see the class doc). */
+    private val shareSet = DoubleArray(this.cells.size * BONDS_PER_CELL)
+    /** Whether each cube has ever yielded (so the others skip the plastic arithmetic). */
+    private val yielded = BooleanArray(this.cells.size)
+    /** Whether any cube has yielded - set at the end of a step's force pass (see [accumulate]). */
+    @Volatile private var anyYielded = false
+
+    /** For each spring, the cube shares it's made of: `cell * BONDS_PER_CELL + bond` slots. */
+    private val sharesOfSpring: Array<IntArray> = run {
+        val lists = Array(bondA.size) { ArrayList<Int>(4) }
+        for (slot in cellBonds.indices) lists[cellBonds[slot]] += slot
+        Array(bondA.size) { lists[it].toIntArray() }
+    }
+    /** The one cube share that checks each spring for tearing: its first. */
+    private val tearCheckSlot = IntArray(bondA.size) { sharesOfSpring[it][0] }
 
     /** Springs that never tear (see [neverTearAt]). */
     private val untearable = BooleanArray(bondA.size)
@@ -212,8 +230,9 @@ class ElasticLattice(
         for (i in bondA.indices) if (bondA[i] in set || bondB[i] in set) untearable[i] = true
     }
 
-    /** Springs torn apart (§5.4: permanent). */
-    private val torn = BooleanArray(bondA.size)
+    /** When each spring tore (§5.4: permanent); +infinity while whole. A cube counts a spring
+     * torn only if it tore at an earlier time than the one being stepped (see the class doc). */
+    private val tornAt = DoubleArray(bondA.size) { Double.POSITIVE_INFINITY }
     @Volatile private var anyTorn = false
 
     val springCount: Int get() = bondA.size
@@ -221,22 +240,47 @@ class ElasticLattice(
     /** Whether any spring has torn. */
     val hasTorn: Boolean get() = anyTorn
 
-    fun isTorn(spring: Int): Boolean = torn[spring]
+    fun isTorn(spring: Int): Boolean = tornAt[spring] != Double.POSITIVE_INFINITY
 
-    /** How far [spring]'s rest length has moved from its original, as a fraction of it:
-     * positive stretched for good, negative squeezed, 0 if it never yielded. */
-    fun plasticStrain(spring: Int): Double = (plasticRest[spring] - bondRest[spring]) / bondRest[spring]
+    /** The plastic strain of share [slot]'s cube along that share's direction. */
+    private fun sharePlasticStrain(slot: Int): Double {
+        val c = slot / BONDS_PER_CELL
+        if (!yielded[c]) return 0.0
+        val b = slot % BONDS_PER_CELL * 6
+        val e = c * 6
+        return BOND_PROJECTION[b] * plastic[e] + BOND_PROJECTION[b + 1] * plastic[e + 1] + BOND_PROJECTION[b + 2] * plastic[e + 2] +
+            BOND_PROJECTION[b + 3] * plastic[e + 3] + BOND_PROJECTION[b + 4] * plastic[e + 4] + BOND_PROJECTION[b + 5] * plastic[e + 5] +
+            shareSet[slot]
+    }
+
+    /** How far [spring]'s rest length has moved from its original, as a fraction of it: its
+     * cubes' plastic strains along it, averaged by the stiffness each gave it. Positive
+     * stretched for good, negative squeezed, 0 if none of its cubes has yielded. */
+    fun plasticStrain(spring: Int): Double {
+        var sum = 0.0
+        for (slot in sharesOfSpring[spring]) sum += cellBondShare[slot] * sharePlasticStrain(slot)
+        return sum / bondStiffness[spring]
+    }
 
     /** [spring]'s current stretch beyond its (possibly yielded) rest length, as a fraction of
      * its original length - the elastic part, what its force comes from. 0 once torn. */
     fun elasticStrain(store: ParticleStore, spring: Int): Double {
-        if (torn[spring]) return 0.0
-        return (springLength(store, spring) - plasticRest[spring]) / bondRest[spring]
+        if (isTorn(spring)) return 0.0
+        return (springLength(store, spring) - bondRest[spring]) / bondRest[spring] - plasticStrain(spring)
     }
 
     /** [spring]'s tension in newtons (negative: compression), elastic part only. 0 once torn. */
     fun tension(store: ParticleStore, spring: Int): Double =
-        if (torn[spring]) 0.0 else bondStiffness[spring] * (springLength(store, spring) - plasticRest[spring])
+        if (isTorn(spring)) 0.0 else bondStiffness[spring] * bondRest[spring] * elasticStrain(store, spring)
+
+    /** Cube [cell]'s equivalent plastic strain, `sqrt(2/3 εp:εp)` - 0 if it never yielded. */
+    fun cellPlasticStrain(cell: Int): Double {
+        if (!yielded[cell]) return 0.0
+        val e = cell * 6
+        val sq = plastic[e] * plastic[e] + plastic[e + 1] * plastic[e + 1] + plastic[e + 2] * plastic[e + 2] +
+            2.0 * (plastic[e + 3] * plastic[e + 3] + plastic[e + 4] * plastic[e + 4] + plastic[e + 5] * plastic[e + 5])
+        return sqrt(2.0 / 3.0 * sq)
+    }
 
     private fun springLength(store: ParticleStore, spring: Int): Double {
         val a = slotA[spring]; val b = slotB[spring]
@@ -252,8 +296,9 @@ class ElasticLattice(
     /** The largest permanent set of any spring ([plasticStrain], by size). */
     fun maxPlasticStrain(): Double {
         var max = 0.0
+        if (!anyYielded) return 0.0
         for (i in bondA.indices) {
-            val p = abs(plasticRest[i] - bondRest[i]) / bondRest[i]
+            val p = abs(plasticStrain(i))
             if (p > max) max = p
         }
         return max
@@ -282,46 +327,207 @@ class ElasticLattice(
     private val slotA = IntArray(bondA.size) { store.slotOf(bondA[it]) }
     private val slotB = IntArray(bondB.size) { store.slotOf(bondB[it]) }
 
+    // Per-thread scratch for one cube's 24 shares: current length and unit direction.
+    private val scratch = ThreadLocal.withInitial { DoubleArray(BONDS_PER_CELL * 4) }
+
     override fun accumulate(
         store: ParticleStore, groups: Groups, t: Double,
         chunk: ChunkAccumulator, chunkIndex: Int, chunkCount: Int,
     ) {
         if (!groups.isEnabled(group)) return
-        val damped = stiffnessDamping != 0.0
         val failing = failure
-        val edgeYieldStrain = yieldStress / youngsModulus
+        // Nothing yielded and nothing to check: each spring's force is just the sum of its cube
+        // shares', so summing spring by spring (fewer of them) gives the same.
+        if (!failing && !anyYielded) { accumulateElastic(store, t, chunk, chunkIndex, chunkCount); return }
+        val damped = stiffnessDamping != 0.0
+        val shear = youngsModulus / 2.5 // the shear modulus, at Poisson's ratio 1/4
+        val volume = spacing * spacing * spacing
+        val geometry = scratch.get()
+        var ci = chunkIndex
+        while (ci < cells.size) {
+            val base = ci * BONDS_PER_CELL
+            for (s in 0 until BONDS_PER_CELL) {
+                val spring = cellBonds[base + s]
+                val a = slotA[spring]; val b = slotB[spring]
+                val dx = store.xAt(b) - store.xAt(a)
+                val dy = store.yAt(b) - store.yAt(a)
+                val dz = store.zAt(b) - store.zAt(a)
+                // Floored so a spring crushed to nothing can't divide by zero.
+                val length = maxOf(sqrt(dx * dx + dy * dy + dz * dz), MIN_LENGTH_FRACTION * bondRest[spring])
+                val inv = 1.0 / length
+                geometry[s * 4] = length
+                geometry[s * 4 + 1] = dx * inv; geometry[s * 4 + 2] = dy * inv; geometry[s * 4 + 3] = dz * inv
+            }
+            if (failing) returnToYield(ci, geometry, t, shear, volume)
+
+            val e = ci * 6
+            val hasPlastic = yielded[ci]
+            for (s in 0 until BONDS_PER_CELL) {
+                val spring = cellBonds[base + s]
+                if (tornAt[spring] < t) continue
+                val length = geometry[s * 4]
+                val nx = geometry[s * 4 + 1]; val ny = geometry[s * 4 + 2]; val nz = geometry[s * 4 + 3]
+                val rest = bondRest[spring]
+                var setStrain = 0.0
+                if (hasPlastic) {
+                    val pb = s * 6
+                    setStrain = BOND_PROJECTION[pb] * plastic[e] + BOND_PROJECTION[pb + 1] * plastic[e + 1] + BOND_PROJECTION[pb + 2] * plastic[e + 2] +
+                        BOND_PROJECTION[pb + 3] * plastic[e + 3] + BOND_PROJECTION[pb + 4] * plastic[e + 4] + BOND_PROJECTION[pb + 5] * plastic[e + 5] +
+                        shareSet[base + s]
+                }
+                val k = cellBondShare[base + s]
+                var tension = k * (length - rest * (1.0 + setStrain))
+                val a = slotA[spring]; val b = slotB[spring]
+                if (damped) {
+                    val opening = (store.vxAt(b) - store.vxAt(a)) * nx + (store.vyAt(b) - store.vyAt(a)) * ny + (store.vzAt(b) - store.vzAt(a)) * nz
+                    tension += stiffnessDamping * k * opening
+                }
+                chunk.add(a, nx * tension, ny * tension, nz * tension)
+                chunk.add(b, -nx * tension, -ny * tension, -nz * tension)
+                // Tears after this step's force (§5.4), checked by one share only.
+                if (failing && tearCheckSlot[spring] == base + s && !untearable[spring] && length - rest > ruptureStrain * rest) {
+                    tornAt[spring] = t
+                    anyTorn = true
+                }
+            }
+            if (yielded[ci] && !anyYielded) anyYielded = true
+            ci += chunkCount
+        }
+    }
+
+    /** [accumulate] for a lattice nothing in which has yielded, with failure off: spring by
+     * spring, each its full stiffness. */
+    private fun accumulateElastic(store: ParticleStore, t: Double, chunk: ChunkAccumulator, chunkIndex: Int, chunkCount: Int) {
+        val damped = stiffnessDamping != 0.0
         var i = chunkIndex
         while (i < bondA.size) {
-            if (torn[i]) { i += chunkCount; continue }
+            if (tornAt[i] < t) { i += chunkCount; continue }
             val a = slotA[i]
             val b = slotB[i]
             val dx = store.xAt(b) - store.xAt(a)
             val dy = store.yAt(b) - store.yAt(a)
             val dz = store.zAt(b) - store.zAt(a)
-            // Floored so a spring crushed to nothing can't divide by zero.
             val length = maxOf(sqrt(dx * dx + dy * dy + dz * dz), MIN_LENGTH_FRACTION * bondRest[i])
             val inv = 1.0 / length
             val nx = dx * inv; val ny = dy * inv; val nz = dz * inv
-            var stretch = length - plasticRest[i]
-            if (failing) {
-                // Yield: the rest length follows, holding the stretch at the yield strain.
-                val limit = edgeYieldStrain * yieldFraction[i] * bondRest[i]
-                if (stretch > limit) { plasticRest[i] = length - limit; stretch = limit }
-                else if (stretch < -limit) { plasticRest[i] = length + limit; stretch = -limit }
-            }
-            var tension = bondStiffness[i] * stretch
+            var tension = bondStiffness[i] * (length - bondRest[i])
             if (damped) {
                 val opening = (store.vxAt(b) - store.vxAt(a)) * nx + (store.vyAt(b) - store.vyAt(a)) * ny + (store.vzAt(b) - store.vzAt(a)) * nz
                 tension += stiffnessDamping * bondStiffness[i] * opening
             }
             chunk.add(a, nx * tension, ny * tension, nz * tension)
             chunk.add(b, -nx * tension, -ny * tension, -nz * tension)
-            // Tears after this step's force, the way a breaking spring does (§5.4). Each spring
-            // belongs to exactly one chunk, so writing its own entry here is safe.
-            if (failing && !untearable[i] && length - bondRest[i] > ruptureStrain * bondRest[i]) { torn[i] = true; anyTorn = true }
             i += chunkCount
         }
     }
+
+    /**
+     * Cube [ci]'s yielding (see the class doc), from its intact shares' elastic strains - each
+     * share's total strain ([geometry]'s current length against its original) less its permanent
+     * set (the cube's plastic strain along it, plus the share's own [shareSet]):
+     *
+     * 1. **Von Mises return.** The cube's average stress from those; past [yieldStress], the
+     *    plastic strain grows along the stress deviator by just enough to bring it back.
+     * 2. **What isn't even.** The shares' elastic strains less the even strain that average stress
+     *    corresponds to (`C^-1 : stress`, the least-squares fit, weighted by stiffness, of an even
+     *    strain to them) is the part of the cube's deformation that varies across it - bending
+     *    within the cube, mostly. A share whose part of that passes the yield strain takes the
+     *    excess as a set of its own - with any even part of those sets taken back out, so they
+     *    leave the average stress, and step 1, alone. Without this a hinge locks: bending within
+     *    each cube stays elastic however far the hinge turns.
+     */
+    private fun returnToYield(ci: Int, geometry: DoubleArray, t: Double, shear: Double, volume: Double) {
+        val base = ci * BONDS_PER_CELL
+        val e = ci * 6
+        val elastic = elasticScratch.get()
+        val live = liveScratch.get()
+        var sxx = 0.0; var syy = 0.0; var szz = 0.0; var sxy = 0.0; var syz = 0.0; var szx = 0.0
+        val wasYielded = yielded[ci]
+        for (s in 0 until BONDS_PER_CELL) {
+            val spring = cellBonds[base + s]
+            live[s] = tornAt[spring] >= t
+            if (!live[s]) continue
+            val pb = s * 6
+            val total = geometry[s * 4] / bondRest[spring] - 1.0
+            val set = if (wasYielded) BOND_PROJECTION[pb] * plastic[e] + BOND_PROJECTION[pb + 1] * plastic[e + 1] + BOND_PROJECTION[pb + 2] * plastic[e + 2] +
+                BOND_PROJECTION[pb + 3] * plastic[e + 3] + BOND_PROJECTION[pb + 4] * plastic[e + 4] + BOND_PROJECTION[pb + 5] * plastic[e + 5] +
+                shareSet[base + s] else 0.0
+            elastic[s] = total - set
+            // T * L0 * d0 (x) d0 / V, with T = k * L0 * elastic strain.
+            val w = BOND_WEIGHT[s] * elastic[s] * bulkStiffness * spacing * spacing / volume
+            sxx += w * BOND_DIRECTION[pb]; syy += w * BOND_DIRECTION[pb + 1]; szz += w * BOND_DIRECTION[pb + 2]
+            sxy += w * BOND_DIRECTION[pb + 3]; syz += w * BOND_DIRECTION[pb + 4]; szx += w * BOND_DIRECTION[pb + 5]
+        }
+        // 1. Von Mises.
+        val mean = (sxx + syy + szz) / 3.0
+        val dxx = sxx - mean; val dyy = syy - mean; val dzz = szz - mean
+        val vonMises = sqrt(1.5 * (dxx * dxx + dyy * dyy + dzz * dzz + 2.0 * (sxy * sxy + syz * syz + szx * szx)))
+        if (vonMises > yieldStress) {
+            // Plastic strain increment (3/2) * (dq / 3G) * s / q, with dq the excess over yield.
+            val f = 1.5 * (vonMises - yieldStress) / (3.0 * shear * vonMises)
+            val pxx = f * dxx; val pyy = f * dyy; val pzz = f * dzz; val pxy = f * sxy; val pyz = f * syz; val pzx = f * szx
+            plastic[e] += pxx; plastic[e + 1] += pyy; plastic[e + 2] += pzz
+            plastic[e + 3] += pxy; plastic[e + 4] += pyz; plastic[e + 5] += pzx
+            yielded[ci] = true
+            for (s in 0 until BONDS_PER_CELL) if (live[s]) {
+                val pb = s * 6
+                elastic[s] -= BOND_PROJECTION[pb] * pxx + BOND_PROJECTION[pb + 1] * pyy + BOND_PROJECTION[pb + 2] * pzz +
+                    BOND_PROJECTION[pb + 3] * pxy + BOND_PROJECTION[pb + 4] * pyz + BOND_PROJECTION[pb + 5] * pzx
+            }
+            // The deviator shrinks by 2G times the increment; the mean stress is untouched.
+            sxx -= 2.0 * shear * pxx; syy -= 2.0 * shear * pyy; szz -= 2.0 * shear * pzz
+            sxy -= 2.0 * shear * pxy; syz -= 2.0 * shear * pyz; szx -= 2.0 * shear * pzx
+        }
+
+        // 2. The uneven part, capped at the yield strain.
+        val cap = UNEVEN_YIELD_FRACTION * yieldStress / youngsModulus
+        val even = evenScratch.get()
+        evenStrainOf(sxx, syy, szz, sxy, syz, szx, even)
+        val excess = excessScratch.get()
+        var any = false
+        for (s in 0 until BONDS_PER_CELL) {
+            excess[s] = 0.0
+            if (!live[s]) continue
+            val pb = s * 6
+            val uneven = elastic[s] - (BOND_PROJECTION[pb] * even[0] + BOND_PROJECTION[pb + 1] * even[1] + BOND_PROJECTION[pb + 2] * even[2] +
+                BOND_PROJECTION[pb + 3] * even[3] + BOND_PROJECTION[pb + 4] * even[4] + BOND_PROJECTION[pb + 5] * even[5])
+            if (uneven > cap) { excess[s] = uneven - cap; any = true }
+            else if (uneven < -cap) { excess[s] = uneven + cap; any = true }
+        }
+        if (!any) return
+        // Take the excess's own even part back out, so the new sets don't shift the average stress.
+        var axx = 0.0; var ayy = 0.0; var azz = 0.0; var axy = 0.0; var ayz = 0.0; var azx = 0.0
+        for (s in 0 until BONDS_PER_CELL) if (excess[s] != 0.0) {
+            val pb = s * 6
+            val w = BOND_WEIGHT[s] * excess[s] * bulkStiffness * spacing * spacing / volume
+            axx += w * BOND_DIRECTION[pb]; ayy += w * BOND_DIRECTION[pb + 1]; azz += w * BOND_DIRECTION[pb + 2]
+            axy += w * BOND_DIRECTION[pb + 3]; ayz += w * BOND_DIRECTION[pb + 4]; azx += w * BOND_DIRECTION[pb + 5]
+        }
+        evenStrainOf(axx, ayy, azz, axy, ayz, azx, even)
+        for (s in 0 until BONDS_PER_CELL) if (live[s]) {
+            val pb = s * 6
+            shareSet[base + s] += excess[s] - (BOND_PROJECTION[pb] * even[0] + BOND_PROJECTION[pb + 1] * even[1] + BOND_PROJECTION[pb + 2] * even[2] +
+                BOND_PROJECTION[pb + 3] * even[3] + BOND_PROJECTION[pb + 4] * even[4] + BOND_PROJECTION[pb + 5] * even[5])
+        }
+        yielded[ci] = true
+    }
+
+    /** The even strain an isotropic material of [youngsModulus] and Poisson's ratio 1/4 takes
+     * under the given stress, `C^-1 : stress`, into [out] (xx, yy, zz, then tensor shears). */
+    private fun evenStrainOf(xx: Double, yy: Double, zz: Double, xy: Double, yz: Double, zx: Double, out: DoubleArray) {
+        val nu = 0.25
+        val trace = xx + yy + zz
+        val inv = 1.0 / youngsModulus
+        out[0] = ((1 + nu) * xx - nu * trace) * inv
+        out[1] = ((1 + nu) * yy - nu * trace) * inv
+        out[2] = ((1 + nu) * zz - nu * trace) * inv
+        out[3] = (1 + nu) * xy * inv; out[4] = (1 + nu) * yz * inv; out[5] = (1 + nu) * zx * inv
+    }
+
+    private val evenScratch = ThreadLocal.withInitial { DoubleArray(6) }
+    private val elasticScratch = ThreadLocal.withInitial { DoubleArray(BONDS_PER_CELL) }
+    private val excessScratch = ThreadLocal.withInitial { DoubleArray(BONDS_PER_CELL) }
+    private val liveScratch = ThreadLocal.withInitial { BooleanArray(BONDS_PER_CELL) }
 
     // ---- Stress.
 
@@ -340,8 +546,9 @@ class ElasticLattice(
                 val dx = pb.x - pa.x; val dy = pb.y - pa.y; val dz = pb.z - pa.z
                 val length = sqrt(dx * dx + dy * dy + dz * dz)
                 // T * d (x) d / |d|
-                if (torn[bond]) continue
-                val w = cellBondShare[ci * BONDS_PER_CELL + s] * (length - plasticRest[bond]) / length
+                if (isTorn(bond)) continue
+                val rest = bondRest[bond] * (1.0 + sharePlasticStrain(ci * BONDS_PER_CELL + s))
+                val w = cellBondShare[ci * BONDS_PER_CELL + s] * (length - rest) / length
                 xx += w * dx * dx; yy += w * dy * dy; zz += w * dz * dz
                 xy += w * dx * dy; yz += w * dy * dz; zx += w * dz * dx
             }
@@ -404,7 +611,7 @@ class ElasticLattice(
         if (!anyTorn) return emptySet()
         val failed = HashSet<LatticeIndex>()
         for ((ci, c) in cells.withIndex()) {
-            for (s in 0 until BONDS_PER_CELL) if (torn[cellBonds[ci * BONDS_PER_CELL + s]]) { failed += c; break }
+            for (s in 0 until BONDS_PER_CELL) if (isTorn(cellBonds[ci * BONDS_PER_CELL + s])) { failed += c; break }
         }
         return failed
     }
@@ -441,9 +648,6 @@ class ElasticLattice(
         private const val BONDS_PER_CELL = 24
         const val MAX_SPRINGS_PER_NODE = 18
         private const val MIN_LENGTH_FRACTION = 0.05
-        /** A face diagonal stretches (1 - Poisson's ratio) / 2 = 0.375 as much as an edge along
-         * a plain pull - its yield strain, as a fraction of an edge's. */
-        const val DIAGONAL_YIELD_FRACTION = 0.375
 
         private val CORNERS: List<LatticeIndex> =
             (0..1).flatMap { i -> (0..1).flatMap { j -> (0..1).map { k -> LatticeIndex(i, j, k) } } }
@@ -457,6 +661,37 @@ class ElasticLattice(
                     2 -> add(Triple(p, q, 0.5))
                 }
             }
+        }
+
+        /** Each of a cube's bonds' unit direction at rest as `d (x) d`: xx, yy, zz, xy, yz, zx. */
+        private val BOND_DIRECTION: DoubleArray = DoubleArray(BONDS_PER_CELL * 6).also { out ->
+            for ((b, bond) in CELL_BONDS.withIndex()) {
+                val (p, q, _) = bond
+                val dx = (q.i - p.i).toDouble(); val dy = (q.j - p.j).toDouble(); val dz = (q.k - p.k).toDouble()
+                val n2 = dx * dx + dy * dy + dz * dz
+                out[b * 6] = dx * dx / n2; out[b * 6 + 1] = dy * dy / n2; out[b * 6 + 2] = dz * dz / n2
+                out[b * 6 + 3] = dx * dy / n2; out[b * 6 + 4] = dy * dz / n2; out[b * 6 + 5] = dz * dx / n2
+            }
+        }
+
+        /** How far a cube's uneven strain (see [returnToYield]) may go before it yields, as a
+         * fraction of the yield strain. In elastic bending it reaches about a sixth of the yield
+         * strain across a cube of a section six cubes deep by the time the outer fibres yield, so
+         * this doesn't touch elastic behaviour; any more, and a hinge's cubes keep up to twice the
+         * yield stress at their faces, holding a beam well past its collapse load. */
+        const val UNEVEN_YIELD_FRACTION = 0.25
+
+        /** Each bond's stiffness share times its length squared, in units of the bulk stiffness
+         * and the spacing squared: an edge's quarter share at length 1, a diagonal's half at 2. */
+        private val BOND_WEIGHT: DoubleArray = DoubleArray(BONDS_PER_CELL) { b ->
+            val (p, q, share) = CELL_BONDS[b]
+            share * (abs(p.i - q.i) + abs(p.j - q.j) + abs(p.k - q.k))
+        }
+
+        /** What a strain tensor (xx, yy, zz, xy, yz, zx, tensor shear) dotted with these gives:
+         * the strain along each bond, `d . strain . d` - the shear terms counted twice. */
+        private val BOND_PROJECTION: DoubleArray = DoubleArray(BONDS_PER_CELL * 6) { i ->
+            if (i % 6 < 3) BOND_DIRECTION[i] else 2.0 * BOND_DIRECTION[i]
         }
 
         private fun offset(c: LatticeIndex, axis: Int, by: Int) = when (axis) {

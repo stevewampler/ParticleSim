@@ -130,5 +130,16 @@ class Integrator(
 
     companion object {
         const val DEFAULT_CHUNK_COUNT = 4
+
+        /** One pool of daemon threads, as many as [DEFAULT_CHUNK_COUNT] (or the cores, if fewer),
+         * for scenes whose force work is heavy enough to share out - e.g. the I-beam's lattice.
+         * Created on first use, never shut down (daemon threads don't keep the JVM alive). The
+         * result doesn't depend on it (§9.3): only the chunk count does. */
+        val sharedPool: ExecutorService by lazy {
+            val threads = minOf(DEFAULT_CHUNK_COUNT, Runtime.getRuntime().availableProcessors()).coerceAtLeast(1)
+            java.util.concurrent.Executors.newFixedThreadPool(threads) { r ->
+                Thread(r, "integrator-pool").apply { isDaemon = true }
+            }
+        }
     }
 }
