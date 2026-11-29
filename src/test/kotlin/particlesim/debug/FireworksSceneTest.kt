@@ -51,6 +51,22 @@ class FireworksSceneTest {
     }
 
     @Test
+    fun `a star's trail puff is drawn smaller and thinner than burst smoke, and the scene knows which is which`() {
+        val trail = FireworksScene.puffAt(10.0, 20.0, trail = true)
+        val burst = FireworksScene.puffAt(10.0, 20.0)
+        assertTrue(trail.radius < burst.radius / 2 && trail.radius < FireworksScene.TRAIL_PUFF_FULL_RADIUS)
+        assertEquals(FireworksScene.TRAIL_PUFF_OPACITY, trail.opacity, 1e-12)
+        assertEquals(FireworksScene.TRAIL_PUFF_START_RADIUS, FireworksScene.puffAt(0.0, 4.0, trail = true).radius, 1e-12)
+
+        val scene = FireworksScene()
+        repeat((8.0 / scene.dt).toInt()) { scene.step(it * scene.dt) }
+        val frame = scene.frame(8.0)
+        val trails = scene.show.trailPuffIds
+        assertTrue(trails.isNotEmpty(), "8 s in, stars have left trails")
+        assertTrue(trails.all { frame.puffs.getValue(it).radius <= FireworksScene.TRAIL_PUFF_FULL_RADIUS })
+    }
+
+    @Test
     fun `a star flashes white as it lights, then shows its colour, then dims as it burns out`() {
         val red = FireworksShow.PALETTE[0]
         assertEquals(Color(1.0, 1.0, 1.0), FireworksScene.starColorAt(red, 0.0, 2.0))

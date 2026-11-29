@@ -38,7 +38,10 @@ import kotlin.math.exp
  * puffs are lit by the same lights as the ground, so a burst's flash lights up the smoke around
  * it - and the smoke left by earlier bursts - while moonlight alone barely shows it.
  *
- * `gravity` and the drags (`star-drag`, `shell-drag`, `smoke-drift` and its `wind`) are
+ * Burning stars leave thinner, smaller wisps behind them, so a burst's smoke traces its shape.
+ *
+ * `gravity` and the drags (`star-drag`, `shell-drag`, `smoke-drift` and its `wind`), the smoke's
+ * rise (`smoke-lift`) and its eddies (`smoke-turbulence`) are
  * live-editable, and so is the `launcher` under EMITTERS: break heights, launch interval and
  * spread. Unchecking the `stars` group's "enabled" box takes drag off the stars, and unchecking
  * `shells` takes it off the rising shells (gravity acts on the `fireworks` group, so it stays):
@@ -104,7 +107,9 @@ class FireworksScene(seed: Long = 1L) : DemoScene {
             meshes = listOf(groundMesh),
             lights = listOf(moonlight) + show.recentFlashes.mapNotNull { flashLight(it, t) },
             visibleIds = fireworks.toSet(),
-            puffs = show.smokeIds.associateWith { id -> puffAt(t - show.store.spawnTime(id), show.store.lifetime(id) ?: 1.0) },
+            puffs = show.smokeIds.associateWith { id ->
+                puffAt(t - show.store.spawnTime(id), show.store.lifetime(id) ?: 1.0, trail = id in show.trailPuffIds)
+            },
             skyColor = NIGHT_SKY,
             trailSeconds = TRAIL_SECONDS,
             registry = SceneRegistry.build(
@@ -154,14 +159,23 @@ class FireworksScene(seed: Long = 1L) : DemoScene {
         const val PUFF_OPACITY = 0.3
         const val PUFF_FADE_IN_SECONDS = 0.4
 
+        /** A star's trail puff: smaller, as one star leaves only a wisp, and thinner, as a
+         * burst's stars leave a few hundred overlapping. */
+        const val TRAIL_PUFF_START_RADIUS = 0.6
+        const val TRAIL_PUFF_FULL_RADIUS = 4.0
+        const val TRAIL_PUFF_OPACITY = 0.12
+
         /** How a smoke puff [age] seconds into its [life] looks: swelling from
-         * [PUFF_START_RADIUS] toward [PUFF_FULL_RADIUS], fading in over [PUFF_FADE_IN_SECONDS] and
-         * thinning away over the second half of its life. */
-        fun puffAt(age: Double, life: Double): Puff {
-            val radius = PUFF_START_RADIUS + (PUFF_FULL_RADIUS - PUFF_START_RADIUS) * (1.0 - exp(-age.coerceAtLeast(0.0) / PUFF_SWELL_SECONDS))
+         * [PUFF_START_RADIUS] toward [PUFF_FULL_RADIUS] (a star's [trail] puff from
+         * [TRAIL_PUFF_START_RADIUS] toward [TRAIL_PUFF_FULL_RADIUS]), fading in over
+         * [PUFF_FADE_IN_SECONDS] and thinning away over the second half of its life. */
+        fun puffAt(age: Double, life: Double, trail: Boolean = false): Puff {
+            val start = if (trail) TRAIL_PUFF_START_RADIUS else PUFF_START_RADIUS
+            val full = if (trail) TRAIL_PUFF_FULL_RADIUS else PUFF_FULL_RADIUS
+            val radius = start + (full - start) * (1.0 - exp(-age.coerceAtLeast(0.0) / PUFF_SWELL_SECONDS))
             val fadeIn = (age / PUFF_FADE_IN_SECONDS).coerceIn(0.0, 1.0)
             val fadeOut = ((life - age) / (0.5 * life)).coerceIn(0.0, 1.0)
-            return Puff(radius, PUFF_OPACITY * fadeIn * fadeOut, SMOKE_COLOR)
+            return Puff(radius, (if (trail) TRAIL_PUFF_OPACITY else PUFF_OPACITY) * fadeIn * fadeOut, SMOKE_COLOR)
         }
 
         /** A star's colour [age] seconds into its [burn]: a white flash as it lights, its own

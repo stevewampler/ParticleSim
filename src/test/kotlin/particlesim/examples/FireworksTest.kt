@@ -1,6 +1,7 @@
 package particlesim.examples
 
 import particlesim.core.Vector3
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -102,8 +103,9 @@ class FireworksTest {
             peakSmoke = maxOf(peakSmoke, smoke)
         }
         assertTrue(peak < 1800, "peak live shells and stars $peak")
-        // ~1.3 bursts a second, a dozen puffs each lasting ~21 s: a few hundred puffs.
-        assertTrue(peakSmoke < 700, "peak smoke puffs $peakSmoke")
+        // ~1.3 bursts a second, a dozen puffs each lasting ~21 s - a few hundred - plus each
+        // burning star's trail, half a puff a second lasting ~4 s.
+        assertTrue(peakSmoke < 2500, "peak smoke puffs $peakSmoke")
         println("fireworks peaks: $peak shells and stars, $peakSmoke smoke puffs")
     }
 
@@ -469,29 +471,80 @@ class FireworksTest {
         val (t, burstAt) = burstOne(show, BurstType.PEONY)
         val launchSmoke = show.smokeIds.filter { show.store.position(it).y < 20.0 }
         assertEquals(FireworksShow.LAUNCH_SMOKE.puffs, launchSmoke.size, "the launch left smoke at the mortar")
-        val cloud = show.smokeIds - launchSmoke.toSet()
+        val cloud = show.smokeIds - launchSmoke.toSet() - show.trailPuffIds
         assertEquals(FireworksShow.BURST_SMOKE.puffs, cloud.size)
         assertTrue(cloud.all { (show.store.position(it) - burstAt).length() < 2.0 }, "the cloud starts at the burst")
         assertTrue(cloud.none { it in show.groups.membersOf(FireworksShow.ALL_GROUP) }, "gravity doesn't act on smoke")
         // Ten seconds on (five drag time constants), every puff has stopped spreading and drifts
-        // with the air, still near the height it burst at.
+        // with the air - the breeze and its eddies - still rising a little as it cools.
         val end = run(show, 10.0, start = t)
-        for (id in cloud) {
-            val v = show.store.velocity(id)
-            assertEquals(FireworksShow.SMOKE_WIND_SPEED, v.x, 0.1)
-            assertTrue(kotlin.math.abs(v.y) < 0.1 && kotlin.math.abs(v.z) < 0.1)
-            assertTrue(kotlin.math.abs(show.store.position(id).y - burstAt.y) < 20.0)
+        val velocities = cloud.map { show.store.velocity(it) }
+        val mean = velocities.reduce { a, b -> a + b } * (1.0 / cloud.size)
+        assertEquals(FireworksShow.SMOKE_WIND_SPEED, mean.x, 0.3)
+        assertTrue(mean.y in 0.2..1.0, "still rising, slowly: ${mean.y} m/s")
+        // The rise its fading buoyancy gives it against the drag, from rest: solving
+        // dv/dt = a e^(-age/cooling) - v/drag time.
+        val dragTime = FireworksShow.SMOKE_PUFF_MASS / FireworksShow.SMOKE_DRAG
+        val cooling = FireworksShow.SMOKE_COOLING_SECONDS
+        val age = end - t
+        val rise = FireworksShow.SMOKE_LIFT * dragTime * cooling / (cooling - dragTime) *
+            (kotlin.math.exp(-age / cooling) - kotlin.math.exp(-age / dragTime))
+        for ((id, v) in cloud.zip(velocities)) {
+            val air = Vector3(FireworksShow.SMOKE_WIND_SPEED, rise, 0.0) + show.smokeTurbulence.velocityAt(show.store.position(id), end)
+            assertTrue((v - air).length() < 0.6, "puff $id moves at $v; air plus its rise is $air")
         }
         val centre = cloud.map { show.store.position(it) }.reduce { a, b -> a + b } * (1.0 / cloud.size)
         assertTrue(centre.x - burstAt.x in 12.0..24.0, "drifted ${centre.x - burstAt.x} m downwind")
+        assertTrue(centre.y - burstAt.y in 5.0..20.0, "rose ${centre.y - burstAt.y} m")
         // A stiffer breeze, set live, carries it faster.
         assertTrue(show.smokeDrift.setField("wind", particlesim.physics.FieldValue.Vector(Vector3(0.0, 0.0, -5.0))))
         run(show, 10.0, start = end)
         val left = cloud.filter { show.store.contains(it) }
-        assertTrue(left.isNotEmpty() && left.all { show.store.velocity(it).z < -4.5 })
+        assertTrue(left.isNotEmpty() && left.all { show.store.velocity(it).z < -3.5 })
+        assertTrue(left.sumOf { show.store.velocity(it).z } / left.size < -4.5)
         // Gone within its 24 s.
         run(show, 5.0, start = end + 10.0)
         assertTrue(show.smokeIds.isEmpty())
+    }
+
+    @Test
+    fun `burning stars leave a trail of smoke behind them`() {
+        val show = quietShow()
+        val (t, _) = burstOne(show, BurstType.PEONY)
+        val stars = show.groups.membersOf(FireworksShow.STAR_GROUP).toList()
+        val paths = stars.associateWith { mutableListOf(show.store.position(it)) }
+        run(show, 1.0, start = t) { for (id in stars) if (show.store.contains(id)) paths.getValue(id) += show.store.position(id) }
+        // 170 stars, half a puff a second each, for a second: about 85 (Poisson, so within ~3
+        // standard deviations).
+        val trail = show.trailPuffIds
+        assertTrue(trail.size in 60..115, "${trail.size} trail puffs")
+        assertTrue(trail.all { it in show.smokeIds })
+        // Each one left where a star had been (it barely moves at first).
+        for (id in trail) {
+            val p = show.store.position(id)
+            assertTrue(paths.values.any { path -> path.any { (it - p).length() < 3.0 } }, "trail puff $id at $p isn't on any star's path")
+        }
+    }
+
+    @Test
+    fun `turbulence spreads a smoke cloud more than drifting alone`() {
+        fun spreadAfter(turbulent: Boolean): Double {
+            val show = quietShow()
+            if (!turbulent) show.smokeTurbulence.setField("intensity", particlesim.physics.FieldValue.Scalar(0.0))
+            val (t, _) = burstOne(show, BurstType.PEONY)
+            val cloud = show.smokeIds.filter { show.store.position(it).y > 20.0 } - show.trailPuffIds
+            // Once the burst's throw has died away (5 s, two and a half drag times), how far
+            // the puffs move apart over the next 13: the spread of their displacements.
+            val settled = run(show, 5.0, start = t)
+            val start = cloud.map { show.store.position(it) }
+            run(show, 13.0, start = settled)
+            val moved = cloud.zip(start).map { (id, p0) -> show.store.position(id) - p0 }
+            val mean = moved.reduce { a, b -> a + b } * (1.0 / moved.size)
+            return sqrt(moved.sumOf { (it - mean).lengthSquared() } / moved.size)
+        }
+        val calm = spreadAfter(false)
+        val turbulent = spreadAfter(true)
+        assertTrue(turbulent > calm + 1.0, "displacements spread $turbulent m with eddies, $calm m without")
     }
 
     @Test

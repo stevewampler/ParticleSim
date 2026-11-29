@@ -7,6 +7,8 @@ import particlesim.core.Vector3
 import particlesim.lifecycle.CustomEmitter
 import particlesim.lifecycle.DestructionSystem
 import particlesim.lifecycle.ReplayableRandom
+import particlesim.physics.Buoyancy
+import particlesim.physics.CurlNoiseTurbulence
 import particlesim.physics.Drag
 import particlesim.physics.FieldValue
 import particlesim.physics.Force
@@ -155,7 +157,10 @@ data class FireworksStepResult(
  *   breaks again (and again, for a three-break shell) a moment later.
  * - Every shell's burst is also recorded as a [BurstFlash] for a moment ([recentFlashes]).
  * - Every launch and burst leaves smoke ([SMOKE_GROUP], [smokeIds]): puffs thrown out a little
- *   way, then carried on the breeze by [smokeDrift], gone after ~20 s.
+ *   way, then carried on the breeze by [smokeDrift], gone after ~20 s. Burning stars leave a
+ *   trail of smaller puffs ([trailPuffIds], [STAR_SMOKE_RATE] a second each; sparks don't).
+ *   Fresh smoke is hot and rises ([smokeLift], fading as it cools), and turbulent air
+ *   ([smokeTurbulence]) tears each cloud and spreads it as it drifts.
  * - Each step reports the noises it made ([FireworkSound]): a launch, a boom per burst (quieter
  *   for split sub-shells and crossette breaks), a crackle per crackling star, and a whistle for
  *   the shells that whistle ([WHISTLE_CHANCE]). A whistle runs over the last ~1 s of the climb
@@ -213,13 +218,19 @@ class FireworksShow(
     /** Carries the smoke along with the breeze: drag toward a moving air, so each puff soon
      * slows from its burst and then drifts with the wind (editable as `wind`). */
     val smokeDrift = Drag(SMOKE_GROUP, coefficient = SMOKE_DRAG, name = "smoke-drift", air = Vector3(SMOKE_WIND_SPEED, 0.0, 0.0))
-    val forces: List<Force> = listOf(gravity, drag, shellDrag, smokeDrift)
+    /** Hot smoke rising, less as it cools (editable as `acceleration` and `decaySeconds`). */
+    val smokeLift = Buoyancy(SMOKE_GROUP, SMOKE_LIFT, SMOKE_COOLING_SECONDS, name = "smoke-lift")
+    /** The breeze's eddies, which spread a cloud as it drifts. */
+    val smokeTurbulence = CurlNoiseTurbulence(SMOKE_GROUP, SMOKE_TURBULENCE, SMOKE_EDDY_SIZE, SMOKE_EDDY_TIME, SMOKE_DRAG, name = "smoke-turbulence")
+    val forces: List<Force> = listOf(gravity, drag, shellDrag, smokeDrift, smokeLift, smokeTurbulence)
 
     private val shells = mutableListOf<Shell>()
     private val starColors = HashMap<Int, Color>()
     private val glitter = HashSet<Int>()
     private val strobes = HashSet<Int>()
     private val palmFronds = HashSet<Int>()
+    /** The smoke puffs a burning star left behind, which the scene draws smaller. */
+    private val trailPuffs = HashSet<Int>()
     /** Smoke puffed since the last step reported its spawns. */
     private val pendingSmoke = mutableListOf<Int>()
     /** Stars shedding sparks as they burn, by id. */
@@ -246,6 +257,9 @@ class FireworksShow(
 
     /** The live smoke puffs - kept out of [ALL_GROUP], so gravity leaves them hanging. */
     val smokeIds: Set<Int> get() = groups.membersOf(SMOKE_GROUP)
+
+    /** The live smoke puffs that burning stars left (the rest are launch and burst smoke). */
+    val trailPuffIds: Set<Int> get() = trailPuffs
 
     /** Shell bursts in the last [FLASH_MEMORY] seconds, oldest first. */
     val recentFlashes: List<BurstFlash> get() = flashes.toList()
@@ -277,6 +291,7 @@ class FireworksShow(
         // In id order (the order they were made), not the store's slot order - which smoke
         // shifts - so burn-out effects draw from the random stream the same way with or without it.
         for (id in destroyed.destroyedIds.sorted()) {
+            trailPuffs.remove(id)
             starColors.remove(id)
             glitter.remove(id)
             strobes.remove(id)
@@ -300,6 +315,14 @@ class FireworksShow(
         for (id in tails.keys.sorted()) {
             val tail = tails.getValue(id)
             if (random.nextDouble() < tail.chance) spawned += tailSpark(tail, store.position(id), store.velocity(id), now)
+        }
+
+        // Burning stars leave a trail of smoke; sparks are too small to.
+        if (smoke) for (id in starColors.keys.sorted()) {
+            if (store.mass(id) < STAR_SMOKE_MIN_MASS || smokeRandom.nextDouble() >= STAR_SMOKE_RATE * dt) continue
+            val before = pendingSmoke.size
+            puff(store.position(id), Vector3.ZERO, STAR_SMOKE, now)
+            trailPuffs += pendingSmoke.subList(before, pendingSmoke.size)
         }
 
         for ((shell, position, velocity) in bursts) {
@@ -390,6 +413,7 @@ class FireworksShow(
                 is BurnoutEffect.Crossette -> listOf(id, "crossette", listOf(colorList(effect.color)))
             }
         },
+        "trail_puffs" to trailPuffs.sorted(),
         "flashes" to flashes.map { f -> linkedMapOf("position" to listOf(f.position.x, f.position.y, f.position.z), "time" to f.time, "color" to colorList(f.color)) },
     )
 
@@ -429,6 +453,7 @@ class FireworksShow(
         glitter.clear(); glitter += ids("glitter")
         strobes.clear(); strobes += ids("strobes")
         palmFronds.clear(); palmFronds += ids("palm_fronds")
+        trailPuffs.clear(); trailPuffs += (state["trail_puffs"] as List<Number>?).orEmpty().map { it.toInt() }
         tails.clear()
         for (row in state["tails"] as List<List<Any?>>) tails[(row[0] as Number).toInt()] = tailNamed(row[1] as String)
         burnoutEffects.clear()
@@ -687,6 +712,25 @@ class FireworksShow(
         const val SMOKE_DRAG = 0.5
         /** The breeze carrying the smoke, m/s along +x - across the crowd's view. */
         const val SMOKE_WIND_SPEED = 2.0
+        /** Fresh smoke's upward acceleration, m/s², and how long it takes to cool (e-folding
+         * time), s: with the 2 s drag time a puff climbs at ~2 m/s at first and rises ~16 m in
+         * all. Modelling choices, picked to look right; not measured. */
+        const val SMOKE_LIFT = 1.0
+        const val SMOKE_COOLING_SECONDS = 8.0
+        /** The breeze's turbulence: RMS speed of each component (20% of [SMOKE_WIND_SPEED], the
+         * top of the usual 10-20% near the ground), eddy size and how long an eddy lasts.
+         * Modelling choices. */
+        const val SMOKE_TURBULENCE = 0.4
+        const val SMOKE_EDDY_SIZE = 15.0
+        const val SMOKE_EDDY_TIME = 10.0
+        /** How often each burning star leaves a puff of smoke, per second, and the lightest star
+         * that does (sparks - crackle pops and palm/kamuro tails - are lighter). */
+        const val STAR_SMOKE_RATE = 0.5
+        const val STAR_SMOKE_MIN_MASS = 0.005
+        /** A star's trail smoke: one puff, barely moving, lasting a few seconds. With
+         * [STAR_SMOKE_RATE] that keeps a busy show to ~2000 puffs in all (at 0.75 a second and
+         * 5-8 s it passed 4000, a lot to send the viewer every frame). */
+        val STAR_SMOKE = SmokeCloud(puffs = 1, minSpeed = 0.0, maxSpeed = 0.5, minLife = 3.0, maxLife = 5.0)
         /** How much of a burst's own velocity its smoke keeps. */
         const val SMOKE_CARRY = 0.3
         /** The smoke from a shell's burst charge: a dozen puffs, lasting ~20 s. */

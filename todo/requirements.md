@@ -381,6 +381,15 @@ targeted for visualization.
   *relative to that air*, so light particles end up drifting with it (the
   `fireworks` scene's smoke, §14); that air velocity is then live-editable
   too, as `wind`.
+- **Buoyancy**: an upward push of `mass × acceleration × e^(-age/decay)`,
+  age counted from spawn - hot gas rising, then hanging once it has cooled.
+  With a drag it becomes a rise speed (the fireworks' smoke, §14).
+- **Turbulence**: drag (`coefficient × u`) along a swirling air velocity
+  `u(position, t)`, added to a drag toward the mean wind. `u` is curl noise
+  (the curl of three noise fields, Bridson et al. 2007), so it's
+  divergence-free and can't herd particles into clumps; its RMS per
+  component, eddy size and eddy lifetime are live-editable. It spreads a
+  cloud gradually, neighbouring particles sharing an eddy.
 - **N-body gravity**: pairwise Newtonian gravity between particles in a
   group (`F = G·m1·m2/r²`). Distinct from uniform gravity. Expensive at
   scale — see §9.3 on spatial partitioning / performance.
@@ -1937,8 +1946,10 @@ Worked example: `FireworksShow` and the `fireworks` scene (§9.6), which
 spawn stars where each shell bursts and destroy them by lifetime (§14.2).
 Some stars spawn more as they burn out (crackling sparks, a split shell's
 second bursts), reading their state before §14.2's destruction removes them.
-Every burst and launch also leaves smoke, which drifts on a breeze and is
-destroyed by lifetime like the stars.
+Every burst and launch also leaves smoke, and burning stars leave a trail of
+smaller puffs. The smoke rises while hot (buoyancy, §5.2), drifts on a
+breeze whose eddies spread it (turbulence, §5.2), and is destroyed by
+lifetime like the stars.
 
 ### 14.1 Creation: emitters
 
@@ -2105,7 +2116,9 @@ inputs, sphere–plane/sphere–box intersection correctness, §12.4; the
 deck flutter moment of §7.2 against its formula, as a zero-net-force
 couple, and with the sign of its power `M·α̇` flipping at the critical
 reduced velocity; drag in moving air pushing a still particle along the
-wind, and nothing on one moving with it, §5.2). A custom emitter's
+wind, and nothing on one moving with it; buoyancy fading with age;
+turbulence divergence-free, at its RMS, smooth in space and changing over
+its eddy time, §5.2). A custom emitter's
 checkpoint (§9.5, §14.1) is tested end to end: run, capture, write and
 read back, restore into a fresh one, and both carry on identically to the
 bit. These

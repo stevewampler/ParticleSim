@@ -6215,12 +6215,31 @@ load. Full `./gradlew test -q` suite green throughout.
         found no recording or spectrum of isolated mortar launches to
         measure (only that launches are lower-pitched than bursts, which
         the thump already is). Needs a recording with clear launches;
-      - stars leave no smoke trails of their own (only bursts and launches
-        smoke), and smoke doesn't rise or spread on its own;
+      - ~~stars leave no smoke trails of their own, and smoke doesn't rise or
+        spread on its own~~ done 2026-11-29, see below;
       - (fixed 2026-11-28: the viewer falling seconds behind real time was
         software rendering plus the server loop's pacing; see "Real-time
         pacing and the GPU test driver" below. On the GPU it runs 60
         steps/s with no lag.)
+
+- [x] **Star smoke trails, rising and spreading smoke** (2026-11-29):
+      - Each burning star (not sparks: 5 g and up) leaves a puff half a
+        second apart on average, lasting 3-5 s, drawn smaller (0.6 to 4 m)
+        and thinner (12%) than burst smoke. It draws from the smoke's own
+        random stream, so the display is unchanged. At 0.75 puffs a second
+        and 5-8 s, a busy show passed 4000 puffs, a lot to send each frame;
+        it now peaks around 2100.
+      - New `Buoyancy` force (`smoke-lift`): fresh smoke pushed up
+        `1 m/s² × e^(-age / 8 s)`, so it climbs at ~2 m/s at first and
+        rises ~16 m. New `CurlNoiseTurbulence` (`smoke-turbulence`): eddies
+        15 m across lasting ~10 s, 0.4 m/s RMS (20% of the breeze, the top
+        of the usual 10-20% near the ground). All modelling choices.
+      - Tested: both forces as components (fading lift; turbulence at its
+        RMS, divergence-free, smooth, changing over its eddy time); a
+        peony leaves about the expected number of trail puffs, each on a
+        star's path; a burst cloud moves with the air plus its predicted
+        rise; once settled, puffs move apart with eddies and not without;
+        the trail set survives a checkpoint. Checked in the GPU viewer.
 
 ## Starling murmuration (§5.6/§9.6/§10.2, new requirement) — not yet phased
 - [x] **`Flocking` force** (`particlesim.physics`), with these terms:
