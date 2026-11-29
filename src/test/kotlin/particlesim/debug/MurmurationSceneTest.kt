@@ -23,6 +23,16 @@ class MurmurationSceneTest {
     }
 
     @Test
+    fun `every bird is drawn as a bird glyph rolled to its bank, the falcon to its turn`() {
+        val scene = MurmurationScene()
+        repeat(240) { scene.step(it * scene.dt) }
+        val frame = scene.frame(240 * scene.dt)
+        assertEquals(frame.visibleIds, frame.birdGlyphs.keys)
+        assertTrue(frame.birdGlyphs.values.any { kotlin.math.abs(it) > 0.1 }, "some birds are banked")
+        assertTrue(frame.birdGlyphs.values.all { kotlin.math.abs(it) <= Math.toRadians(70.0) })
+    }
+
+    @Test
     fun `the falcon can be called off from its group's panel`() {
         val scene = MurmurationScene()
         scene.handleControl(SceneControlMessage.SetGroupEnabled("falcon", false), 0.0)

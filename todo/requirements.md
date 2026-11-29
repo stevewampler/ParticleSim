@@ -515,12 +515,21 @@ terms are:
 - **Banked turns.** A bird turns by tilting its lift, so its sideways
   steering is capped at `(g cos(pitch) + upward steering) × tan(maxBankAngle)`:
   pulling up allows a harder turn, and a bird diving faster than gravity
-  can't turn. 90° turns the cap off. The roll is instantaneous, with no
-  per-bird state, so checkpoints and determinism are unaffected; Hildenbrandt
-  et al. (2010) let a bird's bank build up over time.
+  can't turn. 90° turns the cap off.
+- **Rolling takes time** (optional, `rollInTime`/`rollOutTime`). Each bird
+  carries its own bank angle, easing toward the bank its steering asks for
+  (faster rolling in than back out, after Hemelrijk & Hildenbrandt's 10:1
+  weights), and its sideways steering is whatever that bank gives. This is
+  per-bird state, so the force is a stateful force whose state a checkpoint
+  carries (§9.5); each bird's angle is touched only by the chunk computing
+  it, so determinism holds (§11).
+- **Lift goes with speed squared** (optional, `liftScalesWithSpeed`): banking
+  tilts a fixed lift, so a banked bird sinks, as in Hildenbrandt et al.
+  (2010), and so does a slow one; gravity then also acts along the path, so
+  climbing costs speed and diving gains it.
 
-Every term is an acceleration, and the total is capped. No gravity applies,
-since lift balances it. Every weight is live-editable (§10.4).
+Every term is an acceleration, and the total is capped. No gravity applies
+except through the lift option above, since lift balances it. Every weight is live-editable (§10.4).
 
 A companion **pursuit** force makes a predator group chase the nearest
 member of a target group. It hunts in bouts: it rests, optionally waiting at
@@ -871,8 +880,9 @@ a recorded point (§9.4, `[stretch]`).
   in the original definition), each emitter's spawn-accumulator phase and
   RNG sub-stream state (§14.1, §11), each custom emitter's own state
   (§14.1 - e.g. the fireworks launcher's random streams, shells in flight and
-  per-star bookkeeping, as plain values it captures and restores itself), and
-  the current sim time `t` / physics step index.
+  per-star bookkeeping, as plain values it captures and restores itself),
+  each stateful force's own state by force name (e.g. flocking's per-bird
+  bank angles, §5.6), and the current sim time `t` / physics step index.
 - **What's deliberately *not* captured, because it's cheap to recompute**:
   mass — a pure function of `(t, particle state)` per §3, recomputed on
   resume rather than stored — and the particle store's internal slot/
@@ -1231,6 +1241,10 @@ external image onto a mesh's surface.
   moment indicator warns. Every crane scene shows its load chart this way:
   the rated load where it's working and the hook's load as a % of it,
   from the actual hook mass as the load comes on, not the load asked for.
+- **Bird glyphs** (§10.2): particles a scene marks are drawn as a small
+  bird - five flat triangles - pointing along their velocity and rolled to an
+  angle the scene sends with them (the murmuration's bank angles), instead of
+  a dot.
 - N-body gravity and custom forces (§5.3) are lower priority / `[stretch]`
   — N-body isn't localized to a renderable pair (force exists between
   every pair), and custom forces don't have a defined shape yet.

@@ -74,6 +74,22 @@ class MurmurationTest {
     }
 
     @Test
+    fun `starlings bank into their turns, and the banked ones lose height`() {
+        val run = Run(buildMurmuration(birdCount = 600, withFalcon = false))
+        val s = run.s
+        val steep = mutableListOf<Double>()
+        val level = mutableListOf<Double>()
+        run.advance(30.0) {
+            if (run.t > 10.0) for (id in s.birdIds) {
+                val bank = Math.toDegrees(kotlin.math.abs(s.flocking.bankAngle(id)))
+                if (bank > 20.0) steep += s.store.velocity(id).y else if (bank < 5.0) level += s.store.velocity(id).y
+            }
+        }
+        assertTrue(steep.size > 1000, "${steep.size} bird-steps banked past 20 degrees")
+        assertTrue(steep.average() < level.average() - 0.2, "banked birds climb at ${steep.average()} m/s, level ones at ${level.average()}")
+    }
+
+    @Test
     fun `the same seed flies the same murmuration`() {
         val a = Run(buildMurmuration(birdCount = 200)).apply { advance(5.0) }
         val b = Run(buildMurmuration(birdCount = 200)).apply { advance(5.0) }

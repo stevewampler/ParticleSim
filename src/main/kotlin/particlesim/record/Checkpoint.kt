@@ -8,6 +8,7 @@ import particlesim.lifecycle.Emitter
 import particlesim.lifecycle.EmitterCheckpointState
 import particlesim.physics.Force
 import particlesim.physics.PairwiseForce
+import particlesim.physics.StatefulForce
 
 data class CheckpointParticle(
     val id: Int,
@@ -49,6 +50,8 @@ data class Checkpoint(
     val emitters: List<EmitterCheckpointState>,
     /** Each [CustomEmitter]'s own state ([CustomEmitter.captureState]), by name. */
     val customEmitters: Map<String, Map<String, Any?>> = emptyMap(),
+    /** Each [StatefulForce]'s own state ([StatefulForce.captureState]), by force name. */
+    val forceStates: Map<String, Map<String, Any?>> = emptyMap(),
 )
 
 /** Assembles a [Checkpoint] from live simulation state. [groupNames] and [emitters] are
@@ -63,6 +66,8 @@ fun captureCheckpoint(
     t: Double,
     step: Long,
     customEmitters: List<CustomEmitter> = emptyList(),
+    /** Forces to save state from: the [StatefulForce]s among them, which must be named. */
+    forces: List<Force> = emptyList(),
 ): Checkpoint {
     val particles = store.liveIds().map { id ->
         CheckpointParticle(
@@ -85,6 +90,9 @@ fun captureCheckpoint(
         brokenConnections = brokenConnections,
         emitters = emitters.map { it.captureState() },
         customEmitters = customEmitters.associate { it.name to it.captureState() },
+        forceStates = forces.filterIsInstance<StatefulForce>().associate {
+            requireNotNull(it.name) { "a stateful force needs a name to be checkpointed" } to it.captureState()
+        },
     )
 }
 
@@ -101,6 +109,8 @@ fun applyCheckpoint(
     emittersByName: Map<String, Emitter>,
     checkpoint: Checkpoint,
     customEmittersByName: Map<String, CustomEmitter> = emptyMap(),
+    /** The freshly built forces, to restore [Checkpoint.forceStates] into (matched by name). */
+    forces: List<Force> = emptyList(),
 ) {
     for (p in checkpoint.particles) {
         store.restoreParticle(p.id, p.position, p.velocity, p.mass, p.radius, p.spawnTime, p.lifetime)
@@ -115,6 +125,10 @@ fun applyCheckpoint(
     // Last: a custom emitter's state may refer to the particles and groups restored above.
     for ((name, state) in checkpoint.customEmitters) {
         customEmittersByName.getValue(name).restoreState(state)
+    }
+    val stateful = forces.filterIsInstance<StatefulForce>().associateBy { it.name }
+    for ((name, state) in checkpoint.forceStates) {
+        requireNotNull(stateful[name]) { "no stateful force named $name to restore" }.restoreState(state)
     }
 }
 

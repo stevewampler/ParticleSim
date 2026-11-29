@@ -98,6 +98,7 @@ object CheckpointReader {
             brokenConnections = brokenConnections,
             emitters = emitters,
             customEmitters = (data["custom_emitters"] as? Map<String, Map<String, Any?>>).orEmpty(),
+            forceStates = (data["force_states"] as? Map<String, Map<String, Any?>>).orEmpty(),
         )
     }
 }

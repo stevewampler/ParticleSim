@@ -6328,13 +6328,32 @@ load. Full `./gradlew test -q` suite green throughout.
       wire's sky byte is now 0 none / 1 flat / 2 gradient (overhead color,
       then horizon color). The viewer draws a camera-centred dome at the far
       plane. Round-trip tested; checked in the viewer.
+- [x] **Rolling takes time, and lift goes with speed** (2026-11-29):
+      `Flocking.rollInTime`/`rollOutTime` give each bird a bank angle that
+      eases toward the bank its steering asks for, and its turn follows that
+      bank. `liftScalesWithSpeed` makes lift `(v / cruise)²` of what the bird
+      asks for, tilted by the bank, so banked and slow birds sink. Gravity
+      then also acts along the path; without that, a slow bird short of lift
+      nosed down and stalled to a stop.
+      - The starlings roll in at 0.03 s and out at 0.3 s. Hemelrijk &
+        Hildenbrandt (2011, table 1) weight rolling in 10 and out 1, but
+        their equations aren't in the text, so only the ratio is theirs. At
+        1 s out, a 600-bird flock spread past 100 m.
+      - Bank angles are per-bird state. They're saved in checkpoints through
+        a new `StatefulForce` (`Checkpoint.forceStates`, `force_states` in
+        the sidecar).
+      - Tested: rolling in and out over their times; evaluating twice at
+        the same time moves nothing; the sink matches `lift cos(bank) - g`,
+        and a bird at half speed gets a quarter of the lift; the same result
+        on 1 or 4 chunks and on a thread pool; a checkpoint resume is
+        bit-identical; in the murmuration, birds banked past 20° climb
+        slower than level ones.
+- [x] **Bird glyphs** (§10.2): each bird is drawn as five flat triangles
+      pointing along its velocity and rolled to its bank
+      (`SceneFrame.birdGlyphs`, sent as id and f32 roll). The falcon has no
+      bank state, so it's drawn rolled to the bank its turn would need. Still
+      60 steps/s with 1501 glyphs on the GPU.
 - [ ] Still open:
-      - the roll takes no time (Hildenbrandt et al. let the bank build up,
-        which needs per-bird state, so it would have to be checkpointed),
-        and lift doesn't depend on speed, so banking birds don't lose
-        height in turns;
-      - fewer triangles per dot (or point sprites), only if the
-        software-rendered frame rate ever matters (fine on a GPU);
       - (fixed 2026-11-28: a scene switch with frames still queued let the
         old scene's camera land after the reset; see "Real-time pacing and
         the GPU test driver" below.)

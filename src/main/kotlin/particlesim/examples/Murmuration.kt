@@ -27,6 +27,8 @@ import kotlin.random.Random
  *   flock this small spread into a murmuration's shape.
  * - Each bird is blind in a 90° cone behind it ([STARLING_BLIND_ANGLE]), after Hemelrijk &
  *   Hildenbrandt (PLOS ONE 2011), and banks at most [STARLING_MAX_BANK] into a turn.
+ * - Banking takes time: [STARLING_ROLL_IN_TIME] rolling into a turn, [STARLING_ROLL_OUT_TIME]
+ *   rolling back out, and lift goes with speed squared, so a banked bird sinks (see [Flocking]).
  * - The falcon chases at twice the starlings' cruise speed - a peregrine's level pursuit is
  *   faster than a starling's, though nothing like its 300+ km/h stoop.
  *
@@ -73,6 +75,14 @@ const val STARLING_BLIND_ANGLE = 90.0
  * 10 m/s in level flight it allows turns down to about a 6 m radius. */
 const val STARLING_MAX_BANK = 60.0
 
+/** Time constants for a starling rolling into a turn and back toward level, s. Hemelrijk &
+ * Hildenbrandt (2011, table 1) weight rolling in 10 and out 1, tuned to starling videos, but
+ * their equations (and so the units) aren't in the text. These keep that 10:1 ratio; the
+ * roll-out time itself is a modelling choice - at 1 s birds keep turning so long after they
+ * want to stop that a 600-bird flock spreads past 100 m, while at 0.3 s it holds together. */
+const val STARLING_ROLL_IN_TIME = 0.03
+const val STARLING_ROLL_OUT_TIME = 0.3
+
 /** A European starling's mass, kg. */
 const val STARLING_MASS = 0.08
 
@@ -117,6 +127,9 @@ fun buildMurmuration(
         predatorGroup = if (withFalcon) falconGroup else null,
         blindAngle = STARLING_BLIND_ANGLE,
         maxBankAngle = STARLING_MAX_BANK,
+        rollInTime = STARLING_ROLL_IN_TIME,
+        rollOutTime = STARLING_ROLL_OUT_TIME,
+        liftScalesWithSpeed = true,
         name = placement.name("flocking"),
     )
 

@@ -87,6 +87,10 @@ data class SceneFrame(
     /** §9.6's readouts: numbers the viewer shows under "readouts" that the person can't set
      * (e.g. a crane's load chart: rated load and how much of it is on the hook). */
     val readouts: List<particlesim.render.SceneReadout> = emptyList(),
+    /** Particles drawn as a small bird (a few triangles) pointing along its velocity instead of
+     * a dot, each rolled the given angle (radians, positive to its right - a bank into a right
+     * turn); sized by [sphereRadii] as half its wingspan. E.g. [MurmurationScene]'s starlings. */
+    val birdGlyphs: Map<Int, Double> = emptyMap(),
     /** Particles drawn as lit, translucent smoke puffs ([particlesim.render.Puff]) rather than
      * dots - leave them out of [visibleIds] so they don't also get a dot. */
     val puffs: Map<Int, particlesim.render.Puff> = emptyMap(),

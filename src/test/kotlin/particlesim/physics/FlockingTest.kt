@@ -324,4 +324,163 @@ class FlockingTest {
         assertEquals(FieldValue.Scalar(90.0), f.editableFields()["blindAngle"])
         assertEquals(FieldValue.Scalar(60.0), f.editableFields()["maxBankAngle"])
     }
+
+    // --- Rolling takes time, and lift goes with speed -----------------------------------------
+
+    /** A bird flying +x and a neighbour 100 m off to its right, so cohesion at 0.5 asks for 50
+     * m/s² sideways; level, the lift asked for is g, so the bank asked for is atan(50 / g). */
+    private fun World.turningBird(): Int {
+        val a = bird(Vector3.ZERO)
+        bird(Vector3(0.0, 0.0, 100.0))
+        return a
+    }
+
+    private fun World.forceAt(force: Force, id: Int, t: Double): Vector3 {
+        val chunk = ChunkAccumulator(store.capacity)
+        for (i in 0 until 4) force.accumulate(store, groups, t, chunk, i, 4)
+        return chunk.at(store.slotOf(id))
+    }
+
+    @Test
+    fun `a bird rolls into a turn over its roll-in time, and its turn follows its bank`() {
+        val w = World()
+        val a = w.turningBird()
+        val g = 9.80665
+        val f = only("cohesionStrength" to 0.5, "maxBankAngle" to 60.0, "perceptionRadius" to 200.0, "rollInTime" to 0.1, "rollOutTime" to 1.0)
+        // First seen level: no bank yet, so no turn.
+        assertClose(Vector3.ZERO, w.forceAt(f, a, 0.0), 1e-12)
+        assertEquals(0.0, f.bankAngle(a))
+        // 0.1 s later it has rolled 1 - 1/e of the way to the bank it wants (capped at 60°).
+        val wanted = Math.toRadians(60.0)
+        val phi = wanted * (1.0 - kotlin.math.exp(-1.0))
+        val force = w.forceAt(f, a, 0.1)
+        assertEquals(phi, f.bankAngle(a), 1e-12)
+        assertClose(Vector3(0.0, 0.0, g * kotlin.math.tan(phi) * mass), force, 1e-12)
+        // Asking again at the same time moves nothing.
+        w.forceAt(f, a, 0.1)
+        assertEquals(phi, f.bankAngle(a), 1e-12)
+    }
+
+    @Test
+    fun `a bird rolls back toward level over its slower roll-out time`() {
+        val w = World()
+        val a = w.turningBird()
+        val f = only("cohesionStrength" to 0.5, "maxBankAngle" to 60.0, "perceptionRadius" to 200.0, "rollInTime" to 0.1, "rollOutTime" to 1.0)
+        w.forceAt(f, a, 0.0)
+        w.forceAt(f, a, 1.0) // all but fully banked
+        val banked = f.bankAngle(a)
+        assertTrue(banked > Math.toRadians(59.0))
+        // The neighbour gone, it wants to fly level: half a second later it has rolled only
+        // 1 - e^-0.5 of the way back.
+        assertTrue(f.setField("cohesionStrength", FieldValue.Scalar(0.0)))
+        w.forceAt(f, a, 1.5)
+        assertEquals(banked * kotlin.math.exp(-0.5), f.bankAngle(a), 1e-12)
+    }
+
+    @Test
+    fun `with lift going as speed squared, a banked bird sinks and a slow one sinks more`() {
+        val g = 9.80665
+        // At cruise, banking at once: the bank asked for is atan(50 / g); sideways it gets
+        // g sin(bank) and up only g cos(bank), short of the g holding it level.
+        val w = World()
+        val a = w.turningBird()
+        val f = Flocking(
+            "birds", separationStrength = 0.0, alignmentStrength = 0.0, cohesionStrength = 0.5, perceptionRadius = 200.0,
+            roostRadius = 1e9, roostStrength = 0.0, altitudeStrength = 0.0, fleeStrength = 0.0, maxAcceleration = 1e9,
+            liftScalesWithSpeed = true,
+        )
+        val phi = kotlin.math.atan2(50.0, g)
+        assertClose(Vector3(0.0, g * kotlin.math.cos(phi) - g, g * kotlin.math.sin(phi)) * mass, w.forceAt(f, a, 0.0), 1e-12)
+        assertEquals(phi, f.bankAngle(a), 1e-12)
+
+        // Level at half cruise speed, with cruise-speed relaxation off: a quarter of the lift.
+        val slow = World()
+        val b = slow.bird(Vector3.ZERO, Vector3(5.0, 0.0, 0.0))
+        val level = Flocking(
+            "birds", separationStrength = 0.0, alignmentStrength = 0.0, cohesionStrength = 0.0, speedRelaxation = 1e12,
+            roostRadius = 1e9, roostStrength = 0.0, altitudeStrength = 0.0, fleeStrength = 0.0, maxAcceleration = 1e9,
+            liftScalesWithSpeed = true,
+        )
+        val force = slow.forceAt(level, b, 0.0)
+        assertEquals((0.25 * g - g) * mass, force.y, 1e-12)
+        assertEquals(0.0, force.z, 1e-12)
+    }
+
+    @Test
+    fun `roll times are editable and validated`() {
+        val f = only()
+        assertTrue(f.setField("rollInTime", FieldValue.Scalar(0.2)))
+        assertTrue(f.setField("rollOutTime", FieldValue.Scalar(2.0)))
+        assertFalse(f.setField("rollOutTime", FieldValue.Scalar(-1.0)))
+        assertEquals(FieldValue.Scalar(0.2), f.editableFields()["rollInTime"])
+        assertEquals(FieldValue.Scalar(2.0), f.editableFields()["rollOutTime"])
+    }
+
+    private fun rollingFlock() = Flocking(
+        "birds", roostCenter = Vector3.ZERO, maxBankAngle = 60.0, rollInTime = 0.1, rollOutTime = 1.0,
+        liftScalesWithSpeed = true, name = "flocking",
+    )
+
+    private fun World.randomFlock(): List<Int> {
+        val random = kotlin.random.Random(3)
+        return (0 until 200).map {
+            bird(Vector3(random.nextDouble(-8.0, 8.0), random.nextDouble(-3.0, 3.0), random.nextDouble(-8.0, 8.0)), Vector3(10.0, random.nextDouble(-1.0, 1.0), random.nextDouble(-2.0, 2.0)))
+        }
+    }
+
+    @Test
+    fun `a rolling flock steps identically on one thread or several, in any chunking`() {
+        fun run(integrator: Integrator): Pair<List<Vector3>, List<Double>> {
+            val w = World()
+            val ids = w.randomFlock()
+            val flock = rollingFlock()
+            var t = 0.0
+            repeat(100) { integrator.step(w.store, w.groups, listOf(flock), emptyList(), t, 1.0 / 60.0); t += 1.0 / 60.0 }
+            return ids.map { w.store.position(it) } to ids.map { flock.bankAngle(it) }
+        }
+        val pool = Executors.newFixedThreadPool(3)
+        try {
+            val serial = run(Integrator(chunkCount = 1))
+            assertTrue(serial.second.any { abs(it) > 0.1 }, "some birds bank")
+            assertEquals(serial, run(Integrator(chunkCount = 4)))
+            assertEquals(serial, run(Integrator(chunkCount = 4, executor = pool)))
+        } finally {
+            pool.shutdown()
+        }
+    }
+
+    @Test
+    fun `a rolling flock resumed from a checkpoint carries on exactly as one never stopped`() {
+        val dt = 1.0 / 60.0
+        val integrator = Integrator()
+        val original = World()
+        val ids = original.randomFlock()
+        val flock = rollingFlock()
+        var t = 0.0
+        repeat(120) { integrator.step(original.store, original.groups, listOf(flock), emptyList(), t, dt); t += dt }
+
+        val dir = java.io.File.createTempFile("flock-checkpoint", "").also { it.delete(); it.mkdirs() }
+        try {
+            val base = java.io.File(dir, "cp")
+            particlesim.record.CheckpointWriter.write(
+                particlesim.record.captureCheckpoint(original.store, original.groups, listOf("birds"), emptyList(), emptySet(), t, 120, forces = listOf(flock)),
+                base,
+            )
+            val resumed = World()
+            val resumedFlock = rollingFlock()
+            particlesim.record.applyCheckpoint(resumed.store, resumed.groups, emptyMap(), particlesim.record.CheckpointReader.read(base), forces = listOf(resumedFlock))
+            assertEquals(flock.captureState(), resumedFlock.captureState())
+
+            val t0 = t
+            repeat(120) { integrator.step(original.store, original.groups, listOf(flock), emptyList(), t, dt); t += dt }
+            t = t0
+            repeat(120) { integrator.step(resumed.store, resumed.groups, listOf(resumedFlock), emptyList(), t, dt); t += dt }
+            for (id in ids) {
+                assertEquals(original.store.position(id), resumed.store.position(id), "bird $id")
+                assertEquals(flock.bankAngle(id), resumedFlock.bankAngle(id), "bird $id")
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

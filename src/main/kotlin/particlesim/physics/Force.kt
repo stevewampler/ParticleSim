@@ -34,6 +34,17 @@ interface Force {
 }
 
 /**
+ * A [Force] carrying state of its own that moves as the simulation runs (e.g. [Flocking]'s
+ * per-bird bank angles) - a checkpoint (§9.5) saves it by the force's [name], so a stateful
+ * force needs one, and puts it back into a freshly built force on resume. The state is plain
+ * YAML-writable data: numbers, strings, booleans, lists and maps.
+ */
+interface StatefulForce : Force {
+    fun captureState(): Map<String, Any?>
+    fun restoreState(state: Map<String, Any?>)
+}
+
+/**
  * A [Force] that can permanently remove itself from the simulation once some threshold is
  * exceeded (§5.4) — currently [Spring] and [Damper]. Checked once per physics step against
  * the state at the *start* of that step, before integration moves anything — never

@@ -1296,7 +1296,7 @@ const glowDotMaterial = new THREE.MeshBasicMaterial({
 });
 let dots = new THREE.Group();
 scene.add(dots);
-const dotLayers = { solid: null, glow: null };
+const dotLayers = { solid: null, glow: null, bird: null };
 const dotMatrix = new THREE.Matrix4();
 const dotScale = new THREE.Vector3();
 const dotPosition = new THREE.Vector3();
@@ -1305,15 +1305,46 @@ const dotColor = new THREE.Color();
 // The last updateDots arguments, so a drag can restyle its dot at once rather than next frame.
 let lastDotArgs = null;
 
+// A bird glyph (frame.birdGlyphs): five flat triangles - body, tail and two swept wings with a
+// little dihedral - nose along +x, up +y, right wing along +z, half-span 1 (scaled per instance
+// to the particle's drawn radius). Each instance points along its particle's velocity and rolls
+// by its glyph's angle (positive: right wing down).
+const birdGeometry = (() => {
+  const v = [
+    // body: nose to the wing roots
+    0.55, 0, 0,   0.0, 0, -0.09,   0.0, 0, 0.09,
+    // tail: fanning out behind
+    0.0, 0, 0,   -0.55, 0, 0.16,   -0.55, 0, -0.16,
+    // right wing: root (front, back) to a swept tip
+    0.18, 0, 0.04,   -0.12, 0, 0.04,   -0.3, 0.1, 1.0,
+    // left wing
+    0.18, 0, -0.04,   -0.3, 0.1, -1.0,   -0.12, 0, -0.04,
+    // body underside, so the body reads edge-on too
+    0.55, 0, 0,   -0.1, -0.05, 0,   0.0, 0, 0.09,
+  ];
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(v, 3));
+  g.computeVertexNormals();
+  g.computeBoundingSphere();
+  return g;
+})();
+const birdMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+const birdForward = new THREE.Vector3();
+const birdUp = new THREE.Vector3();
+const birdSide = new THREE.Vector3();
+const birdBasis = new THREE.Matrix4();
+// Last heading per bird, kept for a frame where it isn't moving.
+const birdHeadings = new Map();
+
 // The InstancedMesh for one layer, grown (by doubling) when a frame needs more instances.
-function dotLayer(key, material, needed) {
+function dotLayer(key, material, needed, geometry = dotGeometry) {
   const existing = dotLayers[key];
   if (existing && existing.instanceMatrix.count >= needed) return existing;
   if (existing) {
     dots.remove(existing);
     existing.dispose();
   }
-  const mesh = new THREE.InstancedMesh(dotGeometry, material, Math.max(64, needed * 2));
+  const mesh = new THREE.InstancedMesh(geometry, material, Math.max(64, needed * 2));
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.frustumCulled = false; // instances move every frame; the base bounds would be stale
   mesh.userData.dotIds = [];
@@ -1346,13 +1377,53 @@ function fillDotLayer(key, material, items) {
   mesh.boundingSphere = null; // recomputed from the new positions at the next raycast
 }
 
+// Fills the bird layer: each item { p, radius, color, roll }, oriented along p's velocity.
+function fillBirdLayer(items) {
+  const mesh = dotLayer("bird", birdMaterial, items.length, birdGeometry);
+  const ids = mesh.userData.dotIds;
+  ids.length = items.length;
+  items.forEach((item, i) => {
+    const p = item.p;
+    birdForward.set(p.vx, p.vy, p.vz);
+    if (birdForward.lengthSq() < 1e-12) birdForward.copy(birdHeadings.get(p.id) ?? new THREE.Vector3(1, 0, 0));
+    birdForward.normalize();
+    birdHeadings.set(p.id, birdForward.clone());
+    // Level "up" square to the heading, then rolled about the heading.
+    birdUp.set(0, 1, 0).addScaledVector(birdForward, -birdForward.y);
+    if (birdUp.lengthSq() < 1e-12) birdUp.set(1, 0, 0);
+    birdUp.normalize();
+    birdSide.crossVectors(birdForward, birdUp);
+    const c = Math.cos(item.roll), s = Math.sin(item.roll);
+    const upX = birdUp.x * c + birdSide.x * s, upY = birdUp.y * c + birdSide.y * s, upZ = birdUp.z * c + birdSide.z * s;
+    const sideX = birdSide.x * c - birdUp.x * s, sideY = birdSide.y * c - birdUp.y * s, sideZ = birdSide.z * c - birdUp.z * s;
+    const k = item.radius || BASE_DOT_RADIUS;
+    birdBasis.set(
+      birdForward.x * k, upX * k, sideX * k, p.x,
+      birdForward.y * k, upY * k, sideY * k, p.y,
+      birdForward.z * k, upZ * k, sideZ * k, p.z,
+      0, 0, 0, 1,
+    );
+    mesh.setMatrixAt(i, birdBasis);
+    if (typeof item.color === "number") dotColor.setHex(item.color);
+    else dotColor.setRGB(item.color.r, item.color.g, item.color.b);
+    mesh.setColorAt(i, dotColor);
+    ids[i] = p.id;
+  });
+  mesh.count = items.length;
+  mesh.visible = items.length > 0;
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  mesh.boundingSphere = null;
+}
+
 // Every visible particle's dot for this frame. A dot is red while dragged (wins over a custom
 // color - you're moving it, you should see that clearly), else its wire color (opaque if the
 // scene asked for solid colors, glowing otherwise), else the default yellow.
-function updateDots(visible, sphereRadii, particleColorMap, solid) {
-  lastDotArgs = [visible, sphereRadii, particleColorMap, solid];
+function updateDots(visible, sphereRadii, particleColorMap, solid, birdGlyphs = new Map()) {
+  lastDotArgs = [visible, sphereRadii, particleColorMap, solid, birdGlyphs];
   const solidItems = [];
   const glowItems = [];
+  const birdItems = [];
   for (const p of visible) {
     // A demo's own explicit sphereRadii entry (a cosmetic render-size declaration, §10.2) wins
     // when present - e.g. TrampolineDebugDemo's rim anchors, which have no physics radius of
@@ -1361,13 +1432,16 @@ function updateDots(visible, sphereRadii, particleColorMap, solid) {
     // wire), which is why a live radius edit (§10.4) visibly changes dot size.
     const radius = sphereRadii.get(p.id) ?? (Number.isNaN(p.radius) ? null : p.radius);
     const custom = particleColorMap.get(p.id);
-    if (p.id === draggedParticleId) solidItems.push({ p, radius, color: DRAGGED_DOT_COLOR });
+    const roll = birdGlyphs.get(p.id);
+    if (roll !== undefined) birdItems.push({ p, radius, roll, color: p.id === draggedParticleId ? DRAGGED_DOT_COLOR : (custom ?? DEFAULT_DOT_COLOR) });
+    else if (p.id === draggedParticleId) solidItems.push({ p, radius, color: DRAGGED_DOT_COLOR });
     else if (custom && solid) solidItems.push({ p, radius, color: custom });
     else if (custom) glowItems.push({ p, radius, color: custom });
     else solidItems.push({ p, radius, color: DEFAULT_DOT_COLOR });
   }
   fillDotLayer("solid", solidDotMaterial, solidItems);
   fillDotLayer("glow", glowDotMaterial, glowItems);
+  fillBirdLayer(birdItems);
 }
 
 // The particle a raycast hit on a dot belongs to, or undefined for anything else.
@@ -1838,7 +1912,7 @@ function applyFrame(frame) {
   for (const id of revealedIds) visibleIdSet.add(id);
   const visible = [...visibleIdSet].map((id) => byId.get(id)).filter(Boolean);
 
-  updateDots(visible, sphereRadii, particleColorMap, frame.solidParticleColors);
+  updateDots(visible, sphereRadii, particleColorMap, frame.solidParticleColors, frame.birdGlyphs);
 
   // §10.3's per-surface polyline toggle: a connection whose endpoints are both vertices of a
   // mesh's own triangulation, adjacent within one of that triangle's three edges, *is* one of
@@ -2596,12 +2670,19 @@ function decodeFrame(buffer) {
     const note = readString();
     readouts.push({ name, unit, value, fraction, note });
   }
+  // Bird glyphs: particles drawn as a small bird along their velocity, rolled (radians).
+  const birdGlyphCount = view.getInt32(offset, true); offset += 4;
+  const birdGlyphs = new Map();
+  for (let i = 0; i < birdGlyphCount; i++) {
+    birdGlyphs.set(view.getInt32(offset, true), view.getFloat32(offset + 4, true));
+    offset += 8;
+  }
 
   return {
     t, step, particles, connections, camera: cam, spheres, particleColors, meshes, arrowGroups, visibleIds, registry,
     colliders, events, availableScenes, activeScene, lights, hiddenByDefaultGroups, connectionStyles, shownByDefaultArrows,
     skyColor, solidParticleColors, trailSeconds, options, lineLegend, rest, suggestedDeformation, controls,
-    puffs, skyHorizonColor, readouts,
+    puffs, skyHorizonColor, readouts, birdGlyphs,
   };
 }
 

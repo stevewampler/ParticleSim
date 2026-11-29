@@ -227,6 +227,9 @@ import kotlin.math.roundToInt
  * i32  readoutCount; readoutCount * { i32 nameLen, name, i32 unitLen, unit, f64 value,
  *                u8 hasFraction, [f64 fraction], i32 noteLen, note }
  *                (§9.6 readouts: numbers shown but not set - see [particlesim.render.SceneReadout])
+ * i32  birdGlyphCount; birdGlyphCount * { i32 particleId, f32 roll }
+ *                (particles drawn as a few-triangle bird pointing along its velocity, rolled
+ *                [roll] radians to its right, instead of a dot - see SceneFrame.birdGlyphs)
  * ```
  *
  * The event section is §9.1's discrete-event channel ([SimEvent]) — everything above it in this
@@ -417,6 +420,7 @@ object BinaryFrame {
         /** With [skyColor], makes the sky a gradient: [skyColor] overhead, this at the horizon. */
         skyHorizonColor: Color? = null,
         readouts: List<SceneReadout> = emptyList(),
+        birdGlyphs: Map<Int, Double> = emptyMap(),
     ): ByteBuffer {
         val coloredArrowGroups = arrowGroups.withIndex().filter { (_, g) -> g.samples.any { it.color != null } }
         val styleTable = connectionStyles.values.distinct()
@@ -463,7 +467,8 @@ object BinaryFrame {
             4 + restPositions.size * 16 + 8 +
             4 + controls.sumOf { stringSize(it.name) + stringSize(it.unit) + 24 + 1 + (if (it.current != null) 8 else 0) } +
             4 + puffs.size * PUFF_SIZE +
-            4 + readouts.sumOf { stringSize(it.name) + stringSize(it.unit) + 8 + 1 + (if (it.fraction != null) 8 else 0) + stringSize(it.note) }
+            4 + readouts.sumOf { stringSize(it.name) + stringSize(it.unit) + 8 + 1 + (if (it.fraction != null) 8 else 0) + stringSize(it.note) } +
+            4 + birdGlyphs.size * 8
         val buffer = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
 
         buffer.putDouble(t)
@@ -725,6 +730,11 @@ object BinaryFrame {
             if (readout.fraction != null) buffer.putDouble(readout.fraction)
             putString(buffer, readout.note)
         }
+        buffer.putInt(birdGlyphs.size)
+        for ((id, roll) in birdGlyphs) {
+            buffer.putInt(id)
+            buffer.putFloat(roll.toFloat())
+        }
 
         buffer.flip()
         return buffer
@@ -946,11 +956,12 @@ object BinaryFrame {
             val fraction = if (buf.get().toInt() != 0) buf.double else null
             SceneReadout(name, unit, value, fraction, getString(buf))
         }
+        val birdGlyphs = (0 until buf.int).associate { buf.int to buf.float.toDouble() }
         return DecodedFrame(
             t, step, particles, connections, camera, spheres, particleColors, meshes, coloredArrowGroups, visibleIds, registry,
             colliders, events, availableScenes, activeScene, lights, hiddenByDefaultGroups, connectionStyles, shownByDefaultArrows,
             skyColor, solidParticleColors, accelerations, trailSeconds, options, lineLegend, restPositions, deformationScale, controls,
-            puffs, skyHorizonColor, readouts,
+            puffs, skyHorizonColor, readouts, birdGlyphs,
         )
     }
 
@@ -1401,4 +1412,5 @@ data class DecodedFrame(
     val puffs: Map<Int, Puff> = emptyMap(),
     val skyHorizonColor: Color? = null,
     val readouts: List<SceneReadout> = emptyList(),
+    val birdGlyphs: Map<Int, Double> = emptyMap(),
 )

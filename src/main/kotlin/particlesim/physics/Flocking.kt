@@ -54,9 +54,29 @@ import kotlin.math.tan
  *   than gravity) can't turn at all. Forward and up-and-down steering are untouched. 90° (the
  *   default) turns the limit off.
  *
- * Not modelled: the roll itself takes no time here (Hildenbrandt et al. let a bird's bank build up
- * over time, which would need per-bird state), lift doesn't depend on speed, wing-flap
- * aerodynamics, and the pressure of real roost entry at dusk.
+ * - **Rolling takes time** ([rollInTime], [rollOutTime]). Each bird carries its own bank angle
+ *   ([bankAngle]), which eases toward the bank its steering asks for - `atan(sideways / lift)`,
+ *   capped at [maxBankAngle] - with time constant [rollInTime] while rolling deeper into a turn and
+ *   [rollOutTime] while rolling back toward level; its sideways steering is then whatever that
+ *   bank gives, not what it asked for. Hemelrijk & Hildenbrandt (2011, table 1, after the 2010
+ *   model) weight rolling in 10 and rolling out 1, tuned to starling videos; their equations,
+ *   and so the units, aren't in the text, so the starling scene keeps only the 10:1 ratio
+ *   (0.03 s in, 0.3 s out). 0 (the default) rolls at once, as before.
+ * - **Lift goes with speed squared** ([liftScalesWithSpeed]). A bird sets its lift for the climb
+ *   it wants as if at [cruiseSpeed], but gets `(v / cruiseSpeed)²` of it, and banking tilts it:
+ *   sideways it gets `lift sin(bank)`, and up only `lift cos(bank)` - so, as in Hildenbrandt et
+ *   al.'s model, a banked bird sinks ("a centripetal force at the cost of lift"), as does a slow
+ *   one, and a fast one rises. Gravity then acts along the path too: a climbing bird slows, a
+ *   diving one speeds up, and its cruise-speed steering (its thrust) brings it back. Off (the
+ *   default), the lift is whatever holds the asked-for climb, so sideways is `lift tan(bank)`,
+ *   nothing sinks, and climbing costs no speed.
+ *
+ * Bank angles are per-bird state that moves once a step, so a checkpoint carries them
+ * ([captureState]). Each bird's angle is read and written only by the chunk that computes it, so
+ * the result is the same for any chunk count. A step is measured from the time each bird was
+ * last seen, so evaluating twice at the same time moves nothing.
+ *
+ * Not modelled: wing-flap aerodynamics, and the pressure of real roost entry at dusk.
  *
  * Each bird reads only the state at the start of the step, so - unlike [SphFluid] - the work
  * strides across chunks: every chunk rebuilds its own [SpatialGrid] (cheap, and nothing shared
@@ -85,12 +105,19 @@ class Flocking(
     private var blindAngle: Double = 0.0,
     /** The steepest a bird banks into a turn, degrees from level; 90 = no limit. */
     private var maxBankAngle: Double = 90.0,
+    /** Time constant for rolling deeper into a turn, s; 0 = at once. */
+    private var rollInTime: Double = 0.0,
+    /** Time constant for rolling back toward level, s; 0 = at once. */
+    private var rollOutTime: Double = 0.0,
+    /** Whether lift goes with speed squared and banking costs height (see the class doc). */
+    private val liftScalesWithSpeed: Boolean = false,
     override val name: String? = null,
     /** Grid cell size for the neighbour search - only speed depends on it; about the birds'
      * typical spacing is best. */
     private val cellSize: Double = 2.0,
-) : Force, EditableFields {
+) : Force, EditableFields, StatefulForce {
     init {
+        require(rollInTime >= 0.0 && rollOutTime >= 0.0) { "roll times must not be negative, were $rollInTime and $rollOutTime" }
         require(speedRelaxation > 0.0) { "speedRelaxation must be positive, was $speedRelaxation" }
         require(blindAngle in 0.0..360.0) { "blindAngle must be 0-360 degrees, was $blindAngle" }
         require(maxBankAngle in 0.0..90.0) { "maxBankAngle must be 0-90 degrees, was $maxBankAngle" }
@@ -114,6 +141,8 @@ class Flocking(
         "maxAcceleration" to FieldValue.Scalar(maxAcceleration),
         "blindAngle" to FieldValue.Scalar(blindAngle),
         "maxBankAngle" to FieldValue.Scalar(maxBankAngle),
+        "rollInTime" to FieldValue.Scalar(rollInTime),
+        "rollOutTime" to FieldValue.Scalar(rollOutTime),
     )
 
     override fun setField(field: String, value: FieldValue): Boolean {
@@ -141,6 +170,8 @@ class Flocking(
             "maxAcceleration" -> maxAcceleration = v.coerceAtLeast(0.0)
             "blindAngle" -> if (v in 0.0..360.0) blindAngle = v else return false
             "maxBankAngle" -> if (v in 0.0..90.0) maxBankAngle = v else return false
+            "rollInTime" -> if (v >= 0.0) rollInTime = v else return false
+            "rollOutTime" -> if (v >= 0.0) rollOutTime = v else return false
             else -> return false
         }
         return true
@@ -153,6 +184,7 @@ class Flocking(
         if (!groups.isEnabled(group)) return
         val members = groups.membersOf(group).toList()
         if (members.isEmpty()) return
+        if (tracksBank) ensureBankCapacity(members.max() + 1)
         val grid = SpatialGrid(cellSize)
         for (id in members) grid.insert(id, store.position(id))
         val predators = if (predatorGroup != null && groups.isEnabled(predatorGroup)) {
@@ -162,13 +194,13 @@ class Flocking(
         var i = chunkIndex
         while (i < members.size) {
             val id = members[i]
-            chunk.add(store.slotOf(id), steering(store, grid, id, predators) * store.mass(id))
+            chunk.add(store.slotOf(id), steering(store, grid, id, predators, t) * store.mass(id))
             i += chunkCount
         }
     }
 
     /** Bird [id]'s steering acceleration, capped at [maxAcceleration]. */
-    private fun steering(store: ParticleStore, grid: SpatialGrid, id: Int, predators: List<Vector3>): Vector3 {
+    private fun steering(store: ParticleStore, grid: SpatialGrid, id: Int, predators: List<Vector3>, t: Double): Vector3 {
         val pos = store.position(id)
         val vel = store.velocity(id)
         var accel = Vector3.ZERO
@@ -222,7 +254,9 @@ class Flocking(
             if (d < fleeRadius && d > 1e-9) accel += away * (fleeStrength * (1.0 - d / fleeRadius) / d)
         }
 
-        if (maxBankAngle < 90.0 && speed > 1e-9) accel = banked(accel, vel * (1.0 / speed))
+        if (tracksBank) {
+            if (speed > 1e-9) accel = bankedWithRoll(accel, vel * (1.0 / speed), speed, id, t)
+        } else if (maxBankAngle < 90.0 && speed > 1e-9) accel = banked(accel, vel * (1.0 / speed))
 
         val magnitude = accel.length()
         return if (magnitude > maxAcceleration) accel * (maxAcceleration / magnitude) else accel
@@ -246,6 +280,101 @@ class Flocking(
         val limit = lift * tan(Math.toRadians(maxBankAngle))
         if (kotlin.math.abs(sideways) <= limit) return accel
         return accel + side * (kotlin.math.sign(sideways) * limit - sideways)
+    }
+
+    // --- Per-bird bank (rollInTime / rollOutTime / liftScalesWithSpeed) --------------------------
+
+    /** Whether each bird's bank is state that takes time to change, or lift depends on speed -
+     * either way the bank-tracking path, not the instant cap of [banked]. */
+    private val tracksBank: Boolean get() = rollInTime > 0.0 || rollOutTime > 0.0 || liftScalesWithSpeed
+
+    /** Bank angle by bird id, radians, positive rolled to the right (toward `forward × up`). */
+    private var bank = DoubleArray(0)
+    /** When each bird's [bank] last moved; NaN = never seen. */
+    private var bankTime = DoubleArray(0)
+
+    // Every chunk asks for the same size, so the first in grows it and the rest find it big
+    // enough; each then reads and writes only its own birds' entries.
+    @Synchronized
+    private fun ensureBankCapacity(size: Int) {
+        if (bank.size >= size) return
+        val old = bank.size
+        bank = bank.copyOf(size)
+        bankTime = bankTime.copyOf(size).also { it.fill(Double.NaN, old, size) }
+    }
+
+    @Synchronized private fun bankArrays(): Pair<DoubleArray, DoubleArray> = bank to bankTime
+
+    /** Bird [id]'s bank angle right now, radians, positive rolled to its right (0 if it has never
+     * been stepped, or banks at once with no state). */
+    fun bankAngle(id: Int): Double = if (id < bank.size && !bankTime[id].isNaN()) bank[id] else 0.0
+
+    /**
+     * [accel] with its sideways part replaced by what bird [id]'s bank gives, after easing that
+     * bank toward the one asked for over the time since it was last moved (see the class doc).
+     */
+    private fun bankedWithRoll(accel: Vector3, forward: Vector3, speed: Double, id: Int, t: Double): Vector3 {
+        val upRaw = Vector3(0.0, 1.0, 0.0) - forward * forward.y
+        val upLength = upRaw.length()
+        if (upLength < 1e-6) return accel
+        val up = upRaw * (1.0 / upLength)
+        val side = forward.cross(up)
+        val sideways = accel.dot(side)
+        val asked = (GRAVITY * upLength + accel.dot(up)).coerceAtLeast(0.0)
+        val maxBank = Math.toRadians(maxBankAngle)
+        val wanted = kotlin.math.atan2(sideways, asked).coerceIn(-maxBank, maxBank)
+
+        val (banks, times) = bankArrays()
+        val last = times[id]
+        var phi = if (last.isNaN()) 0.0 else banks[id]
+        val dt = if (last.isNaN()) 0.0 else t - last
+        if (dt > 0.0 || last.isNaN()) {
+            val deeper = kotlin.math.abs(wanted) > kotlin.math.abs(phi) && wanted * phi >= 0.0
+            val tau = if (deeper) rollInTime else rollOutTime
+            phi = if (tau <= 0.0) wanted else phi + (wanted - phi) * (1.0 - kotlin.math.exp(-dt / tau))
+            phi = phi.coerceIn(-maxBank, maxBank)
+            banks[id] = phi
+            times[id] = t
+        }
+
+        val got: Double
+        var upChange = 0.0
+        if (liftScalesWithSpeed) {
+            val ratio = if (cruiseSpeed > 0.0) speed / cruiseSpeed else 1.0
+            val lift = asked * ratio * ratio
+            got = lift * kotlin.math.sin(phi)
+            upChange = lift * kotlin.math.cos(phi) - asked
+        } else {
+            got = if (asked == 0.0) 0.0 else asked * kotlin.math.tan(phi)
+        }
+        // With lift following speed, gravity acts in full: across the path it's in `asked`, and
+        // along it a climbing bird slows and a diving one speeds up (cruise-speed steering, its
+        // thrust, brings it back) - without this a slow bird, short of lift, would nose down
+        // and stall rather than dive and recover.
+        val alongPath = if (liftScalesWithSpeed) -GRAVITY * forward.y else 0.0
+        return accel + side * (got - sideways) + up * upChange + forward * alongPath
+    }
+
+    override fun captureState(): Map<String, Any?> {
+        val (banks, times) = bankArrays()
+        val ids = banks.indices.filter { !times[it].isNaN() }
+        return linkedMapOf(
+            "ids" to ids,
+            "bank" to ids.map { banks[it] },
+            "time" to ids.map { times[it] },
+        )
+    }
+
+    override fun restoreState(state: Map<String, Any?>) {
+        @Suppress("UNCHECKED_CAST")
+        val ids = (state["ids"] as List<Number>).map { it.toInt() }
+        @Suppress("UNCHECKED_CAST")
+        val banks = (state["bank"] as List<Number>).map { it.toDouble() }
+        @Suppress("UNCHECKED_CAST")
+        val times = (state["time"] as List<Number>).map { it.toDouble() }
+        bank = DoubleArray(0); bankTime = DoubleArray(0)
+        if (ids.isNotEmpty()) ensureBankCapacity(ids.max() + 1)
+        ids.forEachIndexed { i, id -> bank[id] = banks[i]; bankTime[id] = times[i] }
     }
 
     private companion object {

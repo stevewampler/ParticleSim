@@ -142,6 +142,7 @@ fun main(args: Array<String>) {
                 controls = frame.controls,
                 puffs = frame.puffs,
                 readouts = frame.readouts,
+                birdGlyphs = frame.birdGlyphs,
             )
         } catch (e: Exception) {
             System.err.println("scene loop error on '${library.activeName}': $e")

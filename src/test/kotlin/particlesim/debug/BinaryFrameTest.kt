@@ -1119,4 +1119,19 @@ class BinaryFrameTest {
         assertEquals(null, orphan.skyHorizonColor)
         assertEquals(1.5, orphan.trailSeconds)
     }
+
+    @Test
+    fun `bird glyphs round-trip after the readouts, defaulting to none`() {
+        val store = particlesim.core.ParticleStore()
+        val a = store.create(position = particlesim.core.Vector3.ZERO)
+        val b = store.create(position = particlesim.core.Vector3(1.0, 0.0, 0.0))
+        assertEquals(emptyMap(), BinaryFrame.decode(BinaryFrame.encode(t = 0.0, step = 0L, store = store, ids = listOf(a), connections = emptyList())).birdGlyphs)
+        val glyphs = mapOf(a to 0.5, b to -0.25) // exact in f32
+        val readouts = listOf(particlesim.render.SceneReadout("rated load", "t", 5.25))
+        val decoded = BinaryFrame.decode(
+            BinaryFrame.encode(t = 0.0, step = 0L, store = store, ids = listOf(a, b), connections = emptyList(), readouts = readouts, birdGlyphs = glyphs),
+        )
+        assertEquals(readouts, decoded.readouts)
+        assertEquals(glyphs, decoded.birdGlyphs)
+    }
 }

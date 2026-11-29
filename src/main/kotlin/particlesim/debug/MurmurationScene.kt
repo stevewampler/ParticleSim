@@ -28,8 +28,11 @@ import kotlin.math.sin
  * `cohesionStrength`), and the falcon's chase on `pursuit`. Unchecking the `falcon` group's
  * "enabled" box calls the falcon off.
  *
- * Birds are drawn at [BIRD_DRAW_RADIUS], well over a starling's real size (about 20 cm long), so
- * they read as dots from 100 m off.
+ * Each bird is drawn as a few-triangle bird shape pointing along its flight and rolled to its
+ * bank ([particlesim.physics.Flocking.bankAngle]), with a wingspan of twice [BIRD_DRAW_RADIUS] -
+ * well over a starling's real 40 cm, so they read from 100 m off. The falcon has no bank of its
+ * own ([particlesim.physics.Pursuit] steers it directly), so it's drawn rolled to the bank its
+ * turn would need, `atan(sideways acceleration / g)`, eased over [FALCON_ROLL_TIME].
  */
 class MurmurationScene(withFalcon: Boolean = true) : DemoScene {
     private val scenario = buildMurmuration(withFalcon = withFalcon)
@@ -77,7 +80,25 @@ class MurmurationScene(withFalcon: Boolean = true) : DemoScene {
     }
 
     override fun step(t: Double) {
+        val falcon = scenario.falconId
+        val before = falcon?.let { scenario.store.velocity(it) }
         integrator.step(scenario.store, scenario.groups, scenario.forces, emptyList(), t, dt)
+        if (falcon != null && before != null) falconRoll = easedRoll(falconRoll, before, scenario.store.velocity(falcon))
+    }
+
+    // The falcon's drawn roll, radians: the bank its turn would need, eased so it doesn't flicker.
+    private var falconRoll = 0.0
+
+    private fun easedRoll(current: Double, before: Vector3, after: Vector3): Double {
+        val speed = after.length()
+        if (speed < 1e-6) return current
+        val forward = after * (1.0 / speed)
+        val upRaw = Vector3(0.0, 1.0, 0.0) - forward * forward.y
+        if (upRaw.length() < 1e-6) return current
+        val up = upRaw.normalized()
+        val accel = (after - before) * (1.0 / dt)
+        val wanted = kotlin.math.atan2(accel.dot(forward.cross(up)), GRAVITY + accel.dot(up)).coerceIn(-MAX_FALCON_ROLL, MAX_FALCON_ROLL)
+        return current + (wanted - current) * (1.0 - kotlin.math.exp(-dt / FALCON_ROLL_TIME))
     }
 
     override fun frame(t: Double): SceneFrame = SceneFrame(
@@ -89,12 +110,17 @@ class MurmurationScene(withFalcon: Boolean = true) : DemoScene {
         skyColor = DUSK_ZENITH,
         skyHorizonColor = DUSK_HORIZON,
         solidParticleColors = true,
+        birdGlyphs = scenario.birdIds.associateWith { scenario.flocking.bankAngle(it) } +
+            listOfNotNull(scenario.falconId).associateWith { falconRoll },
         registry = registry(),
     )
 
     private companion object {
-        const val BIRD_DRAW_RADIUS = 0.35
-        const val FALCON_DRAW_RADIUS = 0.9
+        const val BIRD_DRAW_RADIUS = 0.5
+        const val FALCON_DRAW_RADIUS = 1.2
+        const val FALCON_ROLL_TIME = 0.2
+        const val MAX_FALCON_ROLL = 1.2 // about 70 degrees
+        const val GRAVITY = 9.80665
         const val GROUND_HALF_SIZE = 250.0
         const val CAMERA_DISTANCE = 130.0
         // Dusk after sunset: a warm glow along the horizon under a deepening blue overhead.
