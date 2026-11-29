@@ -38,8 +38,9 @@ import kotlin.math.sqrt
  * - `failure` (a checkbox): off keeps the steel elastic however heavy the weight; `on` lets it yield
  *   by von Mises at its yield stress and tear at its rupture strain (both editable on FORCES:
  *   steel). With the default 250 MPa steel, beam theory has this beam first yielding at about
- *   270 t and collapsing above about 360 t (the lattice, being coarse, holds a little more - a
- *   smaller test beam gives way at about 1.2 times its theoretical load): it sags, folds in the middle and cracks open until the middle rests on
+ *   270 t and collapsing above about 360 t (the lattice, being coarse, likely holds a little more:
+ *   a smaller test beam gives way at about 1.2 times its theoretical load; this one wasn't
+ *   measured): it sags, folds in the middle and cracks open until the middle rests on
  *   the ground, its ends still on the piers (the roller end slides inward as it folds, up to the
  *   pier's edge) - in slow motion, since the masses are scaled ([IBeam]). The piers are low so
  *   that the fold reaches the ground: gravity on pieces of the scaled-up mass would crush them,

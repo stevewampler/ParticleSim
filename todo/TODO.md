@@ -6372,10 +6372,12 @@ load. Full `./gradlew test -q` suite green throughout.
       (`SceneFrame.birdGlyphs`, sent as id and f32 roll). The falcon has no
       bank state, so it's drawn rolled to the bank its turn would need. Still
       60 steps/s with 1501 glyphs on the GPU.
-- [ ] Still open:
-      - (fixed 2026-11-28: a scene switch with frames still queued let the
-        old scene's camera land after the reset; see "Real-time pacing and
-        the GPU test driver" below.)
+- [x] ~~Fewer triangles per dot~~ done 2026-11-29: each bird is now 5
+      triangles (the bird glyph above), against about 96 for the sphere it
+      replaced.
+- [x] (Fixed 2026-11-28: a scene switch with frames still queued let the
+      old scene's camera land after the reset; see "Real-time pacing and the
+      GPU test driver" below.)
 
 ## Steel I-beam stress visualization (§5.1/§6/§7/§10.2, new requirement) — not yet phased
 - [x] **`ElasticLattice`** (`particlesim.physics`): a solid built from filled
@@ -6585,7 +6587,12 @@ load. Full `./gradlew test -q` suite green throughout.
         on its own past a quarter of the yield strain, with its even part
         taken back out so it leaves the von Mises step alone. The beam now
         holds 1.1× beam theory's collapse load and gives way at 1.2× (coarse
-        lattice, and the weight on one row of nodes).
+        lattice, and the weight on one row of nodes). The cap is a tuned
+        fix: where strain varies sharply within a cube (under a one-row load,
+        at the supports) it can yield cubes early. The shear test strains
+        evenly, so it checks the von Mises step, not this one. The scene's
+        larger beam wasn't probed for its collapse load; only a 600 t
+        collapse was watched.
       - Forces are summed cube by cube, since each spring is shared by up
         to four cubes with different plastic strains. A tear is stamped
         with its time and cubes skip it from the next step on, so the result
@@ -6594,8 +6601,10 @@ load. Full `./gradlew test -q` suite green throughout.
       - Cost: cube by cube is about twice the work, so the I-beam now steps
         on `Integrator.sharedPool` (a daemon pool, same result): 0.55 ms a
         step elastic and 0.84 ms with failure on, against 0.76 and 0.79
-        before. The viewer keeps up while elastic (939 steps/s of 1000) but
-        falls behind during a collapse (about 660 steps/s).
+        before (a benchmark of the scene's beam; the old commit wasn't
+        measured in the viewer). In the viewer it still lags slightly while
+        elastic (939 steps/s of 1000, 1.2 s behind after 10 s) and runs
+        about 35% slow during a collapse (657 steps/s, 24 s behind).
       - Tested: tension returns to the yield stress with the predicted
         plastic strain; shear holds at `yield / √3` and stays elastic just
         under it; hydrostatic strain never yields; permanent set on release;
