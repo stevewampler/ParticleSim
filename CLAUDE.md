@@ -68,8 +68,8 @@ final/frozen). Key decisions already locked in there:
 - **Decoupled simulation/visualization**: the physics engine exposes state
   through a stable interface (WebSocket, binary framing) that the web
   viewer (WebGL/three.js) consumes — the sole first-class viewer; a native
-  JavaFX/LWJGL viewer was cut in favor of it and is `[stretch]`, kept
-  possible only by not baking viewer-specific assumptions into the engine.
+  JavaFX/LWJGL viewer was cut in favor of it and dropped (2026-11-30); still,
+  don't bake viewer-specific assumptions into the engine.
   Two execution modes share this contract: real-time interactive stepping, and
   headless batch record-to-disk with separate playback. Per-frame state
   carries continuous data (particle/surface state, computed camera pose,
@@ -83,11 +83,9 @@ final/frozen). Key decisions already locked in there:
   recording (§9.2) is a rendering-oriented time series; a checkpoint is a
   full resumable state snapshot (particle state, live group membership,
   broken connections, emitter accumulator/RNG state), written at each
-  recording shard boundary. It's what makes both crash-resume for long
-  batch runs (§13.2) and forking a live session off a recorded frame
-  (§9.4, `[stretch]`) possible — the latter relies on determinism (above)
-  holding exactly, since a fork fast-forwards from the nearest checkpoint
-  rather than needing one at every frame.
+  recording shard boundary. It's what makes crash-resume for long batch
+  runs (§13.2) possible. (Forking a live session off a recorded frame,
+  §9.4, was dropped 2026-11-30.)
 - **Sleeping particles are not the same as constrained ones** (§12.7 vs.
   §6): a particle at rest on a collider is temporarily excluded from
   force/integration by the engine as an optimization, and wakes itself

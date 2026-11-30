@@ -7035,10 +7035,12 @@ load. Full `./gradlew test -q` suite green throughout.
       manual will be written; the `docs/manual.md` stub was removed.
 
 ## Deferred `[stretch]` (see requirements.md for each)
-- [ ] Native viewer (JavaFX/LWJGL) — cut in favor of the web viewer as
+- [ ] ~~Native viewer (JavaFX/LWJGL)~~ **[STRUCK, 2026-11-30]** — cut in favor of the web viewer as
       sole first-class target (§9.1, §10); reuses the same WebSocket
       protocol if ever built
-- [ ] Implicit integration (§13.1)
+- [ ] ~~Implicit integration (§13.1)~~ **[STRUCK, 2026-11-30]** — the I-beam, its
+      main beneficiary, is closed, and backward Euler would damp the cranes'
+      sway and Tacoma's flutter
 - [x] Lighting & materials (§10.2, new requirement) — configurable light
       sources (ambient/directional/point) and per-object/per-group
       material properties; previously the renderer was flat/unlit with
@@ -7194,7 +7196,8 @@ load. Full `./gradlew test -q` suite green throughout.
       seconds apart during settling were pixel-identical, and watching
       the spawn-to-settle sequence end to end showed a smooth pile
       forming with no visible snap-to-a-halt artifact.
-- [ ] Continuous collision detection (§12.4)
+- [ ] ~~Continuous collision detection (§12.4)~~ **[STRUCK, 2026-11-30]** — no
+      scene tunnels in practice
 - [x] Particle-vs-surface collision (§12.4) — promoted out of `[stretch]`
       by the trampoline below. `particlesim.surface.Triangle.closestPoint`
       (Ericson's region-test algorithm) finds the nearest point on a
@@ -7315,7 +7318,7 @@ load. Full `./gradlew test -q` suite green throughout.
       switching to an exhaustive `when` so a future unhandled case can't
       go quiet again. Verified live: clicked restart mid-run and
       confirmed `t`/`step` actually reset to ~0 with the chain rebuilt.
-- [ ] Playback-fork-to-live: resume from nearest checkpoint, deterministic
+- [ ] ~~Playback-fork-to-live~~ **[STRUCK, 2026-11-30]**: resume from nearest checkpoint, deterministic
       fast-forward to the exact target frame, then hand off to live input
       (§9.4, §9.5)
 - [ ] ~~Export Kotlin-authored scene to YAML (§4.3)~~ **[STRUCK, 2026-10-04]**

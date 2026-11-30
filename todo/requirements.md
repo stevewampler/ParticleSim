@@ -703,8 +703,8 @@ WebSocket using a compact binary framing (not JSON, since particle state
 is high-frequency and the bandwidth/parse cost would otherwise bite at
 large N and in drag-interaction latency, §9.4) for the web (three.js)
 viewer (§10), the sole first-class viewer — so the engine never assumes
-anything about who's attached. `[stretch]` A native viewer, if ever built,
-should reuse this same protocol (over localhost, or in-process) rather
+anything about who's attached. A native viewer **[DROPPED, 2026-11-30]** would have reused
+this same protocol; should one ever return, it should reuse this same protocol (over localhost, or in-process) rather
 than getting a second interface — decoupling the engine from any specific
 viewer is still the point, even with only one viewer being built now. Each
 frame of state carries continuous data
@@ -872,7 +872,7 @@ probe a simulation's behavior without editing YAML/Kotlin and re-running.
   headless batch runs (§9.2). For a recorded run to replay exactly when it
   included drag input, the drag targets themselves must be part of what's
   recorded, same as any other event affecting the run (§5.4).
-- `[stretch]` Forking: scrub a recorded playback to a chosen frame and
+- ~~`[stretch]` Forking~~ **[DROPPED, 2026-11-30]**: scrub a recorded playback to a chosen frame and
   branch off into a new live interactive session starting from that
   recorded state, rather than manipulation only being available during the
   original live run. Built on the checkpoint mechanism in §9.5, not the
@@ -917,7 +917,7 @@ a recorded point (§9.4, `[stretch]`).
   checkpoint plus the same simulation definition; the engine reconstructs
   state and continues stepping, appending a *new* shard rather than
   touching the (possibly corrupt) interrupted one.
-- **Forking from playback** (§9.4): because determinism (§11) holds
+- ~~**Forking from playback**~~ **[DROPPED, 2026-11-30]** (§9.4; kept for the record): because determinism (§11) holds
   exactly — including under multi-threading, per §9.3's fixed-chunk
   reduction — a fork doesn't need a checkpoint at the precise requested
   frame. It resumes from the nearest earlier checkpoint and
@@ -1013,9 +1013,9 @@ itself.
   picking (§9.4), and mesh/sphere/line/arrow rendering are all close to
   built-in there, and building against the WebSocket binary protocol from
   day one keeps the engine/viewer decoupling (§9.1) real rather than
-  aspirational. A native (JavaFX/LWJGL) viewer is `[stretch]` — the state
-  contract stays clean enough that one stays possible later, but it isn't
-  being built now.
+  aspirational. A native (JavaFX/LWJGL) viewer was `[stretch]` and is now
+  dropped **[DROPPED, 2026-11-30]** — the state contract still stays clean enough that one
+  would be possible, but none is planned.
 
 ### 10.1 Camera
 
@@ -1687,7 +1687,8 @@ main lever for performance.
   simplest to implement and reason about. Fast-moving particles — or now,
   fast-moving colliders (§12.5) — can tunnel through a thin collider (or a
   particle) between steps; continuous collision detection (CCD) to
-  prevent this is `[stretch]`, along with §8's sub-stepping as a cheaper
+  prevent this was `[stretch]` and is dropped **[DROPPED, 2026-11-30]** (no scene
+  tunnels in practice), leaving §8's sub-stepping as a cheaper
   partial mitigation (smaller dt = less tunneling risk either way).
 - **Particle vs. triangulated surface** (a particle colliding with a flag
   or cloth, rather than with a plane/box/sphere collider) — no longer
@@ -1888,10 +1889,10 @@ techniques and points back to where each already lives.
     from the stiffest spring/lightest mass currently in the scene and
     automatically sub-step within one recorded/rendered frame, instead of
     requiring the author to hand-tune `dt` against a formula.
-  - **Implicit integration** `[stretch]`: backward Euler / implicit
+  - ~~**Implicit integration** `[stretch]`~~ **[DROPPED, 2026-11-30]**: backward Euler / implicit
     midpoint, unconditionally stable regardless of stiffness, at the cost
     of solving a small linear system per step — the standard approach in
-    production cloth solvers (Baraff & Witkin-style). Worth offering as a
+    production cloth solvers (Baraff & Witkin-style). Was worth offering as a
     selectable integrator for scenes where sub-stepping alone gets too slow.
     Confirmed as a real future enhancement rather than core v1 scope: the
     primary target (real-time flags/cloth at moderate stiffness) should be
