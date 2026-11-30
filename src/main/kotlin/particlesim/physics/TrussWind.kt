@@ -49,7 +49,8 @@ class TrussWind(
     private val referenceHeight: Double = 10.0,
     private val groundHeight: Double = 0.0,
     override val name: String? = "wind",
-) : Force, EditableFields {
+    override val arrowScale: Double? = CRANE_ARROW_SCALE,
+) : Force, UniformFieldForce, EditableFields {
     /** A bluff body: [group]'s particles together, with drag coefficient times area [dragArea]. */
     class Body(val group: String, val dragArea: () -> Double)
 
@@ -84,6 +85,15 @@ class TrussWind(
 
     /** The wind at height [y] at time [t]. */
     fun windAt(y: Double, t: Double): Vector3 = velocity.evaluate(t) * profile(y)
+
+    /** Its arrows cover the truss and the bodies it pushes on, not the whole scene. */
+    override val arrowRegionIds: Collection<Int> =
+        (truss.members.flatMap { listOf(it.a, it.b) } + bodyIds.flatMap { it.toList() }).distinct()
+
+    /** The wind at [position] at time [t] - what its arrows show (§10.2); nothing below the
+     * ground, where it doesn't blow. */
+    override fun sampleAt(position: Vector3, t: Double): Vector3 =
+        if (position.y < groundHeight) Vector3.ZERO else windAt(position.y, t)
 
     /** The wind's whole force on [member] right now (half goes to each end). */
     fun memberForce(store: ParticleStore, t: Double, member: Int): Vector3 {
@@ -174,5 +184,8 @@ class TrussWind(
         const val AIR_DENSITY = 1.25
         /** m: below this the power-law profile stops falling. */
         const val MIN_PROFILE_HEIGHT = 1.0
+        /** Metres of arrow per m/s of wind: half a second's travel, so 15 m/s draws 7.5 m - it
+         * reads against a crane tens of metres tall, where the default scale would draw 2 m. */
+        const val CRANE_ARROW_SCALE = 0.5
     }
 }

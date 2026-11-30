@@ -1148,8 +1148,14 @@ external image onto a mesh's surface.
   object moves (the flag waving shouldn't drag gravity's own arrows along
   with it). This makes the viewer's per-force "show arrows" toggle driven
   by the force's *type* (any `UniformFieldForce`) rather than by which
-  scene it happens to be in. `[stretch]` streamlines as a denser
-  alternative to discrete arrows.
+  scene it happens to be in. A field force may name the particles its
+  default region should frame (a crane's wind frames the crane, not the
+  240 m of ground it stands on) and its own arrow length per unit of
+  value (a crane's wind draws half a metre per m/s, where the shared
+  default suits scenes a few metres across); the crane wind (§5.1's
+  `TrussWind`) is a field force this way, its arrows showing the wind at
+  each height. `[stretch]` streamlines as a denser alternative to
+  discrete arrows.
 - Pairwise connections (spring/damper, §5.1, and render-only ones like a
   pole's segments) take a per-connection **connection style**: a shape
   (a 1px **line**, or a lit solid **cylinder** of a given radius - what

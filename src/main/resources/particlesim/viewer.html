@@ -2148,10 +2148,13 @@ function applyFrame(frame) {
     arrow.position.set(sample.origin.x, sample.origin.y, sample.origin.z);
     if (length > 1e-9) {
       arrow.setDirection(dir.normalize());
-      // Head sized as a modest fraction of the shaft, capped small in absolute terms too -
-      // the previous 0.3/0.15 caps were close to a third of a typical arrow's own length,
-      // reading as an oversized arrowhead rather than a thin shaft with a point.
-      arrow.setLength(length, Math.min(0.12, length * 0.2), Math.min(0.06, length * 0.1));
+      // Head sized as a modest fraction of the shaft, capped small in absolute terms for short
+      // arrows - the previous 0.3/0.15 caps were close to a third of a typical arrow's own
+      // length, reading as an oversized arrowhead rather than a thin shaft with a point. Past
+      // about a metre the cap grows with the arrow (a tenth of it), so a crane's 8 m wind
+      // arrows still show a point.
+      const headLength = Math.min(length * 0.2, Math.max(0.12, length * 0.1));
+      arrow.setLength(length, headLength, headLength * 0.5);
       const color = sample.color ?? ARROW_COLOR;
       if (arrow.userData.color !== color) { arrow.setColor(color); arrow.userData.color = color; }
       arrow.visible = true;

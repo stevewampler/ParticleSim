@@ -288,13 +288,14 @@ object ArrowSampling {
     /** Every named [UniformFieldForce] in [forces] that isn't already covered by [explicitNames]
      * (a scene's own hand-declared [ArrowRenderer]s, keyed by force name — e.g. FlagScene's
      * hand-tuned `windArrows`) gets a default sampling region/resolution, scaled by
-     * [DEFAULT_ARROW_VISUAL_SCALE]. This is what makes the "show arrows" toggle (§10.3) real for
+     * [DEFAULT_ARROW_VISUAL_SCALE] unless the force sets its own [UniformFieldForce.arrowScale]. This is what makes the "show arrows" toggle (§10.3) real for
      * *every* field force in *every* scene regardless of whether that scene's author remembered
      * to build an [ArrowRenderer] for it — the UI is driven by force type ([UniformFieldForce]),
      * not by what any one scene happens to declare. An explicit renderer always wins; this only
      * fills the gap for anything left uncovered.
      *
-     * The region is computed from [store]'s current [ids] bounding box **only the first time
+     * The region is computed from [store]'s current [ids] bounding box (or the force's own
+     * [UniformFieldForce.arrowRegionIds], if it names any) **only the first time
      * each force is seen**, then cached and reused on every later call regardless of how [ids]'
      * positions change afterward (see [defaultRegionCache]). A field force's arrows represent a
      * value that's the same everywhere in space (§10.2's own framing — "a field isn't localized
@@ -314,10 +315,11 @@ object ArrowSampling {
         if (ids.isEmpty()) return emptyList()
         return forces.mapNotNull { (name, force) ->
             if (name in explicitNames || force !is UniformFieldForce) return@mapNotNull null
-            val (regionMin, regionMax) = defaultRegionCache.getOrPut(force) { defaultRegion(store, ids) }
+            val (regionMin, regionMax) = defaultRegionCache.getOrPut(force) { defaultRegion(store, force.arrowRegionIds?.toList()?.ifEmpty { null } ?: ids) }
             val resolution = defaultResolution(regionMin, regionMax)
             val renderer = ArrowRenderer(force, regionMin, regionMax, resolution)
-            val samples = sample(renderer, t).map { it.copy(vector = it.vector * DEFAULT_ARROW_VISUAL_SCALE) }
+            val scale = force.arrowScale ?: DEFAULT_ARROW_VISUAL_SCALE
+            val samples = sample(renderer, t).map { it.copy(vector = it.vector * scale) }
             NamedArrowSamples(name, samples)
         }
     }

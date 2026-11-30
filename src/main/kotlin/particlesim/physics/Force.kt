@@ -78,15 +78,22 @@ interface PairwiseForce {
 
 /**
  * A [Force] whose vector value can be sampled at an arbitrary point in space — [UniformGravity]
- * and [Wind] both qualify today, since neither currently varies spatially (§10.2's arrow
- * renderer samples a field force on a grid over a region; [position] is accepted for a future
- * spatially-varying force — gusty wind that differs across a sheet is a documented, still-
- * unbuilt gap from Phase 2/4 — but is unused by either current implementation). Deliberately
+ * and [Wind], which are the same everywhere, and [TrussWind], whose wind grows with height
+ * (§10.2's arrow renderer samples a field force on a grid over a region). Deliberately
  * not exposed on [Force] itself: N-body gravity and pairwise forces have no single "value at a
  * point" to report, so this is an opt-in capability, not part of the base contract.
  */
 interface UniformFieldForce {
     fun sampleAt(position: Vector3, t: Double): Vector3
+
+    /** How long an arrow to draw per unit of [sampleAt]'s value, or null for the shared default
+     * (`particlesim.render.DEFAULT_ARROW_VISUAL_SCALE`, sized for scenes a few metres across). A
+     * force acting on something much bigger - wind on a 60 m crane - sets its own. */
+    val arrowScale: Double? get() = null
+
+    /** The particles whose bounding box its arrows should cover, or null for every particle in
+     * the scene. A crane's wind frames the crane, not the 240 m of ground it stands on. */
+    val arrowRegionIds: Collection<Int>? get() = null
 }
 
 /** A field value §10.4's live editing can carry over the wire — either a bare scalar or a

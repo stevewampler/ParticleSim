@@ -6555,11 +6555,13 @@ load. Full `./gradlew test -q` suite green throughout.
       - Headless Chromium can't keep up with the frame rate (it falls
         seconds behind, so a screenshot shows an earlier choice); a GPU
         browser is fine.
-- [ ] Optional extras, for later:
+- [ ] ~~Optional extras, for later~~ **[STRUCK, 2026-11-30]** (the I-beam is
+      considered complete):
       - generic `ColorBy.STRETCH`/`FORCE` line modes for `Spring` and
         `MeshSprings` (see `ColorBy` in `Renderer.kt`); `iBeam` colours its
         springs itself.
-- [ ] Gaps / possible next steps:
+- [ ] ~~Gaps / possible next steps~~ **[STRUCK, 2026-11-30]** (the I-beam is
+      considered complete):
       - collapse plays in slow motion (masses are scaled about 1.4e5×, so
         motion runs about 400× slower than real steel). Torn-off pieces
         don't fall; they're only pushed by the weight;
@@ -6933,9 +6935,21 @@ load. Full `./gradlew test -q` suite green throughout.
       - The luffing jib was too light for a crosswind at 12 t (its foot
         diagonals buckling at 1.27 of capacity): chords 30 -> 40 cm², webs
         10 -> 16 cm².
-- [ ] Possible next steps: lattice shielding, wind arrows in the viewer.
-      (~~Weathervaning~~ **[STRUCK, 2026-11-28]** with the tower crane's
-      other next steps.)
+- [ ] ~~Lattice shielding~~ **[STRUCK, 2026-11-30]**: every member keeps
+      the full wind, which errs high. (~~Weathervaning~~ **[STRUCK,
+      2026-11-28]** with the tower crane's other next steps.)
+- [x] **Wind arrows** (§10.2, 2026-11-30): the crane wind (`TrussWind`) is
+      now a field force, so its panel has "show arrows" like the flag's wind
+      and gravity. Each arrow is the wind at that height (longer higher up),
+      half a metre per m/s; none are drawn below the ground. Two additions
+      to `UniformFieldForce`, both optional: `arrowScale` (the shared 0.15
+      drew 15 m/s as 2 m against a 60 m crane) and `arrowRegionIds` (the
+      default grid framed every particle, including the cranes' 240 m
+      ground, so its arrows were 100 m apart and off-screen; the wind's grid
+      frames its truss and bodies). Arrowheads past about a metre now grow
+      with the arrow. Tested: the samples match the wind at each height,
+      zero underground, scaled, and ignore far scenery. Checked in the tower
+      crane at 15 m/s.
 
 ## Guy derrick (`guyDerrick`, branch `derrick-crane-and-wind`)
 - [x] **`BullWheel` force** (`particlesim.physics`, §5.1): turns a group
@@ -7339,6 +7353,7 @@ load. Full `./gradlew test -q` suite green throughout.
       frames are dropped; after 2 s they're taken regardless, so an
       unanswered request can't freeze the view. Checked in the viewer:
       switch, restart, and the lag readout.
-- [ ] Not unit tested: the loop lives in `main` and the stale-frame filter in
-      the viewer; both checked only by driving the viewer.
+- [x] Not unit tested, by decision (2026-11-30): the loop lives in `main`
+      and the stale-frame filter in the viewer; both checked only by driving
+      the viewer.
 

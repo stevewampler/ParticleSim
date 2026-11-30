@@ -126,4 +126,21 @@ class TrussWindTest {
         close(Vector3.ZERO, w.memberForce(r.store, 0.0, 0))
         close(Vector3.ZERO, applied(w, r)[0])
     }
+
+    @Test
+    fun `its arrows show the wind at each height over the truss, nothing underground, at the crane scale`() {
+        val r = rig(Vector3(0.0, 0.0, 0.0), Vector3(0.0, 40.0, 0.0))
+        val w = windOn(r, exponent = 0.14)
+        close(w.windAt(30.0, 0.0), w.sampleAt(Vector3(5.0, 30.0, -2.0), 0.0))
+        close(Vector3.ZERO, w.sampleAt(Vector3(0.0, -1.0, 0.0), 0.0))
+
+        // Scenery far off - a crane's 240 m ground - doesn't stretch the grid: it covers the truss.
+        val farGround = r.store.create(position = Vector3(500.0, 0.0, 500.0), mass = ScalarExpr.of(1.0))
+        val groups = particlesim.render.ArrowSampling.defaultGroupsFor(mapOf("wind" to w), emptySet(), r.store, r.ids + farGround, 0.0)
+        val samples = groups.single { it.name == "wind" }.samples
+        assertTrue(samples.isNotEmpty())
+        assertTrue(samples.all { it.origin.x < 50.0 && it.origin.z < 50.0 && it.origin.y < 60.0 }, "the grid frames the truss")
+        for (s in samples) close(w.sampleAt(s.origin, 0.0) * TrussWind.CRANE_ARROW_SCALE, s.vector)
+        assertTrue(samples.any { it.origin.y < 0.0 && it.vector == Vector3.ZERO }, "the grid reaches below the ground, where it draws nothing")
+    }
 }
