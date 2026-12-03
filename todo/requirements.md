@@ -513,6 +513,15 @@ actually build (evaluate the kernel once against a real interior particle of
 the initial lattice) rather than guess a textbook figure — see the
 `buildFluid` worked example.
 
+Each particle's density, then its force, depends only on that step's
+positions, so both passes can run in parallel slices (an optional
+executor) and give the same result bit for bit as one thread (§9.3, §11).
+
+Worked example: the `damBreak` scene (§9.6) - a water column behind a gate
+in a narrow flume, released into a surge that crosses an obstacle and
+climbs the far wall. Walls containing a fluid should have no Coulomb
+friction: friction on each particle holds a thin advancing sheet still.
+
 ### 5.6 Flocking
 
 A named group can be given **self-propelled flocking** behaviour: each

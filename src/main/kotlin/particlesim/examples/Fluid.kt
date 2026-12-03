@@ -81,6 +81,7 @@ fun buildFluid(): FluidScenario {
         viscosity = 0.01,
         smoothingRadius = smoothingRadius,
         name = "sph",
+        executor = particlesim.physics.Integrator.sharedPool,
     )
     val gravity = UniformGravity("fluid", Vector3(0.0, -9.8, 0.0), name = "gravity")
 

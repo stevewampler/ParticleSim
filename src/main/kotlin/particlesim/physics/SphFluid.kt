@@ -6,6 +6,8 @@ import particlesim.core.ParticleStore
 import particlesim.core.Vector3
 import kotlin.math.PI
 import kotlin.math.pow
+import kotlin.math.sqrt
+import java.util.concurrent.ExecutorService
 
 /**
  * Smoothed Particle Hydrodynamics (SPH), Muller et al. 2003's real-time formulation: each
@@ -44,6 +46,9 @@ class SphFluid(
     private val viscosity: Double,
     private val smoothingRadius: Double,
     override val name: String? = null,
+    /** Where to compute densities and forces in parallel slices; null for one thread. The
+     * result is the same either way. */
+    private val executor: ExecutorService? = null,
 ) : Force {
     private val h = smoothingRadius
     private val h2 = h * h
@@ -62,56 +67,96 @@ class SphFluid(
         if (chunkIndex != 0) return
         if (!groups.isEnabled(group)) return
         val members = groups.membersOf(group).toList()
-        if (members.isEmpty()) return
+        val n = members.size
+        if (n == 0) return
+
+        // Flat arrays by member index, read once - no boxing, no per-step maps.
+        val slot = IntArray(n) { store.slotOf(members[it]) }
+        val px = DoubleArray(n) { store.xAt(slot[it]) }
+        val py = DoubleArray(n) { store.yAt(slot[it]) }
+        val pz = DoubleArray(n) { store.zAt(slot[it]) }
+        val vx = DoubleArray(n) { store.vxAt(slot[it]) }
+        val vy = DoubleArray(n) { store.vyAt(slot[it]) }
+        val vz = DoubleArray(n) { store.vzAt(slot[it]) }
+        val mass = DoubleArray(n) { store.mass(members[it]) }
 
         // Broad-phase only, rebuilt fresh from this step's positions - see SpatialGrid's own
         // doc comment on why that's correct (not just cheap) for a fixed physical cutoff.
+        // Members are inserted by index (not id), so a neighbour query hands back indices
+        // directly, in the same bucket order as before.
         val grid = SpatialGrid(h)
-        for (id in members) grid.insert(id, store.position(id))
+        for (i in 0 until n) grid.insert(i, Vector3(px[i], py[i], pz[i]))
 
-        val density = HashMap<Int, Double>(members.size)
-        val neighborsOf = HashMap<Int, List<Int>>(members.size)
-        for (id in members) {
-            val pos = store.position(id)
-            var rho = 0.0
-            val actual = ArrayList<Int>()
-            for (j in grid.neighbors(pos)) {
-                val r2 = (store.position(j) - pos).lengthSquared()
-                if (r2 < h2) {
-                    actual.add(j)
-                    rho += store.mass(j) * poly6Coeff * (h2 - r2).pow(3)
+        val density = DoubleArray(n)
+        val neighborsOf = arrayOfNulls<IntArray>(n)
+        forEachRange(n) { from, to ->
+            val scratch = IntArray(64)
+            for (i in from until to) {
+                var count = 0
+                var buf = scratch
+                var rho = 0.0
+                for (j in grid.neighbors(Vector3(px[i], py[i], pz[i]))) {
+                    val dx = px[j] - px[i]; val dy = py[j] - py[i]; val dz = pz[j] - pz[i]
+                    val r2 = dx * dx + dy * dy + dz * dz
+                    if (r2 < h2) {
+                        if (count == buf.size) buf = buf.copyOf(buf.size * 2)
+                        buf[count++] = j
+                        rho += mass[j] * poly6Coeff * (h2 - r2).pow(3)
+                    }
                 }
+                density[i] = rho
+                neighborsOf[i] = buf.copyOf(count)
             }
-            density[id] = rho
-            neighborsOf[id] = actual
         }
 
-        for (id in members) {
-            val posI = store.position(id)
-            val velI = store.velocity(id)
-            val pressureI = (gasConstant * (density.getValue(id) - restDensity)).coerceAtLeast(0.0)
-            var force = Vector3.ZERO
-            for (j in neighborsOf.getValue(id)) {
-                if (j == id) continue
-                val posJ = store.position(j)
-                val diff = posI - posJ
-                val r = diff.length()
-                if (r < 1e-9 || r >= h) continue
-                val rhoJ = density.getValue(j)
-                val pressureJ = (gasConstant * (rhoJ - restDensity)).coerceAtLeast(0.0)
-                val dir = diff * (1.0 / r)
+        val fxs = DoubleArray(n); val fys = DoubleArray(n); val fzs = DoubleArray(n)
+        forEachRange(n) { from, to ->
+            for (i in from until to) {
+                val pressureI = (gasConstant * (density[i] - restDensity)).coerceAtLeast(0.0)
+                var fx = 0.0; var fy = 0.0; var fz = 0.0
+                for (j in neighborsOf[i]!!) {
+                    if (j == i) continue
+                    val dx = px[i] - px[j]; val dy = py[i] - py[j]; val dz = pz[i] - pz[j]
+                    val r = sqrt(dx * dx + dy * dy + dz * dz)
+                    if (r < 1e-9 || r >= h) continue
+                    val rhoJ = density[j]
+                    val pressureJ = (gasConstant * (rhoJ - restDensity)).coerceAtLeast(0.0)
+                    val inv = 1.0 / r
+                    val dirX = dx * inv; val dirY = dy * inv; val dirZ = dz * inv
 
-                val spiky = spikyGradCoeff * (h - r) * (h - r)
-                force += dir * (-store.mass(j) * (pressureI + pressureJ) / (2.0 * rhoJ) * spiky)
+                    val spiky = spikyGradCoeff * (h - r) * (h - r)
+                    val p = -mass[j] * (pressureI + pressureJ) / (2.0 * rhoJ) * spiky
+                    fx += dirX * p; fy += dirY * p; fz += dirZ * p
 
-                val viscLap = viscLapCoeff * (h - r)
-                force += (store.velocity(j) - velI) * (viscosity * store.mass(j) / rhoJ * viscLap)
+                    val viscLap = viscLapCoeff * (h - r)
+                    val v = viscosity * mass[j] / rhoJ * viscLap
+                    fx += (vx[j] - vx[i]) * v; fy += (vy[j] - vy[i]) * v; fz += (vz[j] - vz[i]) * v
+                }
+                fxs[i] = fx; fys[i] = fy; fzs[i] = fz
             }
-            chunk.add(store.slotOf(id), force)
         }
+        for (i in 0 until n) chunk.add(slot[i], fxs[i], fys[i], fzs[i])
+    }
+
+    /** Runs [body] over `0 until n` in slices on [executor] (or all at once without one). Each
+     * particle's density and force depend only on this step's positions, written to its own
+     * slot, so the slicing never changes the result (§9.3). */
+    private fun forEachRange(n: Int, body: (from: Int, to: Int) -> Unit) {
+        val pool = executor
+        if (pool == null || n < PARALLEL_THRESHOLD) { body(0, n); return }
+        val slices = PARALLEL_SLICES
+        val futures = (0 until slices).map { k ->
+            val from = n * k / slices; val to = n * (k + 1) / slices
+            pool.submit { body(from, to) }
+        }
+        futures.forEach { it.get() }
     }
 
     companion object {
+        /** Fewer members than this aren't worth splitting across threads. */
+        private const val PARALLEL_THRESHOLD = 256
+        private const val PARALLEL_SLICES = 16
+
         private fun poly6Coefficient(h: Double) = 315.0 / (64.0 * PI * h.pow(9))
 
         /**

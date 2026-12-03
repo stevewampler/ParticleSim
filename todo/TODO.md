@@ -7050,7 +7050,7 @@ Mostly existing parts:
       water drag, a predator that scatters the school.
 
 Moderate new physics:
-- [ ] **Dam break** (§5.5): being built.
+- [x] **Dam break** (§5.5): built 2026-12-03, see "Dam break" below.
 - [ ] **Cloth tearing**: a flag ripping in a gale - the "Surface-vertex
       destruction / mesh repair (§14.3)" item under Deferred `[stretch]`;
       not duplicated here.
@@ -7101,6 +7101,42 @@ Bigger projects:
       "939 of 1000 steps/s". The fraction now carries over in
       `TimeControl`'s step debt. Tested: 600 frames at 8.33 steps make 5000.
       The galaxy scene went from 1.2 s behind after 30 s to none.
+
+## Dam break (`damBreak`, §5.5/§9.6, 2026-12-03)
+- [x] **`SphFluid` six times faster, same results**: flat arrays instead of
+      per-step maps, and both passes (densities, then forces) in parallel
+      slices on an optional executor. Each particle's sums keep the old
+      neighbour order, so the `fluid` scene's state after 300 steps is
+      bit-identical to before, on one thread and on `Integrator.sharedPool`
+      (checked against a saved copy; `SphFluidTest` unchanged). 7.4 ms a
+      step for the `fluid` scene's 1500 particles became 1.2 ms - still
+      2.4× slower than real time at its 0.5 ms step.
+- [x] **The scene**: 800 particles (`buildFluid`'s spacing, mass, smoothing
+      and gas constant), a column 0.5 m wide and 0.8 m tall behind a gate in
+      a flume 2 m long and 25 cm wide, the gate pulled at 1 s; a 15 cm
+      obstacle block (option, on by default). The water is coloured deep
+      blue at rest to white at 3 m/s; the flume's floor, back and ends are
+      drawn as panels, the front left open.
+      - Tuned by trial: viscosity 0.02 (at 0.01 or less the column boiled
+        behind the gate and the water never calmed), no wall friction (even
+        0.02 per particle held the thin front still, stopping the surge
+        partway), the gas constant left at 0.06 (stiffer went unstable).
+        Settling behind the gate the column sinks from 0.80 m to about
+        0.66 m as the cubic starting lattice packs closer - the same at
+        three times the gas constant, so it isn't softness.
+      - Tested: 800 particles throughout and none leave the flume; behind
+        the gate 95% of the water moves under 0.4 m/s; the front reaches the
+        far wall 0.6 s after release; its peak speed is 3.2 m/s, 64% of
+        Ritter's `2 √(g H)` = 5.0 m/s for the settled column (test window
+        40-100%); calm (mean under 0.1 m/s) by 5 s after release; with the
+        obstacle it still crosses within 1.2 s; the scene's gate, readouts,
+        obstacle option and colours.
+      - Speed: 0.66 ms a step (SPH 0.47, collisions 0.10) at 0.5 ms steps;
+        in the GPU viewer it runs at about half real time (1.9 s behind
+        after 4 s).
+- [ ] Gaps: a few particles spray metres up the far wall without the
+      obstacle (a thin jet, exaggerated by the coarse 5 cm particles);
+      the water is drawn as dots, not a surface.
 
 ## Docs (ongoing, not a phase)
 - [ ] Keep `todo/requirements.md` current as design decisions change

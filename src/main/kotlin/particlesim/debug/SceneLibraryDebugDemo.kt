@@ -66,6 +66,7 @@ fun main(args: Array<String>) {
         "guyDerrick" to { GuyDerrickScene() },
         "stiffLegDerrick" to { GuyDerrickScene(particlesim.examples.StiffLegSpec()) },
         "galaxyCollision" to { GalaxyCollisionScene() },
+        "damBreak" to { DamBreakScene() },
     )
     val requestedScene = args.getOrNull(0)
     if (requestedScene != null && requestedScene !in factories) {
