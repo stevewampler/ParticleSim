@@ -7044,7 +7044,8 @@ Mostly existing parts:
       (§5.2), flakes settling and sleeping on surfaces (§12.7).
 - [ ] **Hanging chain / rope bridge**: springs, fixed points (§6) and break
       limits (§5.4), swaying under wind or a walker's load until it snaps.
-- [ ] **Galaxy collision** (§5.2): being built.
+- [x] **Galaxy collision** (§5.2): built 2026-12-03, see "Galaxy
+      collision" below.
 - [ ] **Fish school with a shark**: `Flocking` (§5.6) retuned - no lift,
       water drag, a predator that scatters the school.
 
@@ -7068,6 +7069,38 @@ Bigger projects:
       structure (§5.1) so it yields where it's weakest.
 - [ ] **Plasma / charged particles**: electric and magnetic forces, e.g.
       particles spiralling in a magnetic bottle.
+
+## Galaxy collision (`galaxyCollision`, §5.2/§9.6, 2026-12-03)
+- [x] **`SourceGravity`** (§5.2): heavy sources pull light targets, which pull
+      back on nothing; each source a Plummer-softened point mass. Costs
+      sources × targets a step. Tested: the pull from each source matches
+      the formula and the sources feel nothing; a star holds a circular
+      orbit at the softened circular speed for five periods (radius within
+      1%); the same on 1 or 4 chunks and on a thread pool; nothing while
+      disabled.
+- [x] **The scene**: Toomre & Toomre's (1972, ApJ 178, 623) model as their
+      abstract describes it - two galaxies on a roughly parabolic encounter,
+      each a disc of non-interacting test particles orbiting a central mass
+      point. 1500 stars a disc (between 2.5 and 10 units out), cores of
+      mass 250 with softening 1, closest approach 15 units at 12.7 s (by
+      Barker's equation), the second disc tilted 60°. The `encounter`
+      option (prograde / retrograde) restarts the passage with the first
+      disc turning the other way. Camera circles and draws back as they
+      separate. Units, softening, radii and pericentre are this scene's
+      choices.
+      - Tested: closest approach where and when Barker's equation says;
+        discs start circular and stay intact until the passage; prograde
+        tears more than 60 of 600 stars out past 2 disc radii from both
+        cores (about 110 in a probe), retrograde fewer than 10 (none in the
+        probe); reset is exact; the scene draws every star and restarts on
+        the option.
+      - 0.28 ms a step (500 steps/s); real time in the GPU viewer.
+- [x] **Pacing fix** (§9.1): the server ran `floor((1/60 s) / dt)` steps a
+      frame, so a scene whose `dt` doesn't divide a frame ran slow - 2 ms
+      (8.33 steps) 4% slow, 1 ms (16.67) also 4%: likely part of the I-beam's
+      "939 of 1000 steps/s". The fraction now carries over in
+      `TimeControl`'s step debt. Tested: 600 frames at 8.33 steps make 5000.
+      The galaxy scene went from 1.2 s behind after 30 s to none.
 
 ## Docs (ongoing, not a phase)
 - [ ] Keep `todo/requirements.md` current as design decisions change

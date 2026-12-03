@@ -87,4 +87,14 @@ class TimeControlTest {
 
         assertEquals(10, control.stepsThisFrame(10), "exactly one nominal frame, not 30 (speed) or 0 (paused)")
     }
+
+    @Test
+    fun `a fractional frame's steps add up to real time, and a step-once runs the nearest whole number`() {
+        val control = TimeControl()
+        var total = 0
+        repeat(600) { total += control.stepsThisFrame(8.333333333333334) }
+        assertEquals(5000, total, "600 frames of 1/60 s at dt = 2 ms is 10 s, 5000 steps")
+        control.apply(TimeControlMessage.StepOnce)
+        assertEquals(8, control.stepsThisFrame(8.333333333333334))
+    }
 }

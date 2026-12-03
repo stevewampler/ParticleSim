@@ -393,6 +393,15 @@ targeted for visualization.
 - **N-body gravity**: pairwise Newtonian gravity between particles in a
   group (`F = G·m1·m2/r²`). Distinct from uniform gravity. Expensive at
   scale — see §9.3 on spatial partitioning / performance.
+- **Gravity from sources on test particles**: a few heavy particles (one
+  group) pull on many light ones (another) that pull back on nothing, each
+  source a Plummer-softened point mass (`G·M·m·d / (|d|² + ε²)^{3/2}`).
+  Costs sources × targets a step instead of N-body's square of the total,
+  at the price of the light particles' own gravity. Pair it with N-body
+  gravity on the sources. Worked example: the `galaxyCollision` scene
+  (§9.6) - Toomre & Toomre's (1972) two galaxies, each a disc of test
+  particles round a central mass, on a parabolic encounter; prograde
+  passages tear out long tails, retrograde ones don't.
 
 ### 5.3 Custom forces `[stretch]`
 Expression-defined force fields for cases not covered above, plus the
@@ -732,7 +741,10 @@ shows the most recent state it has, rather than every step), which costs
 smoothness, not correctness. The interactive loop paces against absolute
 frame deadlines, so a late frame is made up by not sleeping before the next
 (never by skipping steps), and only a loop more than a few frames behind
-gives up and restarts its deadlines. After a scene switch or restart the
+gives up and restarts its deadlines. A frame is a fractional number of
+steps when `dt` doesn't divide it (2 ms is 8.33 steps a frame); the
+remainder carries to the next frame, so the steps still add up to real
+time. After a scene switch or restart the
 viewer ignores frames still in flight from before it, so the old scene's
 camera and clock don't leak into the new one. A `duration` (§8) is required for a run, so an
 open-ended interactive session with no fixed end is `[stretch]` — for now,

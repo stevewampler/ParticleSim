@@ -65,6 +65,7 @@ fun main(args: Array<String>) {
         "crawlerLuffingJib" to { CrawlerCraneScene(particlesim.examples.CrawlerJibSpec()) },
         "guyDerrick" to { GuyDerrickScene() },
         "stiffLegDerrick" to { GuyDerrickScene(particlesim.examples.StiffLegSpec()) },
+        "galaxyCollision" to { GalaxyCollisionScene() },
     )
     val requestedScene = args.getOrNull(0)
     if (requestedScene != null && requestedScene !in factories) {
@@ -108,7 +109,10 @@ fun main(args: Array<String>) {
             // §9.1's pacing policy, per active scene: stepsPerFrame is recomputed every frame from
             // whichever scene is currently loaded, since a scene switch can change dt (FLAG_DT and
             // TRAMPOLINE_DT differ by more than 10x).
-            val stepsPerFrame = maxOf(1, ((1.0 / framesPerSecond) / library.scene.dt).toInt())
+            // Fractional, the remainder carried from frame to frame (TimeControl's stepDebt) - not
+            // rounded down, which ran a scene whose dt doesn't divide a frame (2 ms: 8.33 steps)
+            // up to 4% slow.
+            val stepsPerFrame = (1.0 / framesPerSecond) / library.scene.dt
             library.advance(viewerInput.timeControl.stepsThisFrame(stepsPerFrame))
             val frame = library.scene.frame(library.t)
             renderer.broadcast(

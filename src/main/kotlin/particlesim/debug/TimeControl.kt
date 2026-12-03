@@ -59,11 +59,18 @@ class TimeControl {
      * at all, which also means camera/wind-sampling functions keyed on `t` freeze along with it
      * for free, since the caller never advances `t` on a zero-step frame.
      */
-    fun stepsThisFrame(nominalStepsPerFrame: Int): Int {
+    fun stepsThisFrame(nominalStepsPerFrame: Int): Int = stepsThisFrame(nominalStepsPerFrame.toDouble())
+
+    /** [stepsThisFrame] for a frame that's a fractional number of steps long - `(1/60 s) / dt`
+     * is 8.33 at `dt` = 2 ms. The fraction is carried in [stepDebt] like a non-integer speed, so
+     * over many frames the steps add up to real time; rounding down instead ran such a scene 4%
+     * slow, falling a second behind every 25. A step-once request runs the nearest whole number
+     * of steps (at least one). */
+    fun stepsThisFrame(nominalStepsPerFrame: Double): Int {
         if (stepOnceRequests.get() > 0) {
             stepOnceRequests.decrementAndGet()
             paused = true
-            return nominalStepsPerFrame
+            return maxOf(1, Math.round(nominalStepsPerFrame).toInt())
         }
         if (paused) return 0
 
