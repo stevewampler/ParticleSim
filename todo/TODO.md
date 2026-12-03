@@ -7029,6 +7029,46 @@ load. Full `./gradlew test -q` suite green throughout.
       structural chart too). The luffing crane's limiter says where it
       stopped luffing out. Tested per crane.
 
+## More particle systems (§9.6, new requirement, 2026-12-03) — not yet phased
+
+Fifteen ideas for further scenes, grouped by how much new physics each
+needs.
+
+Mostly existing parts:
+- [ ] **Avalanche / rockfall**: emitters (§14.1), particle collisions and
+      friction (§12.5), sleeping (§12.7) - grains piling at the angle of
+      repose and sliding off a slope.
+- [ ] **Waterfall / fountain**: emitters, gravity, drag, spray as smoke puffs
+      (§10.2).
+- [ ] **Snowfall with drifting**: emitters, `CurlNoiseTurbulence` and wind
+      (§5.2), flakes settling and sleeping on surfaces (§12.7).
+- [ ] **Hanging chain / rope bridge**: springs, fixed points (§6) and break
+      limits (§5.4), swaying under wind or a walker's load until it snaps.
+- [ ] **Galaxy collision** (§5.2): being built.
+- [ ] **Fish school with a shark**: `Flocking` (§5.6) retuned - no lift,
+      water drag, a predator that scatters the school.
+
+Moderate new physics:
+- [ ] **Dam break** (§5.5): being built.
+- [ ] **Cloth tearing**: a flag ripping in a gale - the "Surface-vertex
+      destruction / mesh repair (§14.3)" item under Deferred `[stretch]`;
+      not duplicated here.
+- [ ] **Building demolition** (§5.1/§5.4): being built.
+- [ ] **Ant colony foraging**: agents laying and following pheromone trails
+      - a field that fades over time.
+- [ ] **Traffic flow**: agents on lanes, phantom jams; behaviour rules like
+      flocking (§5.6).
+
+Bigger projects:
+- [ ] **Granular hourglass / silo flow**: many particles in a tight space;
+      pushes particle-collision performance (§12.4).
+- [ ] **Bubbles / foam**: soft bodies with surface tension that merge and
+      pop.
+- [ ] **Earthquake on a building**: shaking the ground under a truss
+      structure (§5.1) so it yields where it's weakest.
+- [ ] **Plasma / charged particles**: electric and magnetic forces, e.g.
+      particles spiralling in a magnetic bottle.
+
 ## Docs (ongoing, not a phase)
 - [ ] Keep `todo/requirements.md` current as design decisions change
 - [ ] ~~Fill in real manual content~~ **[STRUCK, 2026-11-27]** — no user
