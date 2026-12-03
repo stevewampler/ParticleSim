@@ -22,11 +22,12 @@ import particlesim.physics.UniformGravity
  * runs along the floor, breaks over an obstacle block (if [obstacleIn]), hits the far wall and climbs
  * it, then sloshes back and settles into a pool.
  *
- * The fluid is [SphFluid] with [buildFluid]'s particle spacing, mass, smoothing radius and gas
- * constant, and its rest density measured from this lattice the same way. Settling behind the
- * gate, the column sinks from 0.80 m to about 0.66 m as the particles' cubic starting lattice
- * packs closer. Tuned for this scene (all by trial; see the TODO entry):
- * - [VISCOSITY] 0.02, twice [buildFluid]'s: at 0.01 or less the water never calmed (the column
+ * The fluid is [SphFluid], 1638 particles [SPACING] apart, its rest density measured from this
+ * lattice the way [buildFluid] does. Settling behind the gate, the column sinks from 0.80 m to
+ * about 0.60 m as the particles' cubic starting lattice packs closer. Tuned at [buildFluid]'s
+ * coarser 5 cm spacing (all by trial; see the TODO entry), then scaled to this one
+ * ([VOLUME_SCALE]):
+ * - viscosity 0.02, twice [buildFluid]'s: at 0.01 or less the water never calmed (the column
  *   boiled behind the gate, and after the surge its particles kept a metre a second of jitter);
  * - no friction on the walls ([WALL_FRICTION]): Coulomb friction of even 0.02 on each particle
  *   held the thin advancing sheet still, so the surge stopped partway along;
@@ -123,13 +124,22 @@ class DamBreak(
     companion object {
         const val DT = 5e-4
         const val DEFAULT_RELEASE_TIME = 1.0
-        /** As [buildFluid]'s: 5 cm apart, 1 kg each, smoothing over two spacings, the same gas
-         * constant and time step. */
-        const val SPACING = 0.05
-        const val PARTICLE_MASS = 1.0
+        /** 3.8 cm apart: twice as many particles as [buildFluid]'s 5 cm spacing would give. */
+        const val SPACING = 0.038
+        /** [buildFluid]'s spacing, which the gas constant and viscosity below were tuned at. */
+        const val REFERENCE_SPACING = 0.05
+        /** Each particle's share of the volume against the reference spacing's. */
+        const val VOLUME_SCALE = SPACING * SPACING * SPACING / (REFERENCE_SPACING * REFERENCE_SPACING * REFERENCE_SPACING)
+        /** Scaled with the volume each particle stands for (1 kg at the reference spacing), so the
+         * water is as dense. */
+        const val PARTICLE_MASS = 1.0 * VOLUME_SCALE
         const val SMOOTHING_RADIUS = 2 * SPACING
-        const val GAS_CONSTANT = 0.06
-        const val VISCOSITY = 0.02
+        /** [SphFluid] adds Müller's force density to each particle as a force, which makes its
+         * pressure and viscous accelerations grow as 1 / spacing³ at a fixed gas constant and
+         * viscosity; scaling both with the particle volume keeps the water behaving the same as
+         * it was tuned at the reference spacing (0.06 and 0.02 there). */
+        const val GAS_CONSTANT = 0.06 * VOLUME_SCALE
+        const val VISCOSITY = 0.02 * VOLUME_SCALE
         const val WALL_FRICTION = 0.0
 
         const val COLUMN_WIDTH = 0.5

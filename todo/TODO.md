@@ -7134,6 +7134,15 @@ Bigger projects:
       - Speed: 0.66 ms a step (SPH 0.47, collisions 0.10) at 0.5 ms steps;
         in the GPU viewer it runs at about half real time (1.9 s behind
         after 4 s).
+- [x] **Twice the particles, smaller** (2026-12-03): 1638 particles 3.8 cm
+      apart instead of 800 at 5 cm, drawn correspondingly smaller. Mass,
+      gas constant and viscosity scale with each particle's volume
+      (spacing³): `SphFluid` adds Müller's force density directly as a
+      force, so at fixed constants its accelerations grow as 1/spacing³,
+      and scaling them back keeps the water as tuned. It behaves the same:
+      settles to 0.60 m, reaches the far wall 0.59 s after release, front
+      peaks at 3.4 m/s (70% of Ritter's 4.8 m/s), calm by 5 s; stable at
+      the same 0.5 ms step. 1.45 ms a step, so about a third of real time.
 - [ ] Gaps: a few particles spray metres up the far wall without the
       obstacle (a thin jet, exaggerated by the coarse 5 cm particles);
       the water is drawn as dots, not a surface.

@@ -37,17 +37,17 @@ class DamBreakTest {
         }
         val meanSpeed = d.ids.sumOf { d.store.velocity(it).length() } / n
         val depth = d.ids.map { d.store.position(it).y }.sorted()[(n * 0.95).toInt()]
-        return Run(settled, peak, arrival, maxBefore, escaped, meanSpeed, depth, d.store.liveIds().size)
+        return Run(settled, peak, arrival, maxBefore, escaped, meanSpeed, depth, d.store.liveIds().size - n)
     }
 
     @Test
     fun `the column stands still behind the gate, surges along the flume on release, stays in it, and settles`() {
         val r = run(obstacle = false)
         val ritter = 2 * sqrt(9.8 * r.settledHeight)
-        assertEquals(800, r.count)
+        assertEquals(0, r.count, "no particle created or destroyed")
         assertEquals(0, r.escaped, "nothing leaves the flume")
         assertTrue(r.maxSpeedBeforeRelease < 0.4, "settled behind the gate: 95% of it under ${r.maxSpeedBeforeRelease} m/s")
-        assertTrue(r.settledHeight in 0.6..0.8, "settled column ${r.settledHeight} m")
+        assertTrue(r.settledHeight in 0.55..0.8, "settled column ${r.settledHeight} m")
         assertTrue(r.arrival in 0.3..1.0, "reaches the far wall ${r.arrival} s after release")
         assertTrue(r.peakFrontSpeed in 0.4 * ritter..ritter, "front ${r.peakFrontSpeed} m/s against Ritter's $ritter")
         assertTrue(r.finalMeanSpeed < 0.1, "calm after 5 s: ${r.finalMeanSpeed} m/s")

@@ -11,7 +11,7 @@ class DamBreakSceneTest {
     fun `the water is drawn, the gate shows until it opens, and the readout counts down then up`() {
         val scene = DamBreakScene()
         val frame = scene.frame(0.0)
-        assertEquals(800, frame.visibleIds!!.size)
+        assertEquals(1638, frame.visibleIds!!.size)
         assertTrue(frame.meshes.any { it.surface.name == "gate" })
         assertEquals("gate opens in", frame.readouts.first().name)
         assertEquals(1.0, frame.readouts.first().value, 1e-9)
