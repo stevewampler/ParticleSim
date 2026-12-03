@@ -308,4 +308,23 @@ class TrussTest {
         assertTrue(stocky in 0.9 * 355e6..355e6, "stocky: near yield")
         assertTrue(slender < euler && slender > 0.7 * euler, "slender: near Euler")
     }
+
+    @Test
+    fun `a cut member carries nothing from then on, with failure on or off, and the rest carry on`() {
+        val store = ParticleStore()
+        val a = store.create(position = Vector3(0.0, 0.0, 0.0), mass = ScalarExpr.of(1.0))
+        val b = store.create(position = Vector3(1.0, 0.0, 0.0), mass = ScalarExpr.of(1.0))
+        val c = store.create(position = Vector3(2.0, 0.0, 0.0), mass = ScalarExpr.of(1.0))
+        val truss = Truss(store, listOf(Truss.Member(a, b, 1e-4, 2e11, restLength = 0.9), Truss.Member(b, c, 1e-4, 2e11, restLength = 0.9)))
+        assertTrue(forcesOf(truss, store).getValue(a).x > 0.0, "stretched, it pulls a toward b")
+        assertTrue(!truss.hasTorn)
+        truss.cut(0)
+        assertTrue(truss.isTorn(0) && !truss.isTorn(1) && truss.hasTorn)
+        assertEquals(0.0, truss.axialForce(store, 0))
+        val forces = forcesOf(truss, store)
+        assertEquals(Vector3.ZERO, forces.getValue(a), "the cut member no longer pulls a")
+        assertTrue(forces.getValue(c).x < 0.0, "the other member still pulls c")
+        truss.failure = true
+        assertEquals(Vector3.ZERO, forcesOf(truss, store).getValue(a), "still cut with failure on")
+    }
 }

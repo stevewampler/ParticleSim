@@ -216,6 +216,13 @@ class Truss(
 
     fun isTorn(member: Int): Boolean = torn[member]
 
+    /** Tears [member] on command - a demolition charge, a cut - whether or not [failure] is on:
+     * it carries nothing from then on, as if it had torn. Between steps only. */
+    fun cut(member: Int) {
+        torn[member] = true
+        hasTorn = true
+    }
+
     /** Whether any member has torn. */
     var hasTorn: Boolean = false
         private set

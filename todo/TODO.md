@@ -7054,7 +7054,7 @@ Moderate new physics:
 - [ ] **Cloth tearing**: a flag ripping in a gale - the "Surface-vertex
       destruction / mesh repair (§14.3)" item under Deferred `[stretch]`;
       not duplicated here.
-- [ ] **Building demolition** (§5.1/§5.4): being built.
+- [x] **Building demolition** (§5.1/§5.4): built 2026-12-03, see "Building demolition" below.
 - [ ] **Ant colony foraging**: agents laying and following pheromone trails
       - a field that fades over time.
 - [ ] **Traffic flow**: agents on lanes, phantom jams; behaviour rules like
@@ -7137,6 +7137,42 @@ Bigger projects:
 - [ ] Gaps: a few particles spray metres up the far wall without the
       obstacle (a thin jet, exaggerated by the coarse 5 cm particles);
       the water is drawn as dots, not a surface.
+
+## Building demolition (`demolition`, §5.4/§9.6, 2026-12-03)
+- [x] **`Truss.cut(member)`**: tears a member on command, failure on or
+      off; `TrussTest` covers it.
+- [x] **The building**: ten storeys of 3.6 m, 4 × 3 bays of 6 m, a
+      pin-jointed steel `Truss` (910 members on 220 nodes) braced so it
+      stands: X-braces in every outside-wall bay, a diagonal across every
+      floor bay. Floors are 600 kg/m² lumped at the nodes by tributary area
+      (25 MN in all); every member yields, buckles (Rankine) and tears as in
+      the cranes. Gravity ramps on over 2 s; failure turns on when the
+      charges fire at 4 s. Nodes collide with the ground and each other
+      (0.5 m radius) once it moves, so floors pile up instead of passing
+      through each other.
+      - **implode**: charges on storeys 1, 3, 5 and 7, 0.15 s apart bottom
+        up, each storey's interior columns first and its outside walls
+        0.3 s later; the roof comes down from 36 m to about 11 m in four
+        seconds, straight into the footprint. Charging the ground storey
+        alone wasn't enough: the frame dropped one storey, a few columns
+        buckled, and it stopped (real demolitions charge several floors
+        for the same reason).
+      - **topple**: the ground storey's columns and braces past the middle
+        column line; it leans onto that side and falls over, the roof
+        ending about 5 m up.
+      - Tested: settled before the charges, the ground storey's vertical
+        reactions equal the weight (1%) and an interior column carries its
+        36 m² of ten floors (10%); cut through with no delay, the roof falls
+        ½ g t² in the first 0.4 s (5%); imploded it stays in its footprint
+        and the roof ends under 15 m; toppled it lands on the +x side;
+        bit-identical on one thread and on the shared pool. Scene tests:
+        cut members stop being drawn, readouts, pattern restart, colours.
+      - Speed: 0.07 ms a step at 0.5 ms steps - real time with room to
+        spare.
+- [ ] Gaps: members never tear in compression, so the pile stays one
+      tangled frame rather than breaking into pieces; no dust or debris
+      particles; floors are drawn but have no collision surface of their
+      own (only the nodes collide).
 
 ## Docs (ongoing, not a phase)
 - [ ] Keep `todo/requirements.md` current as design decisions change

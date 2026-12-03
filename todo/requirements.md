@@ -474,6 +474,9 @@ run. It does not reform.
   spring stretched past the rupture strain tears for good; cubes see a tear
   from the next step on, so the result doesn't depend on visiting order
   (§11).
+  A truss member can also be cut on command (`Truss.cut`, between steps),
+  which tears it exactly as failure would - how the `demolition` scene's
+  charges work (§9.6).
 - `[stretch]` Extending breakability to the custom forces in §5.3, or to
   constraints (§6) themselves (e.g. an anchor that gives way under enough
   load), rather than just spring/damper connectors.
