@@ -68,6 +68,7 @@ fun main(args: Array<String>) {
         "galaxyCollision" to { GalaxyCollisionScene() },
         "damBreak" to { DamBreakScene() },
         "demolition" to { DemolitionScene() },
+        "earthquake" to { EarthquakeScene() },
     )
     val requestedScene = args.getOrNull(0)
     if (requestedScene != null && requestedScene !in factories) {

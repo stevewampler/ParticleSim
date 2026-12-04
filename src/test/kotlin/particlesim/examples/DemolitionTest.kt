@@ -22,7 +22,7 @@ class DemolitionTest {
         assertTrue(abs(d.roofHeight() - Demolition.STOREYS * Demolition.STOREY) < 0.05, "roof sags ${36.0 - d.roofHeight()} m")
         assertTrue((0 until d.parts.size).none { d.truss.isTorn(it) })
         // Vertical reactions of every ground-storey column and brace add up to the weight.
-        val ground = d.parts.indices.filter { d.storeys[it] == 1 && (d.parts[it] == Demolition.Part.COLUMN || d.parts[it] == Demolition.Part.WALL_BRACE) }
+        val ground = d.parts.indices.filter { d.storeys[it] == 1 && (d.parts[it] == BracedFrame.Part.COLUMN || d.parts[it] == BracedFrame.Part.WALL_BRACE) }
         val vertical = ground.sumOf { m ->
             val a = d.members[m].a; val b = d.members[m].b
             val dir = (d.store.position(b) - d.store.position(a)).normalized()
@@ -32,7 +32,7 @@ class DemolitionTest {
         // An interior column holds about its 36 m² of each of the ten floors (the braces take a
         // little; the frame isn't statically determinate).
         val interior = d.parts.indices.single {
-            d.storeys[it] == 1 && d.parts[it] == Demolition.Part.COLUMN && d.members[it].a == d.node(1, 1, 0)
+            d.storeys[it] == 1 && d.parts[it] == BracedFrame.Part.COLUMN && d.members[it].a == d.node(1, 1, 0)
         }
         val tributary = Demolition.FLOOR_LOAD * 36.0 * Demolition.STOREYS * STANDARD_GRAVITY
         assertEquals(tributary, -d.truss.axialForce(d.store, interior), 0.1 * tributary)

@@ -611,6 +611,15 @@ supplied force term, so a particle with a small constant thruster force
 attached must still behave as normal (movable, non-infinite) mass in
 collisions.
 
+A fixed position can also be driven: the `earthquake` scene's column bases
+(§9.6) each keep their starting position plus the ground's displacement at
+the end of the step, and move at its velocity - the finite difference of
+that displacement over the step, as for a moving collider (§12.5). They're
+pinned in collision response like any fixed position. The building's
+damping is measured against the same moving ground (mass-proportional
+damping of each node's velocity relative to it), so it damps the sway, not
+the riding along.
+
 ## 7. Surfaces
 
 A **surface** is a set of triangles whose three vertices are each a

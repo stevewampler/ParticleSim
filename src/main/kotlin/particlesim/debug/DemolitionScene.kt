@@ -3,18 +3,14 @@ package particlesim.debug
 import particlesim.core.ParticleStore
 import particlesim.core.Vector3
 import particlesim.examples.Demolition
-import particlesim.examples.Demolition.Part
 import particlesim.render.CameraPose
 import particlesim.render.Color
 import particlesim.render.ColorLegend
 import particlesim.render.ColorRamp
-import particlesim.render.Light
 import particlesim.render.SceneOption
 import particlesim.render.SceneReadout
 import particlesim.render.SceneRegistry
 import particlesim.render.srgbToLinear
-import particlesim.surface.Surface
-import particlesim.surface.Triangle
 
 /**
  * §9.6 scene-library demo of [Demolition]: a ten-storey braced steel frame with concrete floors
@@ -22,9 +18,8 @@ import particlesim.surface.Triangle
  * (implode / topple) starts the demolition again with the other pattern; `colours` shows each
  * member's axial stress (blue compression, red tension) or plain steel. Cut members disappear.
  *
- * The floors are drawn as slabs between each level's nodes, so they move, tilt and pancake with
- * the frame; they're only drawn - the floor's weight and stiffness are the nodes' masses and the
- * floor beams and diagonals.
+ * The floors are drawn as slabs between each level's nodes ([BracedFrameDrawing.slabs]), so they
+ * move, tilt and pancake with the frame.
  */
 class DemolitionScene : DemoScene {
     /** One demolition and everything drawn on its store; a new pattern builds a new one. */
@@ -32,28 +27,11 @@ class DemolitionScene : DemoScene {
         val demo = Demolition(pattern)
         val ground = FixedBox(demo.store, Vector3(-60.0, -0.2, -60.0), Vector3(80.0, 0.0, 70.0), "ground")
         val groundMesh = craneMesh(ground.surface, GROUND_COLOR, 1.0)
-        val slabMeshes = (1..Demolition.STOREYS).map { level -> craneMesh(slab(level), CONCRETE, 0.95) }
-        val members = demo.members.map { it.a to it.b }
-        val styles = members.indices.associate { i ->
-            members[i] to when (demo.parts[i]) {
-                Part.COLUMN -> COLUMN_STYLE
-                Part.BEAM -> BEAM_STYLE
-                Part.FLOOR_BRACE, Part.WALL_BRACE -> BRACE_STYLE
-            }
-        }
+        val slabMeshes = BracedFrameDrawing.slabs(demo.frame)
+        val members = BracedFrameDrawing.members(demo.frame)
+        val styles = BracedFrameDrawing.styles(demo.frame)
         val ids = demo.store.liveIds()
         val registry = SceneRegistry.build(forces = demo.forces, constraints = demo.constraints, groups = demo.groups, lights = LIGHTS)
-
-        /** A level's floor, two triangles a bay, each wound both ways so it shows from below too. */
-        private fun slab(level: Int): Surface {
-            val triangles = ArrayList<Triangle>()
-            for (ix in 0 until Demolition.BAYS_X) for (iz in 0 until Demolition.BAYS_Z) {
-                val a = demo.node(ix, iz, level); val b = demo.node(ix + 1, iz, level)
-                val c = demo.node(ix + 1, iz + 1, level); val d = demo.node(ix, iz + 1, level)
-                triangles += listOf(Triangle(a, b, c), Triangle(a, c, d), Triangle(a, c, b), Triangle(a, d, c))
-            }
-            return Surface(triangles, name = "floor $level")
-        }
     }
 
     private var built = Built(Demolition.Pattern.IMPLODE)
@@ -124,17 +102,9 @@ class DemolitionScene : DemoScene {
         /** Full colour on the stress ramp, Pa. */
         const val FULL_SCALE_STRESS = 200e6
 
-        val STEEL = Color(0.45, 0.47, 0.5)
-        val CONCRETE = Color(0.72, 0.7, 0.66)
-        val GROUND_COLOR = Color(0.42, 0.38, 0.3)
-        val SKY = Color(0.6, 0.74, 0.9)
-        private val COLUMN_STYLE = ConnectionStyles.paintedSteel("columns", STEEL, radius = 0.2)
-        private val BEAM_STYLE = ConnectionStyles.paintedSteel("beams", STEEL, radius = 0.15, joints = false)
-        private val BRACE_STYLE = ConnectionStyles.paintedSteel("braces", STEEL, radius = 0.08, joints = false)
-        val LIGHTS = listOf(
-            Light.Ambient(color = Color(0.85, 0.9, 1.0), intensity = 0.6, name = "sky light"),
-            Light.Directional(position = Vector3(40.0, 80.0, 50.0), color = Color(1.0, 0.97, 0.92), intensity = 1.1, name = "sun"),
-        )
+        val GROUND_COLOR = BracedFrameDrawing.GROUND_COLOR
+        val SKY = BracedFrameDrawing.SKY
+        val LIGHTS = BracedFrameDrawing.LIGHTS
         val CAMERA = CameraPose(position = Vector3(62.0, 30.0, 70.0), lookAt = Vector3(12.0, 14.0, 9.0))
     }
 }

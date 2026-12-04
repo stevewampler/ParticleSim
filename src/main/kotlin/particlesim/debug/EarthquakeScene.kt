@@ -1,0 +1,147 @@
+package particlesim.debug
+
+import particlesim.core.ParticleStore
+import particlesim.core.Vector3
+import particlesim.examples.Earthquake
+import particlesim.render.CameraPose
+import particlesim.render.Color
+import particlesim.render.ColorLegend
+import particlesim.render.ColorRamp
+import particlesim.render.SceneOption
+import particlesim.render.SceneReadout
+import particlesim.render.SceneRegistry
+import particlesim.render.srgbToLinear
+import kotlin.math.abs
+
+/**
+ * §9.6 scene-library demo of [Earthquake]: the ten-storey braced steel office block of the
+ * demolition scene, shaken along x by a synthetic earthquake that starts four seconds in and
+ * lasts sixteen. The ground slab moves with the ground.
+ *
+ * Options, each starting the quake again: `strength` (moderate 0.3 g, strong 0.6 g, severe
+ * 1.0 g peak ground acceleration) and `weak ground storey` (its wall braces a third the size -
+ * a "soft storey"). `colours`: `damage` shows each member's permanent (plastic) strain, grey
+ * undamaged through yellow to red at [FULL_SCALE_STRAIN]; `stress` its axial stress; `paint`
+ * plain steel. It opens at severe with the weak storey, which brings the building down; take
+ * the weak storey away and the same quake leaves it standing.
+ */
+class EarthquakeScene : DemoScene {
+    private inner class Built(val strength: String, val weakStorey: Boolean) {
+        val quake = Earthquake(STRENGTHS.getValue(strength), weakStorey)
+        val groundBox = FixedBox(quake.store, Vector3(-40.0, -0.4, -40.0), Vector3(64.0, 0.0, 58.0), "ground")
+        val groundRest = groundBox.ids.map { quake.store.position(it) }
+        val groundMesh = craneMesh(groundBox.surface, BracedFrameDrawing.GROUND_COLOR, 1.0)
+        val slabs = BracedFrameDrawing.slabs(quake.frame)
+        val members = BracedFrameDrawing.members(quake.frame)
+        val styles = BracedFrameDrawing.styles(quake.frame)
+        val ids = quake.store.liveIds()
+        val registry = SceneRegistry.build(forces = quake.forces, constraints = quake.constraints, groups = quake.groups, lights = BracedFrameDrawing.LIGHTS)
+    }
+
+    private var built = Built(DEFAULT_STRENGTH, weakStorey = true)
+    private var startT = 0.0
+    private var colours = "damage"
+
+    override val dt = Earthquake.DT
+    override val store: ParticleStore get() = built.quake.store
+
+    override fun ids(): List<Int> = built.ids
+
+    override fun handleControl(message: SceneControlMessage, t: Double) {
+        if (applyEditableFieldMessage(message, built.quake.forces, built.quake.constraints, built.quake.store, t)) return
+        when (message) {
+            is SceneControlMessage.SetSceneOption -> when (message.name) {
+                STRENGTH_OPTION -> if (message.choice in STRENGTHS) { built = Built(message.choice, built.weakStorey); startT = t }
+                WEAK_OPTION -> if (message.choice in SceneOption.ON_OFF) { built = Built(built.strength, message.choice == "on"); startT = t }
+                COLOURS_OPTION -> if (message.choice in COLOUR_MODES) colours = message.choice
+            }
+            else -> {}
+        }
+    }
+
+    /** The quake runs on its own clock, from when these options started it. */
+    override fun step(t: Double) {
+        val local = t - startT
+        built.quake.step(local)
+        // The ground slab rides the ground, where the bases are at the end of the step.
+        val shift = Vector3(built.quake.motion.displacement(local + dt), 0.0, 0.0)
+        built.groundBox.ids.forEachIndexed { i, id -> built.quake.store.setPosition(id, built.groundRest[i] + shift) }
+    }
+
+    private fun standing(): List<Int> = built.members.indices.filter { !built.quake.frame.truss.isTorn(it) }
+
+    /** Each standing member's colour for its permanent strain, buckled or stretched. */
+    internal fun damageColours(): Map<Pair<Int, Int>, Color> {
+        val truss = built.quake.frame.truss
+        return standing().associate { i ->
+            val strain = maxOf(truss.bucklingStrain(i), truss.yieldStrain(i))
+            built.members[i] to ColorRamp.along(DAMAGE_STOPS, strain / FULL_SCALE_STRAIN).srgbToLinear()
+        }
+    }
+
+    private fun stressColours(): Map<Pair<Int, Int>, Color> = standing().associate { i ->
+        built.members[i] to ColorRamp.signed(built.quake.frame.truss.stress(built.quake.store, i) / FULL_SCALE_STRESS).srgbToLinear()
+    }
+
+    override fun frame(t: Double): SceneFrame {
+        val quake = built.quake
+        val local = t - startT
+        val drawn = standing().map { built.members[it] }
+        val damaged = quake.frame.members.indices.count { quake.isDamaged(it) }
+        return SceneFrame(
+            camera = CAMERA,
+            connections = drawn,
+            connectionStyles = built.styles.filterKeys { it in drawn.toSet() },
+            lineColors = when (colours) {
+                "damage" -> damageColours()
+                "stress" -> stressColours()
+                else -> emptyMap()
+            },
+            lineLegend = when (colours) {
+                "damage" -> ColorLegend("permanent strain", "%", 0.0, FULL_SCALE_STRAIN * 100, DAMAGE_STOPS)
+                "stress" -> ColorLegend("member stress", "MPa", -FULL_SCALE_STRESS / 1e6, FULL_SCALE_STRESS / 1e6, ColorRamp.SIGNED_STOPS)
+                else -> null
+            },
+            meshes = built.slabs + built.groundMesh,
+            visibleIds = emptySet(),
+            lights = BracedFrameDrawing.LIGHTS,
+            skyColor = BracedFrameDrawing.SKY,
+            options = listOf(
+                SceneOption(STRENGTH_OPTION, STRENGTHS.keys.toList(), built.strength),
+                SceneOption.toggle(WEAK_OPTION, built.weakStorey),
+                SceneOption(COLOURS_OPTION, COLOUR_MODES, colours),
+            ),
+            readouts = listOf(
+                if (local < Earthquake.QUAKE_START) SceneReadout(COUNTDOWN_READOUT, "s", Earthquake.QUAKE_START - local)
+                else SceneReadout(TIME_READOUT, "s", local - Earthquake.QUAKE_START),
+                SceneReadout(GROUND_READOUT, "g", abs(quake.motion.acceleration(local)) / particlesim.examples.STANDARD_GRAVITY),
+                SceneReadout(DRIFT_READOUT, "m", quake.drift(local)),
+                SceneReadout(ROOF_READOUT, "m", quake.frame.roofHeight()),
+                SceneReadout(DAMAGED_READOUT, "", damaged.toDouble()),
+            ),
+            registry = built.registry,
+        )
+    }
+
+    companion object {
+        const val STRENGTH_OPTION = "strength"
+        val STRENGTHS = linkedMapOf("moderate" to Earthquake.MODERATE, "strong" to Earthquake.STRONG, "severe" to Earthquake.SEVERE)
+        const val DEFAULT_STRENGTH = "severe"
+        const val WEAK_OPTION = "weak ground storey"
+        const val COLOURS_OPTION = "colours"
+        val COLOUR_MODES = listOf("damage", "stress", "paint")
+        const val COUNTDOWN_READOUT = "shaking starts in"
+        const val TIME_READOUT = "shaking for"
+        const val GROUND_READOUT = "ground acceleration"
+        const val DRIFT_READOUT = "roof sway"
+        const val ROOF_READOUT = "roof height"
+        const val DAMAGED_READOUT = "members damaged"
+        /** Permanent strain drawn fully red: 2%, some ten times the strain steel yields at. */
+        const val FULL_SCALE_STRAIN = 0.02
+        const val FULL_SCALE_STRESS = 200e6
+        /** Grey (undamaged), yellow, red - display values, like [ColorRamp.SIGNED_STOPS]. */
+        val DAMAGE_STOPS = listOf(Color(0.62, 0.64, 0.68), Color(0.98, 0.8, 0.1), Color(0.86, 0.12, 0.1))
+        /** From the side, looking along z, so the sway along x shows. */
+        val CAMERA = CameraPose(position = Vector3(30.0, 22.0, 72.0), lookAt = Vector3(12.0, 15.0, 9.0))
+    }
+}

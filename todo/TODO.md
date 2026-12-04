@@ -7065,8 +7065,8 @@ Bigger projects:
       pushes particle-collision performance (§12.4).
 - [ ] **Bubbles / foam**: soft bodies with surface tension that merge and
       pop.
-- [ ] **Earthquake on a building**: shaking the ground under a truss
-      structure (§5.1) so it yields where it's weakest.
+- [x] **Earthquake on a building** (§5.1/§6): built 2026-12-03, see
+      "Earthquake" below.
 - [ ] **Plasma / charged particles**: electric and magnetic forces, e.g.
       particles spiralling in a magnetic bottle.
 
@@ -7182,6 +7182,49 @@ Bigger projects:
       tangled frame rather than breaking into pieces; no dust or debris
       particles; floors are drawn but have no collision surface of their
       own (only the nodes collide).
+
+## Earthquake (`earthquake`, §5.1/§6/§9.6, 2026-12-03)
+- [x] **`BracedFrame`**: the demolition scene's building pulled out so both
+      scenes share it (and `BracedFrameDrawing` for its slabs and member
+      styles); the demolition's tests are unchanged and pass.
+- [x] **`GroundMotion`**: seeded synthetic shaking along x - 60 sinusoids,
+      0.3-10 Hz, amplitudes from the Clough-Penzien spectrum (firm soil
+      peaking at 2.5 Hz, high-passed so the ground doesn't drift away),
+      under an envelope rising over 2 s, strong for 8 s, dying over 6 s;
+      scaled to the peak ground acceleration asked for. Velocity and
+      acceleration are finite differences of its displacement.
+- [x] **`GroundMotionConstraint`**: drives the column bases with it (a
+      moving fixed position), pinned in collisions.
+- [x] **`GroundRelativeDamping`**: mass-proportional damping against the
+      ground's velocity, 5% of critical in the frame's first mode (period
+      0.70 s). Stiffness damping strong enough for that blew up at the
+      0.5 ms step; this is stable.
+- [x] **The scene**: the shaking starts 4 s in (failure on from then);
+      options `strength` (moderate 0.3 g, strong 0.6 g, severe 1.0 g) and
+      `weak ground storey` (its wall braces 35% of the area, a soft storey),
+      each restarting the quake; `colours` damage (permanent strain, grey
+      to red at 2%), stress or paint. The ground slab rides the ground.
+      Readouts: countdown / time shaking, ground acceleration, roof sway
+      relative to the ground, roof height, members damaged. Opens at severe
+      with the weak storey.
+      - Same quake (seed 1): at 0.1 g the regular frame stays elastic and
+        a weak ground storey yields only there; at 0.3 g braces buckle
+        slightly all the way up the regular frame, while with the weak
+        storey most damage is in it; at 1.0 g the regular frame survives
+        with a damaged ground storey, the weak-storey one collapses (roof
+        36 m to about 24 m); at 1.5 g both collapse.
+      - Tested: ground motion still before and after, peak acceleration
+        exact, seeded, ground travel under 0.5 m; driven bases' position
+        and velocity; the damping force exactly and disabled; plucked, the
+        frame sways at 0.70 s with 5% damping; yields where weakest (the
+        three cases above); severe brings down only the weak-storey
+        building; bit-identical on one thread and the pool. Scene tests:
+        countdown, the moving ground slab, options restarting, colours.
+      - Speed: 0.08 ms a step at 0.5 ms steps - real time.
+- [ ] Gaps: shaking along x only (real quakes shake in all three
+      directions); one fixed synthetic record per seed, not a recorded
+      quake; pin-jointed members, so it's a braced frame only (no moment
+      frames or concrete).
 
 ## Docs (ongoing, not a phase)
 - [ ] Keep `todo/requirements.md` current as design decisions change
