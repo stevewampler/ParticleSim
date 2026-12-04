@@ -7143,6 +7143,23 @@ Bigger projects:
       settles to 0.60 m, reaches the far wall 0.59 s after release, front
       peaks at 3.4 m/s (70% of Ritter's 4.8 m/s), calm by 5 s; stable at
       the same 0.5 ms step. 1.45 ms a step, so about a third of real time.
+- [x] **Particle count settable** (2026-12-03): `DamBreak(particleCount)`
+      derives the spacing (cube root of the column's volume per particle),
+      whole particles across the flume and as many layers as come nearest
+      the count (3200 asked for gives 3150); mass, gas constant and
+      viscosity scale with each run's particle volume, and the step stays
+      0.5 ms down to 3.1 cm spacing, finer in proportion below (0.40 ms at
+      6400). The scene's `particles` option (800 / 1600 / 3200 / 6400,
+      default 3200 - twice the 1638 before) starts it again with that many;
+      a readout shows the count. Probed frictionless without the obstacle,
+      all stable and settling: the front reaches the far wall 0.50-0.60 s
+      after release at every count, the column settles to 0.64-0.70 m, and
+      the far-wall spray tops out at 3.4 m with 800 but 1.2 m with 6400.
+      Speed: 0.7 / 1.5 / 2.9 / 6.3 ms a step - about 70%, a third, a sixth
+      and a sixteenth of real time. Tested: counts within 6% of asked for
+      from 200 to 10000, all in the column, the same total water, the step
+      rule; the scene option restarting on its own clock, ignoring counts
+      not offered.
 - [ ] Gaps: a few particles spray metres up the far wall without the
       obstacle (a thin jet, exaggerated by the coarse 5 cm particles);
       the water is drawn as dots, not a surface.

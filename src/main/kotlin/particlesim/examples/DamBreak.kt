@@ -22,11 +22,14 @@ import particlesim.physics.UniformGravity
  * runs along the floor, breaks over an obstacle block (if [obstacleIn]), hits the far wall and climbs
  * it, then sloshes back and settles into a pool.
  *
- * The fluid is [SphFluid], 1638 particles [SPACING] apart, its rest density measured from this
- * lattice the way [buildFluid] does. Settling behind the gate, the column sinks from 0.80 m to
- * about 0.60 m as the particles' cubic starting lattice packs closer. Tuned at [buildFluid]'s
- * coarser 5 cm spacing (all by trial; see the TODO entry), then scaled to this one
- * ([VOLUME_SCALE]):
+ * The fluid is [SphFluid]: about `particleCount` particles in a cubic lattice [spacing] apart
+ * (the cube root of the column's volume shared among them; whole particles across the flume,
+ * and as many layers as come nearest the count, so 3200 asked for gives 3150), its rest
+ * density measured from this lattice the way [buildFluid] does. Settling behind the gate, the
+ * column sinks from about 0.8 m to 0.64-0.70 m as the lattice packs closer. The constants were
+ * tuned at [buildFluid]'s 5 cm spacing (all by trial; see the TODO entry) and each run scales
+ * them to its own spacing ([volumeScale]); the water behaves the same from 800 particles to
+ * 6400 - the front reaching the far wall 0.5-0.6 s after release - only finer. Tuned:
  * - viscosity 0.02, twice [buildFluid]'s: at 0.01 or less the water never calmed (the column
  *   boiled behind the gate, and after the surge its particles kept a metre a second of jitter);
  * - no friction on the walls ([WALL_FRICTION]): Coulomb friction of even 0.02 on each particle
@@ -40,42 +43,60 @@ import particlesim.physics.UniformGravity
  * [FLUME_LENGTH] apart, all plane colliders.
  */
 class DamBreak(
+    particleCount: Int = DEFAULT_PARTICLES,
     obstacle: Boolean = true,
     val releaseTime: Double = DEFAULT_RELEASE_TIME,
     gasConstant: Double = GAS_CONSTANT,
     viscosity: Double = VISCOSITY,
-    val dt: Double = DT,
+    dt: Double? = null,
     wallFriction: Double = WALL_FRICTION,
 ) {
     val store = ParticleStore()
     val groups = Groups()
-    val spacing = SPACING
+
+    /** The particles' spacing: the cube root of the column's volume shared among [particleCount]. */
+    val spacing: Double = Math.cbrt(COLUMN_WIDTH * COLUMN_HEIGHT * FLUME_WIDTH / particleCount)
+    /** Each particle's share of the volume against the [REFERENCE_SPACING]'s. */
+    val volumeScale: Double = (spacing / REFERENCE_SPACING).let { it * it * it }
+    /** Scaled with the volume each particle stands for (1 kg at the reference spacing), so the
+     * water is as dense whatever the count. */
+    val particleMass: Double = 1.0 * volumeScale
+    val smoothingRadius: Double = 2 * spacing
+    /** [DT] down to [FINEST_FULL_STEP_SPACING]; finer, in proportion to the spacing (the
+     * pressure waves cross a particle in less time). */
+    val dt: Double = dt ?: (DT * minOf(1.0, spacing / FINEST_FULL_STEP_SPACING))
     val ids: List<Int>
     val restDensity: Double
 
     init {
-        val nx = (COLUMN_WIDTH / SPACING).toInt()
-        val ny = (COLUMN_HEIGHT / SPACING).toInt()
-        val nz = (FLUME_WIDTH / SPACING).toInt()
+        require(particleCount >= MIN_PARTICLES) { "at least $MIN_PARTICLES particles, not $particleCount" }
+        // Whole particles across the flume and along the column; as many layers as bring the
+        // count nearest the one asked for (so the column stands about [COLUMN_HEIGHT] tall).
+        val nx = maxOf(2, (COLUMN_WIDTH / spacing).toInt())
+        val nz = maxOf(2, (FLUME_WIDTH / spacing).toInt())
+        val ny = maxOf(2, Math.round(particleCount.toDouble() / (nx * nz)).toInt())
         val positions = ArrayList<Vector3>()
         var centre = Vector3.ZERO
         for (ix in 0 until nx) for (iy in 0 until ny) for (iz in 0 until nz) {
-            val p = Vector3((ix + 0.5) * SPACING, (iy + 0.5) * SPACING, (iz + 0.5) * SPACING - FLUME_WIDTH / 2)
+            val p = Vector3((ix + 0.5) * spacing, (iy + 0.5) * spacing, (iz + 0.5) * spacing - FLUME_WIDTH / 2)
             positions += p
             if (ix == nx / 2 && iy == ny / 2 && iz == nz / 2) centre = p
         }
         ids = positions.map { p ->
-            store.create(position = p, mass = ScalarExpr.of(PARTICLE_MASS), radius = ScalarExpr.of(SPACING / 2)).also { groups.add(WATER_GROUP, it) }
+            store.create(position = p, mass = ScalarExpr.of(particleMass), radius = ScalarExpr.of(spacing / 2)).also { groups.add(WATER_GROUP, it) }
         }
-        restDensity = SphFluid.measureDensity(positions, centre, PARTICLE_MASS, SMOOTHING_RADIUS)
+        restDensity = SphFluid.measureDensity(positions, centre, particleMass, smoothingRadius)
     }
 
     val sph = SphFluid(
         group = WATER_GROUP,
         restDensity = restDensity,
-        gasConstant = gasConstant,
-        viscosity = viscosity,
-        smoothingRadius = SMOOTHING_RADIUS,
+        // SphFluid adds Muller's force density to each particle as a force, so at fixed constants
+        // its pressure and viscous accelerations grow as 1 / spacing³; scaling both with the
+        // particle volume keeps the water behaving as tuned at the reference spacing.
+        gasConstant = gasConstant * volumeScale,
+        viscosity = viscosity * volumeScale,
+        smoothingRadius = smoothingRadius,
         name = "water",
         executor = Integrator.sharedPool,
     )
@@ -123,23 +144,19 @@ class DamBreak(
 
     companion object {
         const val DT = 5e-4
+        /** Spacing down to which [DT] is used: 3200 particles (3.15 cm) were found stable at it.
+         * Finer steps in proportion - 0.40 ms at 2.5 cm (6400), where 0.4 ms was found stable. */
+        const val FINEST_FULL_STEP_SPACING = 0.031
         const val DEFAULT_RELEASE_TIME = 1.0
-        /** 3.8 cm apart: twice as many particles as [buildFluid]'s 5 cm spacing would give. */
-        const val SPACING = 0.038
-        /** [buildFluid]'s spacing, which the gas constant and viscosity below were tuned at. */
+        /** About twice the 1638 particles 3.8 cm apart this scene had, which was twice the 800
+         * at [buildFluid]'s 5 cm. */
+        const val DEFAULT_PARTICLES = 3200
+        const val MIN_PARTICLES = 50
+        /** [buildFluid]'s spacing, which [GAS_CONSTANT] and [VISCOSITY] were tuned at; each run
+         * scales them by its own particle volume ([volumeScale]). */
         const val REFERENCE_SPACING = 0.05
-        /** Each particle's share of the volume against the reference spacing's. */
-        const val VOLUME_SCALE = SPACING * SPACING * SPACING / (REFERENCE_SPACING * REFERENCE_SPACING * REFERENCE_SPACING)
-        /** Scaled with the volume each particle stands for (1 kg at the reference spacing), so the
-         * water is as dense. */
-        const val PARTICLE_MASS = 1.0 * VOLUME_SCALE
-        const val SMOOTHING_RADIUS = 2 * SPACING
-        /** [SphFluid] adds Müller's force density to each particle as a force, which makes its
-         * pressure and viscous accelerations grow as 1 / spacing³ at a fixed gas constant and
-         * viscosity; scaling both with the particle volume keeps the water behaving the same as
-         * it was tuned at the reference spacing (0.06 and 0.02 there). */
-        const val GAS_CONSTANT = 0.06 * VOLUME_SCALE
-        const val VISCOSITY = 0.02 * VOLUME_SCALE
+        const val GAS_CONSTANT = 0.06
+        const val VISCOSITY = 0.02
         const val WALL_FRICTION = 0.0
 
         const val COLUMN_WIDTH = 0.5

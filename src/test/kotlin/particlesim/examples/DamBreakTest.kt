@@ -11,7 +11,7 @@ class DamBreakTest {
     private class Run(val settledHeight: Double, val peakFrontSpeed: Double, val arrival: Double, val maxSpeedBeforeRelease: Double, val escaped: Int, val finalMeanSpeed: Double, val finalDepth: Double, val count: Int)
 
     private fun run(obstacle: Boolean): Run {
-        val d = DamBreak(obstacle = obstacle)
+        val d = DamBreak(particleCount = 1600, obstacle = obstacle)
         val n = d.ids.size
         var t = 0.0
         var settled = 0.0; var maxBefore = 0.0
@@ -26,7 +26,7 @@ class DamBreakTest {
                 val front = d.front()
                 if (d.released && arrival < 0) {
                     peak = maxOf(peak, (front - lastFront) / (t - lastT))
-                    if (front > DamBreak.FLUME_LENGTH - DamBreak.SPACING) arrival = t - d.releaseTime
+                    if (front > DamBreak.FLUME_LENGTH - d.spacing) arrival = t - d.releaseTime
                 }
                 lastFront = front; lastT = t
                 escaped = maxOf(escaped, d.ids.count {
@@ -59,5 +59,21 @@ class DamBreakTest {
         assertEquals(0, r.escaped)
         assertTrue(r.arrival in 0.3..1.2, "reaches the far wall ${r.arrival} s after release")
         assertTrue(r.finalMeanSpeed < 0.1)
+    }
+
+    @Test
+    fun `about the particle count asked for, in the column, at a spacing and step to suit`() {
+        for (n in listOf(200, 800, 1638, 3200, 6400, 10000)) {
+            val d = DamBreak(particleCount = n)
+            assertTrue(abs(d.ids.size - n) < 0.06 * n, "$n asked for, ${d.ids.size} made")
+            assertTrue(d.ids.all {
+                val p = d.store.position(it)
+                p.x in 0.0..DamBreak.COLUMN_WIDTH && abs(p.z) < DamBreak.FLUME_WIDTH / 2 && p.y in 0.0..1.0
+            }, "$n: all in the column behind the gate")
+            assertEquals(d.ids.size * d.particleMass, DamBreak.COLUMN_WIDTH * DamBreak.FLUME_WIDTH * 0.8 * 8000.0, 0.1 * d.ids.size * d.particleMass, "$n: the same water, however divided")
+            assertEquals(DamBreak.DT * minOf(1.0, d.spacing / DamBreak.FINEST_FULL_STEP_SPACING), d.dt, 1e-15, "$n: step")
+        }
+        assertEquals(DamBreak.DT, DamBreak(particleCount = 3200).dt)
+        assertEquals(DamBreak.DT * 0.025 / DamBreak.FINEST_FULL_STEP_SPACING, DamBreak(particleCount = 6400).dt, 1e-9)
     }
 }

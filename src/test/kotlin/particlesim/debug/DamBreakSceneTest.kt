@@ -11,7 +11,8 @@ class DamBreakSceneTest {
     fun `the water is drawn, the gate shows until it opens, and the readout counts down then up`() {
         val scene = DamBreakScene()
         val frame = scene.frame(0.0)
-        assertEquals(1638, frame.visibleIds!!.size)
+        assertEquals(3150, frame.visibleIds!!.size)
+        assertEquals(3150.0, frame.readouts.last().value)
         assertTrue(frame.meshes.any { it.surface.name == "gate" })
         assertEquals("gate opens in", frame.readouts.first().name)
         assertEquals(1.0, frame.readouts.first().value, 1e-9)
@@ -25,10 +26,10 @@ class DamBreakSceneTest {
     @Test
     fun `the obstacle option takes the block out and puts it back`() {
         val scene = DamBreakScene()
-        assertEquals("on", scene.frame(0.0).options.single().selected)
+        assertEquals("on", scene.frame(0.0).options.single { it.name == "obstacle" }.selected)
         scene.handleControl(SceneControlMessage.SetSceneOption("obstacle", "off"), 0.0)
         val frame = scene.frame(0.0)
-        assertEquals("off", frame.options.single().selected)
+        assertEquals("off", frame.options.single { it.name == "obstacle" }.selected)
         assertFalse(frame.meshes.any { it.surface.name == "obstacle" })
     }
 
@@ -37,5 +38,22 @@ class DamBreakSceneTest {
         val still = DamBreakScene.waterColor(0.0); val fast = DamBreakScene.waterColor(10.0)
         assertEquals(DamBreakScene.DEEP, still)
         assertEquals(DamBreakScene.PALE, fast)
+    }
+
+    @Test
+    fun `the particles option starts the dam break again with that many, on its own clock`() {
+        val scene = DamBreakScene()
+        repeat(100) { scene.step(it * scene.dt) }
+        scene.handleControl(SceneControlMessage.SetSceneOption("obstacle", "off"), 0.0)
+        scene.handleControl(SceneControlMessage.SetSceneOption("particles", "800"), 2.0)
+        val frame = scene.frame(2.0)
+        assertEquals(800, frame.visibleIds!!.size)
+        assertEquals(listOf("800", "off"), frame.options.map { it.selected })
+        assertEquals("gate opens in", frame.readouts.first().name)
+        assertEquals(1.0, frame.readouts.first().value, 1e-9)
+        scene.handleControl(SceneControlMessage.SetSceneOption("particles", "6400"), 3.0)
+        assertTrue(scene.dt < 5e-4, "finer water, finer step: ${scene.dt}")
+        scene.handleControl(SceneControlMessage.SetSceneOption("particles", "123"), 3.0)
+        assertEquals("6400", scene.frame(3.0).options.first().selected, "not one of the choices: ignored")
     }
 }
