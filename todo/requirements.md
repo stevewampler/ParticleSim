@@ -329,6 +329,24 @@ targeted for visualization.
   rotation, carrying nothing more. Added for the `earthquake` scene's moment
   frame (§9.6): beam-to-column joints at the beam's `6 E I / L`, column
   bases at the column's `4 E I / h`.
+- **Beam bending**: a member split into straight pieces bends at the nodes
+  between them. Moment joints can't do this, because their angle is
+  singular for chords in line. Each bend is three particles in a line; the
+  middle one's offset square to the outer two's chord, `q`, has energy
+  `½ k |q − q₀|²`. With `k = 4 E I / h³` for pieces `h` long, this is
+  discretised Euler-Bernoulli: the moment there is `k |q| h / 2`.
+  - The forces are the exact gradient, so they have no net force or
+    torque.
+  - A pin-ended member of `n` pieces buckles at `4 E I sin²(π/2n) / h²`.
+    That comes out of the geometry, the axial load pushing on the bend: 8
+    E I / L² for two pieces, within 1.3% of Euler for eight.
+  - Under failure it hinges at its plastic moment and stays bent. The
+    set is held fixed in space, which is exact while the member hasn't
+    turned far since.
+  - This is member buckling and yielding between the ends; local
+    buckling of a flange or web isn't modelled.
+  - In the `earthquake` scene, each moment-frame column is two pieces with
+    a node at mid-height.
 - **Weighted attachment**: a stiff zero-length spring holding one particle
   at a weighted blend of others (weights summing to one), the reaction
   shared back by the same weights - so it couples without any net force or
@@ -754,9 +772,14 @@ damping of each node's velocity relative to it), so it damps the sway, not
 the riding along. The ground moves three ways: seeded synthetic shaking (two
 horizontal components, the second at 0.85 of the first, and a vertical one
 at two-thirds of the horizontal peak, quicker), or a recorded accelerogram -
-the 1940 El Centro record's two horizontal components, its acceleration
-integrated exactly between samples after a quadratic baseline correction,
-scaled to the strength asked for.
+the 1940 El Centro record's three components (north-south, east-west and
+vertical, from the same USGS record), its acceleration integrated exactly
+between samples after a quadratic baseline correction, all scaled by the one
+factor that brings the stronger horizontal to the strength asked for. The
+building is braced steel, a steel moment frame, or a reinforced concrete
+moment frame. The concrete frame uses cracked stiffness per ACI 318
+(columns 0.70 Ig, beams 0.35 Ig). Its bars carry tension and its concrete
+crushes in compression, and its hinges lose strength at 0.05 rad (ASCE 41).
 
 ## 7. Surfaces
 

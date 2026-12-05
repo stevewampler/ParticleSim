@@ -13,16 +13,17 @@ import particlesim.render.SceneRegistry
 import particlesim.render.srgbToLinear
 
 /**
- * §9.6 scene-library demo of [Earthquake]: the ten-storey steel office block of the demolition
- * scene, shaken by an earthquake that starts four seconds in. The ground slab moves with the
- * ground.
+ * §9.6 scene-library demo of [Earthquake]: the ten-storey office block of the demolition scene,
+ * in steel or concrete, shaken by an earthquake that starts four seconds in. The ground slab
+ * moves with the ground.
  *
  * Options, each starting the quake again: `strength` (moderate 0.3 g, strong 0.6 g, severe
  * 1.0 g peak ground acceleration), `weak ground storey` (its wall braces, or a moment frame's
- * joints, a third the size - a "soft storey"), `frame` (braced, or a moment frame of rigid
- * beam-to-column joints whose plastic hinges are drawn as red balls at their nodes) and `shaking`
- * (synthetic three ways, synthetic along x only, or the 1940 El Centro record's two horizontal
- * components scaled to the strength). `colours`: `damage` shows each member's permanent (plastic) strain, grey
+ * joints, a third the size - a "soft storey"), `frame` (braced steel, or a steel or reinforced
+ * concrete moment frame of rigid beam-to-column joints, its columns bending between floors; plastic
+ * hinges, at joints or mid-column, are drawn as red balls at their nodes) and `shaking`
+ * (synthetic three ways, synthetic along x only, or the 1940 El Centro record's three components
+ * scaled to the strength). `colours`: `damage` shows each member's permanent (plastic) strain, grey
  * undamaged through yellow to red at [FULL_SCALE_STRAIN]; `stress` its axial stress; `paint`
  * plain steel. It opens at severe with the weak storey, which brings the building down; take
  * the weak storey away and the same quake leaves it standing.
@@ -85,10 +86,13 @@ class EarthquakeScene : DemoScene {
         built.members[i] to ColorRamp.signed(built.quake.frame.truss.stress(built.quake.store, i) / FULL_SCALE_STRESS).srgbToLinear()
     }
 
-    /** The nodes with a yielded or fractured joint. */
+    /** The nodes with a yielded or fractured joint, and the column nodes where a column has hinged. */
     internal fun hingeNodes(): Set<Int> {
-        val joints = built.quake.frame.joints ?: return emptySet()
-        return joints.joints.indices.filter { built.quake.isJointDamaged(it) }.map { joints.joints[it].node }.toSet()
+        val frame = built.quake.frame
+        val joints = frame.joints ?: return emptySet()
+        val atJoints = joints.joints.indices.filter { built.quake.isJointDamaged(it) }.map { joints.joints[it].node }
+        val midColumn = frame.bending?.let { b -> b.bends.indices.filter { b.hasHinged(it) }.map { b.bends[it].mid } } ?: emptyList()
+        return (atJoints + midColumn).toSet()
     }
 
     override fun frame(t: Double): SceneFrame {
@@ -133,7 +137,9 @@ class EarthquakeScene : DemoScene {
                 SceneReadout(ROOF_READOUT, "m", quake.frame.roofHeight()),
                 SceneReadout(DAMAGED_READOUT, "", damaged.toDouble()),
             ) + listOfNotNull(quake.frame.joints?.let { j ->
-                SceneReadout(HINGES_READOUT, "", j.joints.indices.count { quake.isJointDamaged(it) }.toDouble(), note = "of ${j.joints.size} joints")
+                val bends = quake.frame.bending
+                val midHinges = bends?.let { b -> b.bends.indices.count { b.hasHinged(it) } } ?: 0
+                SceneReadout(HINGES_READOUT, "", (j.joints.indices.count { quake.isJointDamaged(it) } + midHinges).toDouble(), note = "$midHinges mid-column, of ${j.joints.size} joints and ${bends?.bends?.size ?: 0} columns")
             }),
             registry = built.registry,
         )
@@ -145,7 +151,11 @@ class EarthquakeScene : DemoScene {
         const val DEFAULT_STRENGTH = "severe"
         const val WEAK_OPTION = "weak ground storey"
         const val FRAME_OPTION = "frame"
-        val FRAMES = linkedMapOf("braced" to particlesim.examples.BracedFrame.Lateral.BRACED, "moment" to particlesim.examples.BracedFrame.Lateral.MOMENT)
+        val FRAMES = linkedMapOf(
+            "braced" to particlesim.examples.BracedFrame.Lateral.BRACED,
+            "moment" to particlesim.examples.BracedFrame.Lateral.MOMENT,
+            "concrete" to particlesim.examples.BracedFrame.Lateral.CONCRETE,
+        )
         const val DEFAULT_FRAME = "braced"
         const val SHAKING_OPTION = "shaking"
         val SHAKINGS = linkedMapOf("three-way" to Earthquake.Record.SYNTHETIC, "x only" to Earthquake.Record.ONE_WAY, "El Centro 1940" to Earthquake.Record.EL_CENTRO)

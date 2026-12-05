@@ -75,16 +75,22 @@ class EarthquakeTest {
     }
 
     @Test
-    fun `the El Centro record peaks at 0_35 g north-south and 0_21 g east-west, and scales to the strength asked for`() {
+    fun `the El Centro record peaks at 0_35 g north-south and 0_21 g east-west and up, and scales to the strength asked for`() {
         assertEquals(0.349 * STANDARD_GRAVITY, Accelerogram.EL_CENTRO_NS.peak, 0.02 * 0.349 * STANDARD_GRAVITY)
         assertEquals(0.214 * STANDARD_GRAVITY, Accelerogram.EL_CENTRO_EW.peak, 0.03 * 0.214 * STANDARD_GRAVITY)
+        assertEquals(0.210 * STANDARD_GRAVITY, Accelerogram.EL_CENTRO_UP.peak, 0.03 * 0.210 * STANDARD_GRAVITY)
         assertEquals(53.74, Accelerogram.EL_CENTRO_NS.duration, 1e-6)
+        assertEquals(53.78, Accelerogram.EL_CENTRO_UP.duration, 1e-6)
         val scaled = RecordedShaking.elCentro(1.0 * STANDARD_GRAVITY, start = 4.0)
         assertEquals(Vector3.ZERO, scaled.displacement(3.0))
         var px = 0.0; var t = 4.0
         while (t < 4.0 + 12.0) { px = maxOf(px, abs(scaled.acceleration(t).x)); t += GroundMotion.SAMPLE_STEP }
         assertEquals(STANDARD_GRAVITY, px, 0.02 * STANDARD_GRAVITY)
-        assertEquals(0.0, scaled.displacement(10.0).y, "no vertical component")
+        // The vertical, scaled by the same factor as the horizontals: still 0.21 / 0.35 of them.
+        var py = 0.0; t = 4.0
+        while (t < 4.0 + 12.0) { py = maxOf(py, abs(scaled.acceleration(t).y)); t += GroundMotion.SAMPLE_STEP }
+        assertEquals(STANDARD_GRAVITY * Accelerogram.EL_CENTRO_UP.peak / Accelerogram.EL_CENTRO_NS.peak, py, 0.03 * STANDARD_GRAVITY)
+        assertEquals(scaled.scale * Accelerogram.EL_CENTRO_UP.displacementAt(6.0), scaled.displacement(10.0).y, 1e-12)
     }
 
     @Test
@@ -215,6 +221,52 @@ class EarthquakeTest {
         val fractured = weakJoints.joints.indices.filter { weakJoints.isFractured(it) }
         assertTrue(fractured.isNotEmpty() && fractured.all { weak.frame.jointStoreys[it] == 1 }, "the weak storey's joints fracture, and only there")
         assertTrue(weak.frame.roofHeight() < moment.frame.roofHeight(), "and it sags more")
+        // Its columns bend between floors too: those of the weak storey hinge at mid-height.
+        val bends = weak.frame.bending!!
+        val hinged = bends.bends.indices.filter { bends.hasHinged(it) }
+        assertTrue(hinged.isNotEmpty() && hinged.all { weak.frame.bendStoreys[it] == 1 }, "hinged mid-column: ${hinged.map { weak.frame.bendStoreys[it] }}")
+        assertTrue(moment.frame.bending!!.bends.indices.none { moment.frame.bending!!.hasHinged(it) })
+    }
+
+    @Test
+    fun `a moment frame's columns are two pieces bending at mid-height, and the total weight is what the floors weigh`() {
+        val store = ParticleStore(); val groups = Groups()
+        val braced = BracedFrame(store, groups)
+        val moment = BracedFrame(ParticleStore(), Groups(), lateral = BracedFrame.Lateral.MOMENT)
+        assertEquals(braced.weight(), moment.weight(), 1e-6 * braced.weight(), "the column nodes' mass comes off the floors")
+        assertEquals(BracedFrame.STOREYS * 20, moment.columnNodes.size)
+        assertEquals(moment.columnNodes.size, moment.bending!!.bends.size)
+        assertEquals(2 * braced.parts.count { it == BracedFrame.Part.COLUMN }, moment.parts.count { it == BracedFrame.Part.COLUMN })
+        assertEquals(BracedFrame.STOREY / 2, moment.store.position(moment.columnNode(1, 1, 1)!!).y, 1e-12)
+        assertTrue(braced.columnNodes.isEmpty() && braced.bending == null)
+    }
+
+    @Test
+    fun `a concrete moment frame stands, sways near the code's estimate of its period damped 5 percent, survives 1 g but not with a weak storey`() {
+        val q = Earthquake(peakAcceleration = 0.0, weakStorey = false, lateral = BracedFrame.Lateral.CONCRETE)
+        var t = 0.0
+        while (t < 3.9) { q.step(t); t += Earthquake.DT }
+        assertTrue(abs(q.frame.roofHeight() - 36.0) < 0.1, "stands: roof at ${q.frame.roofHeight()} m")
+        for (id in q.frame.frameNodes + q.frame.columnNodes) q.store.setVelocity(id, Vector3(0.2 * q.store.position(id).y / 36.0, 0.0, 0.0))
+        val xs = ArrayList<Pair<Double, Double>>()
+        val t0 = t
+        while (t < t0 + 6.0) { q.step(t); t += Earthquake.DT; xs += t to q.drift(t) }
+        val peaks = (1 until xs.size - 1).filter { xs[it].second > xs[it - 1].second && xs[it].second >= xs[it + 1].second && xs[it].second > 0 }.map { xs[it] }
+        val period = (peaks[3].first - peaks[0].first) / 3
+        val zeta = ln(peaks[0].second / peaks[3].second) / (3 * 2 * PI)
+        assertEquals(Earthquake.CONCRETE_PERIOD, period, 0.03)
+        assertEquals(0.05, zeta, 0.007)
+        // ASCE 7-16 §12.8.2.1's approximate period for a concrete moment frame, 0.0466 h^0.9 (h in
+        // m): 1.17 s for 36 m. A model with cracked sections is commonly within about 0.7-1.4 of it.
+        val code = 0.0466 * Math.pow(36.0, 0.9)
+        assertTrue(period / code in 0.7..1.4, "period $period s against the code's $code s")
+
+        val regular = quake(Earthquake.SEVERE, weak = false, lateral = BracedFrame.Lateral.CONCRETE)
+        assertTrue(regular.frame.roofHeight() > 35.0, "regular concrete roof at ${regular.frame.roofHeight()} m")
+        assertTrue(regular.frame.joints!!.joints.indices.count { regular.isJointDamaged(it) } > 50, "it hinges")
+        val weak = quake(Earthquake.SEVERE, weak = true, lateral = BracedFrame.Lateral.CONCRETE)
+        assertTrue(weak.frame.roofHeight() < 33.0, "a soft-storey concrete frame gives way: roof at ${weak.frame.roofHeight()} m")
+        assertTrue(weak.frame.truss.hasTorn, "members crushed or torn")
     }
 
     @Test

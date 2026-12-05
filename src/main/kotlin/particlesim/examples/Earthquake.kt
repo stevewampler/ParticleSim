@@ -245,29 +245,36 @@ class Accelerogram(val dt: Double, rawAcceleration: DoubleArray) {
         /** The 1940 Imperial Valley earthquake at El Centro: its north-south and east-west components. */
         val EL_CENTRO_NS: Accelerogram by lazy { resource("/particlesim/quakes/elcentro1940_ns.txt") }
         val EL_CENTRO_EW: Accelerogram by lazy { resource("/particlesim/quakes/elcentro1940_ew.txt") }
+        val EL_CENTRO_UP: Accelerogram by lazy { resource("/particlesim/quakes/elcentro1940_up.txt") }
     }
 }
 
 /**
- * A recorded quake's two horizontal components - [alongX] along x, [alongZ] along z - from
- * [start], scaled together so the stronger one's peak is [peakAcceleration] (null: as recorded).
- * No vertical component.
+ * A recorded quake's components - [alongX] along x, [alongZ] along z, and [vertical] (if
+ * recorded) up - from [start], all scaled together so the stronger horizontal one's peak is
+ * [peakAcceleration] (null: as recorded).
  */
 class RecordedShaking(
     val alongX: Accelerogram,
     val alongZ: Accelerogram,
     peakAcceleration: Double? = null,
     override val start: Double = 0.0,
+    val vertical: Accelerogram? = null,
 ) : Shaking {
     val scale: Double = peakAcceleration?.let { it / maxOf(alongX.peak, alongZ.peak) } ?: 1.0
-    override val end: Double get() = start + maxOf(alongX.duration, alongZ.duration)
+    override val end: Double get() = start + maxOf(alongX.duration, alongZ.duration, vertical?.duration ?: 0.0)
 
-    override fun displacement(t: Double) = Vector3(alongX.displacementAt(t - start) * scale, 0.0, alongZ.displacementAt(t - start) * scale)
+    override fun displacement(t: Double) = Vector3(
+        alongX.displacementAt(t - start) * scale,
+        (vertical?.displacementAt(t - start) ?: 0.0) * scale,
+        alongZ.displacementAt(t - start) * scale,
+    )
 
     companion object {
-        /** El Centro, 1940: north-south (peak 0.35 g) along x, east-west along z. */
+        /** El Centro, 1940: north-south (peak 0.35 g) along x, east-west (0.21 g) along z, and
+         * the vertical (0.21 g) up. */
         fun elCentro(peakAcceleration: Double? = null, start: Double = 0.0) =
-            RecordedShaking(Accelerogram.EL_CENTRO_NS, Accelerogram.EL_CENTRO_EW, peakAcceleration, start)
+            RecordedShaking(Accelerogram.EL_CENTRO_NS, Accelerogram.EL_CENTRO_EW, peakAcceleration, start, Accelerogram.EL_CENTRO_UP)
     }
 }
 
@@ -401,10 +408,14 @@ class Earthquake(
     val constraints: List<Constraint> = listOf(GroundMotionConstraint(BracedFrame.BASE_GROUP, store, groups, motion, DT))
     val swayDamping = GroundRelativeDamping(
         BracedFrame.FRAME_GROUP,
-        if (lateral == BracedFrame.Lateral.MOMENT) MOMENT_SWAY_DAMPING_RATE else SWAY_DAMPING_RATE,
+        when (lateral) {
+            BracedFrame.Lateral.BRACED -> SWAY_DAMPING_RATE
+            BracedFrame.Lateral.MOMENT -> MOMENT_SWAY_DAMPING_RATE
+            BracedFrame.Lateral.CONCRETE -> CONCRETE_SWAY_DAMPING_RATE
+        },
         { t -> motion.velocity(t, DT) },
     )
-    val forces: List<Force> = listOfNotNull(frame.truss, frame.joints, gravity, swayDamping)
+    val forces: List<Force> = listOfNotNull(frame.truss, frame.joints, frame.bending, gravity, swayDamping)
 
     val ground = PlaneCollider(VectorExpr.of(Vector3.ZERO), Vector3(0.0, 1.0, 0.0), name = "ground")
     private val groundCollisions = CollisionSystem(listOf(
@@ -420,6 +431,7 @@ class Earthquake(
         if (!frame.truss.failure && t >= QUAKE_START) {
             frame.truss.failure = true
             frame.joints?.failure = true
+            frame.bending?.failure = true
         }
         integrator.step(store, groups, forces, constraints, t, DT)
         if (t >= QUAKE_START) {
@@ -447,6 +459,7 @@ class Earthquake(
         val counts = IntArray(BracedFrame.STOREYS)
         for (m in frame.members.indices) if (isDamaged(m)) counts[frame.storeys[m] - 1]++
         frame.joints?.let { j -> for (i in j.joints.indices) if (isJointDamaged(i)) counts[frame.jointStoreys[i] - 1]++ }
+        frame.bending?.let { b -> for (i in b.bends.indices) if (b.hasHinged(i)) counts[frame.bendStoreys[i] - 1]++ }
         return counts
     }
 
@@ -469,8 +482,12 @@ class Earthquake(
         const val DAMPING = 3e-4
         /** 1/s: `2 ζ ω` for 5% in the first sway mode (0.70 s). */
         const val SWAY_DAMPING_RATE = 2 * 0.05 * 2 * PI / 0.70
-        /** The same for the moment frame, whose first mode is slower (0.81 s). */
-        const val MOMENT_SWAY_DAMPING_RATE = 2 * 0.05 * 2 * PI / 0.81
+        /** The same for the moment frames, at their own first periods. */
+        /** s: the moment frames' first sway periods, measured (`EarthquakeTest`). */
+        const val MOMENT_PERIOD = 0.81
+        const val CONCRETE_PERIOD = 0.89
+        const val MOMENT_SWAY_DAMPING_RATE = 2 * 0.05 * 2 * PI / MOMENT_PERIOD
+        const val CONCRETE_SWAY_DAMPING_RATE = 2 * 0.05 * 2 * PI / CONCRETE_PERIOD
         const val SEED = 1L
     }
 }

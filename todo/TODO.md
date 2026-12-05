@@ -7385,9 +7385,73 @@ Bigger projects:
         - El Centro yields the weak storey;
         - bit-identical on one thread and the pool;
         - the old x-only claims, now asked of the `x only` option.
-- [ ] Gaps: no concrete frame; the moment frame's columns are straight
-      chords (only the joints bend), so there is no column bending between
-      floors and no local buckling; the record has no vertical component.
+- [x] **Columns that bend, a concrete frame, El Centro's vertical**
+      (`earthquake-columns`, 2026-12-05):
+      - `BeamBending` (new, `physics/BeamBending.kt`, §5.1): bending at a
+        node between straight pieces, `½ k |q − q₀|²` with
+        `k = 4 E I / h³`, plastic hinges.
+        - In a moment frame each column is now two pieces through a node
+          at mid-height (`BracedFrame.columnNodes`, `bending`).
+        - A steel column node weighs 2000 kg, taken from the floors so
+          the total is unchanged: half from each end, the ground storey's
+          all from level 1. With axial pieces this stiff, a node needs about
+          1 t to stay stable at the 0.5 ms step with the members' damping.
+        - Steel moment columns get twice the braced columns' section, as
+          their area is.
+        - Member buckling between floors comes out of the geometry. Local
+          buckling of the section (flange or web) is not modelled.
+        - The steel moment frame's period is unchanged, 0.81 s: the joints
+          are much more flexible than the columns.
+      - `BracedFrame.Lateral.CONCRETE`: a reinforced concrete moment frame.
+        Typical design values:
+        - f'c 30 MPa, E = 4700 √f'c MPa (ACI 318).
+        - Columns 700 × 700 mm with 2% bars (Grade 60), beams 500 × 800 mm.
+          Cracked 0.70 Ig and 0.35 Ig.
+        - Tension is carried by the bars, compression by 0.85 f'c plus the
+          bars, crushing at 2%.
+        - Plastic moments 1.55 MN·m (beams) and 2.5 MN·m (columns). Hinges
+          lose strength at 0.05 rad (ASCE 41).
+        - 800 kg/m² floors, with each column's concrete at its node; 42 MN
+          in all.
+        - First tried with 600 mm columns and 400 × 700 mm beams at 1%: it
+          was four times weaker for its mass than the steel frame and came
+          down at 0.6 g, which is not how such a building is designed.
+        - Period 0.89 s, damped 5%. ASCE 7's approximate period for a 36 m
+          concrete moment frame is 1.17 s, and the rule of thumb 0.1 × 10
+          storeys gives 1.0 s.
+        - At 0.3 g it is elastic. At 1.0 g three ways it hinges up its
+          height and stands. With a weak ground storey it gives way: the
+          roof drops about 7 m by 22 s (to 19 m in a run with different
+          damping), where the steel moment frame sags about 4 m.
+      - `Accelerogram.EL_CENTRO_UP`: El Centro's vertical (0.21 g), from
+        the same USGS record via vibrationdata.com. `RecordedShaking` takes
+        it, scaled by the horizontals' factor.
+      - Scene: a `concrete` frame option. Mid-column hinges are drawn with
+        the joint hinges and counted in their readout.
+      - Tests:
+        - `BeamBendingTest` (4): the energy gradient with no net force or
+          torque, and chunked the same; a cantilever's tip within 3% of
+          PL³/3EI (span to mid first piece); buckling at 0.9 and 1.1 of
+          the discrete Euler load (1.3% under Euler for eight pieces),
+          amplifying a push 10× below and running away above; hinge, set,
+          spring-back and release.
+        - `EarthquakeTest` +2 and amended:
+          - column pieces and nodes, with the total weight unchanged;
+          - the concrete frame stands, sways at its period and 5%, within
+            0.7-1.4 of the code period, survives 1 g and gives way with a
+            weak storey;
+          - the weak steel moment storey's columns hinge at mid-height,
+            and only there;
+          - the vertical record's peak, duration and scaling.
+        - `EarthquakeSceneTest` amended.
+- [ ] Gaps:
+      - No local (flange or web) buckling.
+      - A hinge's set is fixed in space, so it is approximate once a
+        hinged column has turned far.
+      - Concrete has no shear failure of columns or joints, and no
+        cracking hysteresis beyond the plastic hinges.
+      - Columns are two pieces, which buckle 19% under Euler's load.
+      - The concrete frame's floor diagonals stay steel.
 
 ## Fish school (`fishSchool`, §5.6/§9.6, 2026-12-04)
 - [x] **The model** (`FishSchool`): 1000 sardines (20 cm, 100 g) schooling

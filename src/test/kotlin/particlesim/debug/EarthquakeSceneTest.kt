@@ -64,5 +64,10 @@ class EarthquakeSceneTest {
         assertEquals(frame.visibleIds, frame.sphereRadii.keys)
         scene.handleControl(SceneControlMessage.SetSceneOption("shaking", "no such record"), t)
         assertEquals("El Centro 1940", scene.frame(t).options[3].selected)
+        // A concrete frame: its column nodes drawn among the members, starting again.
+        val store = scene.store
+        scene.handleControl(SceneControlMessage.SetSceneOption("frame", "concrete"), t)
+        assertTrue(store !== scene.store)
+        assertEquals("concrete", scene.frame(t).options[2].selected)
     }
 }
