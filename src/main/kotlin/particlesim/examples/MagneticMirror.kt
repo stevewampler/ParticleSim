@@ -1,0 +1,129 @@
+package particlesim.examples
+
+import particlesim.core.Groups
+import particlesim.core.ParticleStore
+import particlesim.core.ScalarExpr
+import particlesim.core.Vector3
+import particlesim.lifecycle.DestroyCondition
+import particlesim.lifecycle.DestructionSystem
+import particlesim.physics.CurrentLoop
+import particlesim.physics.Force
+import particlesim.physics.Integrator
+import particlesim.physics.LorentzForce
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.asin
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * A magnetic bottle (§5.2): two coaxial coils [COIL_RADIUS] m across, [spacing] m apart on the
+ * z axis, whose field is weaker between them than at them, and a cloud of [protons] 1 keV protons
+ * released in the middle in random directions. Each gyrates round a field line, slides along it,
+ * and - as the field strengthens toward a coil - is turned back if it is moving steeply enough
+ * across the field: its magnetic moment `μ = m v⊥² / (2B)` stays constant (an adiabatic
+ * invariant) and its energy too, so `v⊥` grows with B until nothing is left along the line. It
+ * bounces from end to end, and drifts slowly round the axis. One moving too nearly along the axis -
+ * inside the **loss cone**, pitch angle under `θc` with `sin² θc = B_min / B_max` - escapes out
+ * through a coil. For an isotropic cloud on the axis that's a fraction `1 − cos θc` of it
+ * ([lossConeFraction]).
+ *
+ * With [electricField] on, a uniform field [E_FIELD] V/m across the bottle (along x) adds the
+ * E × B drift: the whole trapped cloud slides sideways at `E / B` (along y), whatever its charge or
+ * energy.
+ *
+ * The protons are pushed by a [LorentzForce] (the Boris scheme: energy exactly conserved in the
+ * magnetic field) through the coils' exact field ([CurrentLoop]); a proton past [ESCAPE_Z] is
+ * gone. Each sees only the fields, not the other protons - a cloud this thin hardly feels its own
+ * charge - so the result is the same for any thread count. Times are microseconds: a scene runs
+ * it in slow motion.
+ */
+class MagneticMirror(
+    val protons: Int = DEFAULT_PROTONS,
+    /** The coils' spacing, m: farther apart, a deeper bottle (a higher mirror ratio). */
+    val spacing: Double = WIDE,
+    val electricField: Boolean = false,
+    val seed: Long = 1951,
+    private val integrator: Integrator = Integrator(executor = Integrator.sharedPool),
+) {
+    val store = ParticleStore()
+    val groups = Groups()
+    private val random = java.util.Random(seed)
+    val coils = listOf(CurrentLoop(COIL_RADIUS, -spacing / 2, CURRENT), CurrentLoop(COIL_RADIUS, spacing / 2, CURRENT))
+
+    fun field(p: Vector3): Vector3 = coils.fold(Vector3.ZERO) { s, c -> s + c.field(p) }
+    private fun eField(p: Vector3): Vector3 = if (electricField) Vector3(E_FIELD, 0.0, 0.0) else Vector3.ZERO
+
+    val lorentz = LorentzForce(PROTON_GROUP, ELEMENTARY_CHARGE, DT, ::field, ::eField, name = "Lorentz force")
+    val forces: List<Force> = listOf(lorentz)
+    private val destruction = DestructionSystem(destroyConditions = listOf(DestroyCondition(PROTON_GROUP) { s, id, _ -> abs(s.position(id).z) > ESCAPE_Z }))
+
+    /** The protons, in the order released. */
+    val ids: List<Int> = List(protons) {
+        val p = Vector3(random.nextGaussian() * CLOUD, random.nextGaussian() * CLOUD, random.nextGaussian() * CLOUD)
+        // Isotropic: uniform in cos(angle to the axis) and in azimuth.
+        val cosT = 2 * random.nextDouble() - 1
+        val sinT = sqrt(1 - cosT * cosT)
+        val phi = 2 * PI * random.nextDouble()
+        val v = Vector3(sinT * cos(phi), sinT * sin(phi), cosT) * SPEED
+        store.create(position = p, velocity = v, mass = ScalarExpr.of(PROTON_MASS)).also { groups.add(PROTON_GROUP, it) }
+    }
+
+    var escaped = 0
+        private set
+
+    /** The mirror ratio on the axis: the field at a coil over the field midway. */
+    val mirrorRatio: Double get() = field(Vector3(0.0, 0.0, spacing / 2)).length() / field(Vector3.ZERO).length()
+
+    /** The loss-cone angle on the axis, radians. */
+    val lossConeAngle: Double get() = asin(sqrt(1 / mirrorRatio))
+
+    /** The fraction of an isotropic cloud on the axis that escapes: `1 − cos θc`. */
+    val lossConeFraction: Double get() = 1 - cos(lossConeAngle)
+
+    /** [id]'s pitch angle to the field where it is now, radians. */
+    fun pitchAngle(id: Int): Double {
+        val b = field(store.position(id)); val v = store.velocity(id)
+        return acos((v.dot(b) / (v.length() * b.length())).coerceIn(-1.0, 1.0))
+    }
+
+    /** [id]'s magnetic moment `m v⊥² / (2B)`, J/T. */
+    fun magneticMoment(id: Int): Double {
+        val b = field(store.position(id)); val v = store.velocity(id)
+        val bl = b.length()
+        val along = v.dot(b) / bl
+        return PROTON_MASS * (v.dot(v) - along * along) / (2 * bl)
+    }
+
+    fun step(t: Double) {
+        integrator.step(store, groups, forces, emptyList(), t, DT)
+        escaped += destruction.resolve(store, groups, forces, t + DT, DT).destroyedIds.size
+    }
+
+    fun trapped(): Int = groups.membersOf(PROTON_GROUP).size
+
+    companion object {
+        /** s: 1 ns, under a seventieth of a gyration where the field is strongest. */
+        const val DT = 1e-9
+        const val DEFAULT_PROTONS = 300
+        const val COIL_RADIUS = 0.3
+        /** A, in each coil (many turns' worth). */
+        const val CURRENT = 4e5
+        /** Coil spacings, m. */
+        const val NARROW = 0.6
+        const val WIDE = 1.2
+        const val ELEMENTARY_CHARGE = 1.602176634e-19
+        const val PROTON_MASS = 1.67262192e-27
+        /** eV: each proton's energy. */
+        const val ENERGY_EV = 1000.0
+        val SPEED = sqrt(2 * ENERGY_EV * ELEMENTARY_CHARGE / PROTON_MASS)
+        /** m: the spread of the released cloud. */
+        const val CLOUD = 0.02
+        const val ESCAPE_Z = 1.2
+        /** V/m across the bottle, with the electric field on. */
+        const val E_FIELD = 500.0
+        const val PROTON_GROUP = "protons"
+    }
+}

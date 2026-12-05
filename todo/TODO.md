@@ -7059,8 +7059,8 @@ Bigger projects:
 - [x] **Bubbles / foam** (§5.1/§14): built 2026-12-05, see "Foam" below.
 - [x] **Earthquake on a building** (§5.1/§6): built 2026-12-03, see
       "Earthquake" below.
-- [ ] **Plasma / charged particles**: electric and magnetic forces, e.g.
-      particles spiralling in a magnetic bottle.
+- [x] **Plasma / charged particles** (§5.2): built 2026-12-05, see
+      "Magnetic mirror" below.
 
 ## Galaxy collision (`galaxyCollision`, §5.2/§9.6, 2026-12-03)
 - [x] **`SourceGravity`** (§5.2): heavy sources pull light targets, which pull
@@ -7741,6 +7741,36 @@ Bigger projects:
       rising bubbles hid them); bubbles are spheres, not the polyhedra of
       a dry foam; no drainage profile (the liquid fraction is fixed); popping
       throws no droplets.
+
+## Magnetic mirror (`plasma`, §5.2/§9.6, 2026-12-05)
+- [x] **`LorentzForce`** and **`CurrentLoop`** (`physics/Lorentz.kt`, §5.2):
+      `q(E + v × B)` applied as a Boris push, so energy is conserved
+      exactly in a magnetic field. The loop's field is exact, from K and E
+      by the arithmetic-geometric mean. `LorentzTest` (4): elliptic
+      integrals against tabulated values; the on-axis field against the
+      textbook formula, and zero divergence off the axis; a Larmor circle
+      whose speed is kept for 3000 turns; the E × B drift.
+- [x] **`MagneticMirror`** (`examples/MagneticMirror.kt`): two coils of
+      radius 0.3 m (4×10⁵ A-turns), 1.2 m apart (deep, mirror ratio 5.7)
+      or 0.6 m apart (shallow, 1.5). 300 isotropic 1 keV protons are
+      released in the middle; dt is 1 ns; a proton past |z| 1.2 m has
+      escaped (§14.2). The escaped fraction matches `1 − cos θc`: 9.3%
+      against 9.2% predicted (deep), and 39.8% against 40.8% (shallow),
+      over 1000 protons, all escaping in the first few µs. Speeds are kept
+      to 1e-9; the magnetic moment stays within a few %. An optional
+      500 V/m field across the bottle drifts the cloud at E/B. Protons
+      don't feel each other (a thin cloud), so the result is the same for
+      any thread count. `MagneticMirrorTest` (3): the loss cone at both
+      depths with energy and moment kept, the E × B drift, thread pool.
+- [x] **`MagneticMirrorScene`** (`plasma`): copper coils, field lines traced
+      both ways from rings round the middle, protons with fading trails, in
+      slow motion. Options: `mirror` (deep/shallow) and `electric field`,
+      which restart; `speed` (1/3/10 µs a second), live. Readouts: time,
+      trapped, escaped, loss cone predicts. `MagneticMirrorSceneTest` (2).
+- [ ] Gaps: no space charge (protons don't push each other, so no plasma
+      collective behaviour such as Debye shielding or instabilities); no
+      collisions to scatter protons into the loss cone over time; only
+      static fields.
 
 ## Docs (ongoing, not a phase)
 - [ ] Keep `todo/requirements.md` current as design decisions change

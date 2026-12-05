@@ -436,6 +436,18 @@ targeted for visualization.
   effect). No force while falling. Worked example: the `suspensionBridge`
   scene (§9.6), whose walker bounces and sways the rope bridge, and with
   breakable ropes (§5.4) a heavy one brings it down.
+- **Lorentz force**: `q (E + v × B)` on a group of charged particles, the
+  fields given as functions of position (a uniform field, or the exact
+  field of circular current loops from elliptic integrals). It is applied
+  as the Boris pusher would move the charge - half the electric kick, a
+  rotation about B that keeps the speed exactly, the other half kick -
+  folded into a force so that the integrator's `v += F/m·dt` lands where
+  Boris puts it. A plain `q v × B` under semi-implicit Euler gains energy
+  every gyration; this way a charge in a magnetic field keeps its energy
+  however long it runs. So the force needs the step the integrator uses,
+  and gyration must be resolved (`qB·dt/m` well under 1). Worked example:
+  the `plasma` scene (§9.6), a magnetic bottle whose loss cone empties as
+  `1 − cos θc` predicts, with the E × B drift when an electric field is on.
 
 ### 5.3 Custom forces `[stretch]`
 Expression-defined force fields for cases not covered above, plus the
