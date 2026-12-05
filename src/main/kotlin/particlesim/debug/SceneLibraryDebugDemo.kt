@@ -69,6 +69,7 @@ fun main(args: Array<String>) {
         "damBreak" to { DamBreakScene() },
         "demolition" to { DemolitionScene() },
         "earthquake" to { EarthquakeScene() },
+        "fishSchool" to { FishSchoolScene() },
     )
     val requestedScene = args.getOrNull(0)
     if (requestedScene != null && requestedScene !in factories) {
@@ -150,6 +151,7 @@ fun main(args: Array<String>) {
                 puffs = frame.puffs,
                 readouts = frame.readouts,
                 birdGlyphs = frame.birdGlyphs,
+                fishGlyphs = frame.fishGlyphs,
             )
         } catch (e: Exception) {
             System.err.println("scene loop error on '${library.activeName}': $e")

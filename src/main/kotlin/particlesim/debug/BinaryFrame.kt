@@ -230,6 +230,9 @@ import kotlin.math.roundToInt
  * i32  birdGlyphCount; birdGlyphCount * { i32 particleId, f32 roll }
  *                (particles drawn as a few-triangle bird pointing along its velocity, rolled
  *                [roll] radians to its right, instead of a dot - see SceneFrame.birdGlyphs)
+ * i32  fishGlyphCount; fishGlyphCount * { i32 particleId, f32 yaw }
+ *                (particles drawn as a small fish pointing along its velocity, turned [yaw]
+ *                radians to its right - its tail beat - instead of a dot; SceneFrame.fishGlyphs)
  * ```
  *
  * The event section is §9.1's discrete-event channel ([SimEvent]) — everything above it in this
@@ -421,6 +424,7 @@ object BinaryFrame {
         skyHorizonColor: Color? = null,
         readouts: List<SceneReadout> = emptyList(),
         birdGlyphs: Map<Int, Double> = emptyMap(),
+        fishGlyphs: Map<Int, Double> = emptyMap(),
     ): ByteBuffer {
         val coloredArrowGroups = arrowGroups.withIndex().filter { (_, g) -> g.samples.any { it.color != null } }
         val styleTable = connectionStyles.values.distinct()
@@ -468,7 +472,8 @@ object BinaryFrame {
             4 + controls.sumOf { stringSize(it.name) + stringSize(it.unit) + 24 + 1 + (if (it.current != null) 8 else 0) } +
             4 + puffs.size * PUFF_SIZE +
             4 + readouts.sumOf { stringSize(it.name) + stringSize(it.unit) + 8 + 1 + (if (it.fraction != null) 8 else 0) + stringSize(it.note) } +
-            4 + birdGlyphs.size * 8
+            4 + birdGlyphs.size * 8 +
+            4 + fishGlyphs.size * 8
         val buffer = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
 
         buffer.putDouble(t)
@@ -735,6 +740,11 @@ object BinaryFrame {
             buffer.putInt(id)
             buffer.putFloat(roll.toFloat())
         }
+        buffer.putInt(fishGlyphs.size)
+        for ((id, yaw) in fishGlyphs) {
+            buffer.putInt(id)
+            buffer.putFloat(yaw.toFloat())
+        }
 
         buffer.flip()
         return buffer
@@ -957,11 +967,12 @@ object BinaryFrame {
             SceneReadout(name, unit, value, fraction, getString(buf))
         }
         val birdGlyphs = (0 until buf.int).associate { buf.int to buf.float.toDouble() }
+        val fishGlyphs = (0 until buf.int).associate { buf.int to buf.float.toDouble() }
         return DecodedFrame(
             t, step, particles, connections, camera, spheres, particleColors, meshes, coloredArrowGroups, visibleIds, registry,
             colliders, events, availableScenes, activeScene, lights, hiddenByDefaultGroups, connectionStyles, shownByDefaultArrows,
             skyColor, solidParticleColors, accelerations, trailSeconds, options, lineLegend, restPositions, deformationScale, controls,
-            puffs, skyHorizonColor, readouts, birdGlyphs,
+            puffs, skyHorizonColor, readouts, birdGlyphs, fishGlyphs,
         )
     }
 
@@ -1413,4 +1424,5 @@ data class DecodedFrame(
     val skyHorizonColor: Color? = null,
     val readouts: List<SceneReadout> = emptyList(),
     val birdGlyphs: Map<Int, Double> = emptyMap(),
+    val fishGlyphs: Map<Int, Double> = emptyMap(),
 )

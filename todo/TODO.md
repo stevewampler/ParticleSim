@@ -7046,8 +7046,8 @@ Mostly existing parts:
       limits (§5.4), swaying under wind or a walker's load until it snaps.
 - [x] **Galaxy collision** (§5.2): built 2026-12-03, see "Galaxy
       collision" below.
-- [ ] **Fish school with a shark**: `Flocking` (§5.6) retuned - no lift,
-      water drag, a predator that scatters the school.
+- [x] **Fish school with a shark** (§5.6): built 2026-12-04, see "Fish
+      school" below.
 
 Moderate new physics:
 - [x] **Dam break** (§5.5): built 2026-12-03, see "Dam break" below.
@@ -7242,6 +7242,32 @@ Bigger projects:
       directions); one fixed synthetic record per seed, not a recorded
       quake; pin-jointed members, so it's a braced frame only (no moment
       frames or concrete).
+
+## Fish school (`fishSchool`, §5.6/§9.6, 2026-12-04)
+- [x] **The model** (`FishSchool`): 1000 sardines (20 cm, 100 g) schooling
+      over a home spot 8 m down, and a blacktip shark (1.8 m, 50 kg). The
+      same `Flocking` as the murmuration, retuned for water: no gravity and
+      no lift (a swim bladder makes a fish neutrally buoyant), no bank limit,
+      cruise 3 body lengths a second, about a body length apart, sight 15
+      body lengths. Water drag is the cruise-speed term (thrust minus drag,
+      0.5 s); a separate `Drag` would only make the fish settle below cruise.
+      The shark is a `Pursuit`: it circles above the school for 10 s, rushes
+      at 4 m/s for 6 s, turning slowly (0.8 s) so it overshoots and the
+      school parts around it. A fish within 15 cm of its mouth during a rush
+      is eaten (a `DestroyCondition`). Values are modelling choices in the
+      range reported for small schooling fish, not one species' measurements.
+      4.4 ms a step at 1000 fish, dt 1/60 s: real time.
+      - Tested: without the shark the school polarises (> 0.8), swims at
+        cruise speed, about a body length apart, stays over home and at its
+        depth; the shark eats only during rushes and fish near it flee faster
+        than they cruise; the same with and without the thread pool.
+- [x] **The scene**: fish drawn as small lit fish (new `SceneFrame.fishGlyphs`,
+      on the wire after the bird glyphs), each wagging its tail at the
+      frequency its speed needs (Bainbridge 1958: about 0.75 body lengths a
+      beat). Options: `shark` (calls it off and back, live) and `fish`
+      (250/500/1000/2000, restarts). Readouts: fish left, eaten, whether the
+      shark is rushing or circling, and how much the school swims together
+      (polarisation). The camera circles the school from a little below.
 
 ## Docs (ongoing, not a phase)
 - [ ] Keep `todo/requirements.md` current as design decisions change

@@ -1134,4 +1134,19 @@ class BinaryFrameTest {
         assertEquals(readouts, decoded.readouts)
         assertEquals(glyphs, decoded.birdGlyphs)
     }
+
+    @Test
+    fun `fish glyphs round-trip after the bird glyphs, defaulting to none`() {
+        val store = particlesim.core.ParticleStore()
+        val a = store.create(position = particlesim.core.Vector3.ZERO)
+        val b = store.create(position = particlesim.core.Vector3(1.0, 0.0, 0.0))
+        assertEquals(emptyMap(), BinaryFrame.decode(BinaryFrame.encode(t = 0.0, step = 0L, store = store, ids = listOf(a), connections = emptyList())).fishGlyphs)
+        val birds = mapOf(a to 0.5)
+        val fish = mapOf(b to -0.125) // exact in f32
+        val decoded = BinaryFrame.decode(
+            BinaryFrame.encode(t = 0.0, step = 0L, store = store, ids = listOf(a, b), connections = emptyList(), birdGlyphs = birds, fishGlyphs = fish),
+        )
+        assertEquals(birds, decoded.birdGlyphs)
+        assertEquals(fish, decoded.fishGlyphs)
+    }
 }

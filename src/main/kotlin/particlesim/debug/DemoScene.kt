@@ -91,6 +91,10 @@ data class SceneFrame(
      * a dot, each rolled the given angle (radians, positive to its right - a bank into a right
      * turn); sized by [sphereRadii] as half its wingspan. E.g. [MurmurationScene]'s starlings. */
     val birdGlyphs: Map<Int, Double> = emptyMap(),
+    /** Particles drawn as a small fish pointing along its velocity instead of a dot, each turned
+     * the given angle (radians, positive to its right) - its tail beat; sized by [sphereRadii] as
+     * half its length. E.g. [FishSchoolScene]'s fish. */
+    val fishGlyphs: Map<Int, Double> = emptyMap(),
     /** Particles drawn as lit, translucent smoke puffs ([particlesim.render.Puff]) rather than
      * dots - leave them out of [visibleIds] so they don't also get a dot. */
     val puffs: Map<Int, particlesim.render.Puff> = emptyMap(),
