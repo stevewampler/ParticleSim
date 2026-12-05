@@ -64,26 +64,46 @@ class ParticleCollisionSystem(
     private val rules: List<ParticleCollisionRule>,
     private val restVelocity: Double = 0.01,
     private val restPenetration: Double = 0.005,
+    /** Passes over the contacts each step (§12.5): one is a single sweep, as before. A pile
+     * many grains deep needs several - each pass passes the support down one more layer, so
+     * with one the pile stays soft, spreads and can't hold a slope. The candidate pairs are
+     * found once a step and every pass re-reads the live positions; pass one is exactly the
+     * single sweep. */
+    private val iterations: Int = 1,
 ) {
+    init {
+        require(iterations >= 1) { "iterations must be at least 1, was $iterations" }
+    }
+
     fun resolve(store: ParticleStore, groups: Groups, constraints: List<Constraint>) {
         val pinnedIds = HashSet<Int>()
         for (constraint in constraints) pinnedIds += constraint.pinnedIds(groups)
 
-        for (rule in rules) {
-            for ((a, b) in candidatePairs(store, groups, rule)) {
-                val radiusA = store.radius(a) ?: continue
-                val radiusB = store.radius(b) ?: continue
-                val posA = store.position(a)
-                val posB = store.position(b)
-                val delta = posA - posB
-                val dist = delta.length()
-                val penetration = (radiusA + radiusB) - dist
-                if (penetration <= 0.0) continue
-                // Degenerate only when the two centers coincide exactly; an arbitrary normal
-                // here is no worse than SphereCollider's own coincident-centers fallback.
-                val normal = if (dist > 1e-12) delta * (1.0 / dist) else Vector3(0.0, 1.0, 0.0)
-                respond(store, a, b, normal, penetration, rule, pinnedIds)
+        // Each rule's pairs are found just before its first pass, after the rules before it have
+        // responded - exactly as a single sweep always did - and kept for the later passes.
+        val pairsByRule = arrayOfNulls<List<Pair<Int, Int>>>(rules.size)
+        repeat(iterations) {
+            for ((r, rule) in rules.withIndex()) {
+                val pairs = pairsByRule[r] ?: candidatePairs(store, groups, rule).also { pairsByRule[r] = it }
+                resolvePairs(store, pairs, rule, pinnedIds)
             }
+        }
+    }
+
+    private fun resolvePairs(store: ParticleStore, pairs: List<Pair<Int, Int>>, rule: ParticleCollisionRule, pinnedIds: Set<Int>) {
+        for ((a, b) in pairs) {
+            val radiusA = store.radius(a) ?: continue
+            val radiusB = store.radius(b) ?: continue
+            val posA = store.position(a)
+            val posB = store.position(b)
+            val delta = posA - posB
+            val dist = delta.length()
+            val penetration = (radiusA + radiusB) - dist
+            if (penetration <= 0.0) continue
+            // Degenerate only when the two centers coincide exactly; an arbitrary normal
+            // here is no worse than SphereCollider's own coincident-centers fallback.
+            val normal = if (dist > 1e-12) delta * (1.0 / dist) else Vector3(0.0, 1.0, 0.0)
+            respond(store, a, b, normal, penetration, rule, pinnedIds)
         }
     }
 

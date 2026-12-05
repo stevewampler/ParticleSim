@@ -7035,9 +7035,8 @@ Fifteen ideas for further scenes, grouped by how much new physics each
 needs.
 
 Mostly existing parts:
-- [ ] **Avalanche / rockfall**: emitters (§14.1), particle collisions and
-      friction (§12.5), sleeping (§12.7) - grains piling at the angle of
-      repose and sliding off a slope.
+- [x] **Avalanche / rockfall** (§12.5/§14.1): built 2026-12-04, see
+      "Avalanche" below. Without sleeping (§12.7, still deferred).
 - [x] **Waterfall** (§14.1/§10.2): built 2026-12-04, see "Waterfall"
       below. (A fountain is the `sparks` scene's emitter pointed up with
       water's numbers; not built separately.)
@@ -7294,6 +7293,40 @@ Bigger projects:
       as soft puffs that swell and thin. `flow` option (trickle 0.75, steady
       3, flood 7.5 m³/s) changes the flow live. Readouts: flow, parcels
       falling, landing speed against free fall, mist puffs.
+
+## Avalanche (`avalanche`, §12.4/§12.5/§14.1/§9.6, 2026-12-04)
+- [x] **Contact passes** (§12.5): `ParticleCollisionSystem(iterations = n)`
+      sweeps the contacts n times a step, finding the candidate pairs once
+      (each rule's just before its first pass, after the rules before it, as
+      before) and re-reading live positions each pass. One pass is exactly
+      the old single sweep. With one pass a heap many grains deep stays soft
+      and spreads flat whatever the friction; with four it carries its weight
+      and stands at an angle of repose that rises with friction (16° at 0.2,
+      36° at 0.8 for 10 cm grains poured from 3 m), for about 1.5× the cost.
+      - Tested: one pass identical to the default; a poured heap with four
+        passes is over 25° at μ 0.8, over 10° steeper than at 0.2, and over
+        10° steeper than with one pass; zero passes rejected.
+- [x] **The model** (`Avalanche`): a 40° slope 30 m high (a tilted
+      `PlaneCollider`) above a level valley floor with three houses
+      (`BoxCollider`s). `AVALANCHE`: 1500 rocks (0.2-0.3 m, rock density)
+      packed on the upper slope behind a fence collider, deactivated at 3 s.
+      `ROCKFALL`: an `Emitter` drops 40 rocks a second onto the top (mass set
+      from each rock's size as it spawns). Coulomb friction icy 0.2, wet 0.4
+      (default), rough 0.6; four contact passes; dt 1/240 s. Wet runs out
+      about 20 m past the foot into the first house, icy about 48 m, rough
+      stops in a heap at the foot. 4.9 ms a step: about 80% of real time.
+      - Tested: a single rock slides at g(sin θ − μ cos θ) within 5%; the
+        fence holds the slab until release; icy runs out over 10 m farther
+        than rough; no rock ends inside a house or below the ground; the
+        rockfall starts at release, at its rate, with mass from size; the
+        same with and without the thread pool.
+      - Not done: sleeping (§12.7), so settled rock still costs its share of
+        each step; resting rocks creep a few cm/s, as the impulse contacts
+        never fully converge.
+- [x] **The scene**: options `release` (avalanche/rockfall) and `friction`
+      (icy/wet/rough), both restarting. Readouts: countdown or time since
+      release, run-out past the foot, mean rock speed, rocks still on the
+      slope. The fence is drawn until release.
 
 ## Docs (ongoing, not a phase)
 - [ ] Keep `todo/requirements.md` current as design decisions change

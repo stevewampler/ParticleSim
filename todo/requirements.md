@@ -1804,6 +1804,14 @@ main lever for performance.
   infinite mass in collision response — they affect what they collide with
   but are never themselves moved by a collision, consistent with how they
   already ignore forces.
+- **Contact passes** (new requirement, 2026-12-04): particle-particle
+  contacts can be swept several times a step, each pass re-reading the
+  live positions over the same candidate pairs (found once a step). One
+  pass is the plain single sweep. A heap many particles deep needs
+  several - each pass carries support one more layer down - or it stays
+  soft and spreads flat whatever its friction; with enough passes it
+  stands at an angle of repose that rises with friction (e.g. the
+  avalanche scene, §9.6).
 
 ### 12.6 Worked example: a ball bouncing on the ground
 
