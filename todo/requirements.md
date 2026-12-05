@@ -405,6 +405,13 @@ targeted for visualization.
   (§9.6) - Toomre & Toomre's (1972) two galaxies, each a disc of test
   particles round a central mass, on a parabolic encounter; prograde
   passages tear out long tails, retrograde ones don't.
+- **Walker**: a person walking, as a point load on whatever it stands on -
+  pushed toward a walking speed along a horizontal heading (capped), plus
+  a walker's footfall (vertical, `±0.4 g` at the step rate, ~2 Hz) and
+  sway (sideways, `±0.04 g` at half the step rate - the Millennium Bridge
+  effect). No force while falling. Worked example: the `suspensionBridge`
+  scene (§9.6), whose walker bounces and sways the rope bridge, and with
+  breakable ropes (§5.4) a heavy one brings it down.
 
 ### 5.3 Custom forces `[stretch]`
 Expression-defined force fields for cases not covered above, plus the

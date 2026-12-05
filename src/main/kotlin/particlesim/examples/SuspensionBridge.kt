@@ -12,6 +12,7 @@ import particlesim.physics.Drag
 import particlesim.physics.Force
 import particlesim.physics.MeshSprings
 import particlesim.physics.UniformGravity
+import particlesim.physics.Walker
 import particlesim.physics.Wind
 import particlesim.surface.Grid
 import particlesim.surface.Surface
@@ -41,7 +42,15 @@ import particlesim.surface.Surface
  * equilibrium shape means gravity only adds the ropes' own small stretch.
  *
  * The posts are static ([buildFlagpole], every particle pinned).
+ *
+ * The load is either a ball rolled across ([BridgeLoad.BALL]) or a person walking across
+ * ([BridgeLoad.WALKER], a [Walker] force on a point mass): a walker's feet press the planks
+ * harder and lighter at each step and push it sideways at each stride, so the bridge bounces and
+ * sways under it. With a finite [ropeBreakStrain] every rope is breakable (§5.4): a rope
+ * segment stretched past that strain snaps for good, and what it held drops and swings from
+ * what's left - a walker too heavy for the ropes brings the bridge down.
  */
+enum class BridgeLoad { BALL, WALKER }
 data class SuspensionBridgeScenario(
     val store: ParticleStore,
     val groups: Groups,
@@ -66,7 +75,29 @@ data class SuspensionBridgeScenario(
     val loadId: Int,
     val loadStart: Vector3,
     val loadStartVelocity: Vector3,
-)
+    /** The foot ropes, the handrails and the vertical ropes, each one [MeshSprings] - to tell
+     * which segments have snapped (§5.4) and how close the rest are. */
+    val footRopeSprings: MeshSprings,
+    val handrailSprings: MeshSprings,
+    val verticalSprings: MeshSprings,
+    /** What walks the load across, for [BridgeLoad.WALKER]; null for a rolled ball. */
+    val walker: Walker?,
+    /** Where the walkway ends, z: past this the load is across. */
+    val farEndZ: Double,
+) {
+    val ropeSprings: List<MeshSprings> get() = listOf(footRopeSprings, handrailSprings, verticalSprings)
+
+    /** How many rope segments have snapped. */
+    fun snappedRopes(): Int = ropeSprings.sumOf { r -> (0 until r.edgeCount).count { !r.isActive(it) } }
+
+    /** The most stretched unbroken rope segment's strain. */
+    fun maxRopeStrain(): Double = ropeSprings.maxOf { r ->
+        (0 until r.edgeCount).filter { r.isActive(it) }.maxOfOrNull { r.edgeStrain(store, it) } ?: 0.0
+    }
+
+    /** Is the connection [a]-[b] (a rope segment or anything else) still there? Only ropes break. */
+    fun isIntact(a: Int, b: Int): Boolean = ropeSprings.all { r -> r.edgeIndexOf(a, b).let { it < 0 || r.isActive(it) } }
+}
 
 /** Stiff tension-only ropes on light plank particles need a finer step than [BRIDGE_DT]. */
 const val SUSPENSION_BRIDGE_DT = 5e-4
@@ -86,10 +117,16 @@ fun buildSuspensionBridge(
     ropeMassPerParticle: Double = 0.01,
     ropeStiffness: Double = 20000.0,
     ropeDamping: Double = 4.0,
+    load: BridgeLoad = BridgeLoad.BALL,
+    /** Ball's or walker's mass. */
     loadMass: Double = 1.5,
     loadRadius: Double = 0.14,
+    /** The ball's launch speed; a walker starts still and walks at [walkSpeed]. */
     loadSpeed: Double = 3.5,
+    walkSpeed: Double = 1.2,
     loadDragCoefficient: Double = 0.4,
+    /** The strain at which a rope segment snaps (§5.4); infinite = unbreakable. */
+    ropeBreakStrain: Double = Double.POSITIVE_INFINITY,
     /** Wind velocity expression (§7.2) on the planks and the side netting - the flag's gusting
      * crosswind by default; `null` for no wind force at all. */
     windVelocity: String? = FLAG_WIND_VELOCITY,
@@ -179,21 +216,27 @@ fun buildSuspensionBridge(
     }
 
     fun ropeSprings(edges: List<Grid.Edge>, name: String) = MeshSprings(
-        edges, store, stiffness = ropeStiffness, compressionStiffness = 0.0, damping = ropeDamping, name = placement.name(name),
+        edges, store, stiffness = ropeStiffness, compressionStiffness = 0.0, damping = ropeDamping,
+        extensionBreakThreshold = ropeBreakStrain, breakThresholdsAreStrains = true, name = placement.name(name),
     )
+    val footRopeSprings = ropeSprings(footRopes.flatMap { rope -> rope.zipWithNext { a, b -> Grid.Edge(a, b) } }, "foot-ropes")
+    val handrailSprings = ropeSprings(handrails.flatMap { rope -> rope.zipWithNext { a, b -> Grid.Edge(a, b) } }, "handrail-ropes")
+    val verticalSprings = ropeSprings(verticalConnections.map { (a, b) -> Grid.Edge(a, b) }, "vertical-ropes")
     val forces = listOf(
         MeshSprings(plankEdges, store, stiffness = plankStiffness, damping = plankDamping, name = placement.name("planks")),
-        ropeSprings(footRopes.flatMap { rope -> rope.zipWithNext { a, b -> Grid.Edge(a, b) } }, "foot-ropes"),
-        ropeSprings(handrails.flatMap { rope -> rope.zipWithNext { a, b -> Grid.Edge(a, b) } }, "handrail-ropes"),
-        ropeSprings(verticalConnections.map { (a, b) -> Grid.Edge(a, b) }, "vertical-ropes"),
+        footRopeSprings,
+        handrailSprings,
+        verticalSprings,
         UniformGravity(walkwayGroup, Vector3(0.0, -9.8, 0.0), name = placement.name("gravity")),
         UniformGravity(handrailGroup, Vector3(0.0, -9.8, 0.0), name = placement.name("handrail-gravity")),
     )
 
-    // The load starts just above the first plank and rolls downhill into the sag.
+    // The load starts just above the first plank: a ball rolls downhill into the sag, a walker
+    // sets off from standing.
     val firstPlankZ = -walkwayLength / 2.0 + plankDepth / 2.0
     val loadStart = Vector3(0.0, walkwayY(firstPlankZ) + loadRadius + 0.15, firstPlankZ) + placement.offset
-    val loadStartVelocity = Vector3(0.0, 0.0, loadSpeed)
+    val loadStartVelocity = if (load == BridgeLoad.WALKER) Vector3.ZERO else Vector3(0.0, 0.0, loadSpeed)
+    val walker = if (load == BridgeLoad.WALKER) Walker(loadGroup, Vector3(0.0, 0.0, 1.0), speed = walkSpeed, responseTime = 0.15, maxAcceleration = 8.0, gravity = 9.8, name = placement.name("walker")) else null
     val loadId = store.create(position = loadStart, velocity = loadStartVelocity, mass = ScalarExpr.of(loadMass), radius = ScalarExpr.of(loadRadius))
     groups.add(loadGroup, loadId)
 
@@ -237,6 +280,7 @@ fun buildSuspensionBridge(
         groups = groups,
         forces = forces + listOfNotNull(
             wind,
+            walker,
             UniformGravity(loadGroup, Vector3(0.0, -9.8, 0.0), name = placement.name("load-gravity")),
             Drag(loadGroup, coefficient = loadDragCoefficient, name = placement.name("load-drag")),
         ),
@@ -252,5 +296,10 @@ fun buildSuspensionBridge(
         loadId = loadId,
         loadStart = loadStart,
         loadStartVelocity = loadStartVelocity,
+        footRopeSprings = footRopeSprings,
+        handrailSprings = handrailSprings,
+        verticalSprings = verticalSprings,
+        walker = walker,
+        farEndZ = walkwayLength / 2.0 + placement.offset.z,
     )
 }

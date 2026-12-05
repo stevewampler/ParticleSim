@@ -7036,8 +7036,10 @@ Mostly existing parts:
       water's numbers; not built separately.)
 - [x] **Snowfall with drifting** (§5.2/§12.5): built 2026-12-04, see
       "Snowfall" below. Sheltered snow sleeps (§12.7, see "Sleeping").
-- [ ] **Hanging chain / rope bridge**: springs, fixed points (§6) and break
+- [x] **Hanging chain / rope bridge**: springs, fixed points (§6) and break
       limits (§5.4), swaying under wind or a walker's load until it snaps.
+      Built 2026-12-04 on the existing `suspensionBridge`, see "Rope bridge:
+      a walker and breakable ropes" below.
 - [x] **Galaxy collision** (§5.2): built 2026-12-03, see "Galaxy
       collision" below.
 - [x] **Fish school with a shark** (§5.6): built 2026-12-04, see "Fish
@@ -7396,6 +7398,39 @@ Bigger projects:
   collider wake sleepers; a checkpoint round-trips the state and the run
   continues identically; the avalanche settles mostly asleep, its sleepers
   don't move, and it's the same with and without the thread pool.
+
+## Rope bridge: a walker and breakable ropes (`suspensionBridge`, §5.2/§5.4, 2026-12-04)
+- [x] **`Walker`** (§5.2): pushes each member toward a walking speed along a
+      horizontal heading (response 0.5 s by default, capped), plus footfall
+      `0.4 g sin(2π f t)` upward and sway `0.04 g sin(π f t)` sideways at
+      step rate `f` (2 Hz). No force while falling faster than 1.5 m/s.
+      Editable speed, response, cap, step rate, amplitudes.
+      - Tested: settles at its speed along its heading, sideways drift
+        walked out; the cap; footfall and sway values at a quarter and half
+        step and a whole stride; none when falling or disabled; force is
+        mass times acceleration; editing.
+- [x] **The bridge** (`buildSuspensionBridge`): `load` = `BALL` (as before)
+      or `WALKER` (a walker, 1.2 m/s, response 0.15 s, cap 8 m/s² so it
+      climbs the far side of the sag), and `ropeBreakStrain`: every rope
+      segment (foot ropes, handrails, verticals) snaps past it (§5.4,
+      `MeshSprings` strain thresholds). The scenario reports snapped
+      segments, the most stretched rope's strain, and whether a connection
+      is intact. Measured peaks: wind alone 3.1%, a 3 kg walker 4.1-4.3%,
+      10 kg 5.5% (two foot-rope segments snap; the planks then hang from
+      the handrails through the verticals, and it holds), 15 kg brings
+      foot ropes and handrails down.
+      - Tested: a 3 kg walker crosses breakable ropes (5.5%) inside 11 s
+        with nothing snapping; a 15 kg one snaps foot ropes and handrails
+        and falls; on unbreakable ropes the same walker stretches them past
+        5.5% and nothing gives.
+- [x] **The scene**: options `load` (walker - the default -, heavy walker
+      15 kg, ball) and `ropes` (strong, breakable at 5.5%), both restarting.
+      Snapped segments vanish from the drawing. A walker across, or fallen
+      off a whole bridge, starts again; fallen off a broken one it stays
+      down. Readouts: most stretched rope as a share of the breaking strain
+      (a bar when breakable), and segments snapped.
+      - Tested: defaults and options rebuild the bridge; a snapped segment
+        drops out of the connections and is counted.
 
 ## Docs (ongoing, not a phase)
 - [ ] Keep `todo/requirements.md` current as design decisions change
