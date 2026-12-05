@@ -35,4 +35,24 @@ class DemolitionSceneTest {
         scene.handleControl(SceneControlMessage.SetSceneOption("colours", "paint"), 5.0)
         assertTrue(scene.frame(5.0).lineColors.isEmpty())
     }
+
+    @Test
+    fun `dust is drawn as puffs, debris at its own size, and a broken bay's slab is no longer drawn`() {
+        val scene = DemolitionScene()
+        fun slabTriangles(f: SceneFrame) = f.meshes.filter { it.surface.name?.startsWith("floor") == true }.sumOf { it.surface.triangles.size }
+        val whole = slabTriangles(scene.frame(0.0))
+        assertEquals(120 * 4, whole, "two triangles a bay, both ways round")
+        assertTrue(scene.frame(0.0).puffs.isEmpty() && scene.frame(0.0).visibleIds!!.isEmpty(), "no rubble before the charges")
+        var t = 0.0
+        while (t < 6.0) { scene.step(t); t += scene.dt }
+        val frame = scene.frame(t)
+        assertTrue(frame.puffs.isNotEmpty(), "dust")
+        assertTrue(frame.puffs.values.all { it.opacity in 0.0..DemolitionScene.DUST_OPACITY })
+        assertTrue(frame.visibleIds!!.isNotEmpty(), "debris")
+        assertEquals(frame.visibleIds, frame.sphereRadii.keys)
+        assertTrue(scene.ids().containsAll(frame.visibleIds!!) && scene.ids().containsAll(frame.puffs.keys))
+        val bays = frame.readouts.first { it.name == DemolitionScene.BAYS_READOUT }.value.toInt()
+        assertTrue(bays < 120)
+        assertEquals(bays * 4, slabTriangles(frame))
+    }
 }

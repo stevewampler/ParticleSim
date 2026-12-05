@@ -40,14 +40,13 @@ internal object BracedFrameDrawing {
     }
 
     /** Each level's floor drawn as a concrete slab between its nodes, so it moves with the frame:
-     * two triangles a bay, each wound both ways so it shows from below too. Only drawn - the
-     * floor's weight and stiffness are the nodes' masses and the floor members. */
+     * its bays' triangles, each wound both ways so it shows from below too, leaving out every bay
+     * that has broken ([BracedFrame.isIntact]). Only drawn - the floor's weight and stiffness are
+     * the nodes' masses and the floor members. */
     fun slabs(frame: BracedFrame): List<SurfaceRenderer> = (1..BracedFrame.STOREYS).map { level ->
         val triangles = ArrayList<Triangle>()
-        for (ix in 0 until BracedFrame.BAYS_X) for (iz in 0 until BracedFrame.BAYS_Z) {
-            val a = frame.node(ix, iz, level); val b = frame.node(ix + 1, iz, level)
-            val c = frame.node(ix + 1, iz + 1, level); val d = frame.node(ix, iz + 1, level)
-            triangles += listOf(Triangle(a, b, c), Triangle(a, c, d), Triangle(a, c, b), Triangle(a, d, c))
+        for (bay in frame.bays) if (bay.level == level && frame.isIntact(bay)) {
+            for (t in bay.triangles) { triangles += t; triangles += Triangle(t.a, t.c, t.b) }
         }
         craneMesh(Surface(triangles, name = "floor $level"), CONCRETE, 0.95)
     }

@@ -7208,10 +7208,48 @@ Bigger projects:
         cut members stop being drawn, readouts, pattern restart, colours.
       - Speed: 0.07 ms a step at 0.5 ms steps - real time with room to
         spare.
-- [ ] Gaps: members never tear in compression, so the pile stays one
-      tangled frame rather than breaking into pieces; no dust or debris
-      particles; floors are drawn but have no collision surface of their
-      own (only the nodes collide).
+- [x] **Crushing, collapsing floors, dust and debris**
+      (`demolition-gaps`, 2026-12-05):
+      - `Truss.Member.crushStrain`: a member folded that much shorter tears
+        (its connections shear off). The demolition's frame uses 20%; the
+        earthquake's frame doesn't (yet). At 10% nearly every bay broke and
+        the imploded pile flattened to 4 m; at 30% the wall diagonals of a
+        squashed storey (only about 13% shorter) never tore.
+      - `BracedFrame.bays`: a bay of slab holds while its four beams do. A
+        broken bay stops being drawn (in the earthquake scene too) and stops
+        colliding.
+      - Floors collide: the intact bays are one surface against the frame's
+        nodes (and the debris), with the new `skipOwnTriangles` so a node
+        ignores the bays it holds up. `SurfaceCollisionSystem` gained a
+        bounding-box reject and a uniform-grid broad phase for surfaces of
+        32+ triangles, with results identical to looking at every triangle.
+      - `Demolition.rubble` (a custom emitter on its own random sub-stream):
+        a cloud of dust thrown out by each charge, a puff where each member
+        tears, more where a bay breaks or a node hits the ground hard;
+        concrete chunks (15-40 cm, at concrete's density) where a bay
+        breaks, falling onto the floors and the ground. The dust relaxes to
+        still air, rising slowly, torn by curl-noise eddies, and settles out
+        over 10-18 s; at most 600 puffs and 400 chunks. Editable `dust` and
+        `debris` scales; RNG state checkpointed.
+      - Imploded: the roof ends about 10 m up (it was 11 m), the pile in 4
+        pieces, about 190 more members torn (mostly crushed) on top of the 192
+        the charges cut,
+        half the bays broken. Toppled: the building comes apart as it lands
+        and ends flat, its roof under 2 m (it was 5 m).
+      - Speed: 0.5 ms a step after the charges (0.06 before) on a loaded
+        machine: floors 0.2, dust 0.2. That is about real time at the 0.5 ms
+        step.
+      - Tested: a member tears past its crush strain only with failure on,
+        and never without one; surface self-exclusion; imploded, more than
+        50 members crushed, more than one piece, some bays broken, dust and
+        debris within their caps, no debris through the ground, the roof
+        above 8 m; bit-identical on one thread and the pool, dust and debris
+        included. Scene: puffs and debris drawn, live ids, a broken bay's
+        slab gone.
+- [ ] Gaps: the pile still holds together through the floors' beams (4
+      pieces), since a truss has no bending to break a beam; the debris
+      doesn't hit the frame's nodes or members; the dust ignores the
+      building (it drifts through the standing frame).
 
 ## Earthquake (`earthquake`, §5.1/§6/§9.6, 2026-12-03)
 - [x] **`BracedFrame`**: the demolition scene's building pulled out so both

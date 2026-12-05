@@ -5,6 +5,7 @@ import particlesim.core.ParticleStore
 import particlesim.core.ScalarExpr
 import particlesim.core.Vector3
 import particlesim.physics.Truss
+import particlesim.surface.Triangle
 
 /**
  * A steel-framed office block as a pin-jointed [Truss] (axial members only), built into [store]
@@ -17,7 +18,10 @@ import particlesim.physics.Truss
  * floor's weight - slab, finishes, fit-out: [FLOOR_LOAD] per square metre - is lumped at its
  * nodes by tributary area. Every member yields at [YIELD_STRESS], buckles at its Rankine stress
  * (taking it as a round tube of its area), and tears past [RUPTURE_STRAIN] once the truss's
- * failure is on.
+ * failure is on - and, given a [crushStrain], tears when it has folded that far too.
+ *
+ * Each floor is its [bays]: a bay of slab holds together while its four beams do, and breaks
+ * once any of them has torn ([isIntact]) - the slab spans between the beams.
  *
  * The level-0 nodes ([baseNodes], group [BASE_GROUP]) are the column bases, for the owner to pin
  * or drive; the rest are [frameNodes] ([FRAME_GROUP]); both are in [BUILDING_GROUP]. Each node
@@ -30,6 +34,7 @@ class BracedFrame(
     nodeRadius: Double = NODE_RADIUS,
     stiffnessDamping: Double = STIFFNESS_DAMPING,
     wallBraceArea: (storey: Int) -> Double = { WALL_BRACE_AREA },
+    private val crushStrain: Double? = null,
 ) {
     /** What each member is, for drawing. */
     enum class Part { COLUMN, BEAM, FLOOR_BRACE, WALL_BRACE }
@@ -65,14 +70,18 @@ class BracedFrame(
     private val partList = ArrayList<Part>()
     /** Each member's storey (1 = the ground storey; floor members belong to the storey below them). */
     private val storeyList = ArrayList<Int>()
+    /** Each member's index by its two ends (either order). */
+    private val memberIndex = HashMap<Pair<Int, Int>, Int>()
 
     private fun member(a: Int, b: Int, area: Double, part: Part, storey: Int) {
+        memberIndex[a to b] = memberList.size; memberIndex[b to a] = memberList.size
         val length = (store.position(b) - store.position(a)).length()
         memberList += Truss.Member(
             a, b, area, STEEL_YOUNGS_MODULUS,
             yieldStress = YIELD_STRESS,
             bucklingStress = Truss.rankineBucklingStress(YIELD_STRESS, STEEL_YOUNGS_MODULUS, length, Truss.tubeRadiusOfGyration(area)),
             ruptureStrain = RUPTURE_STRAIN,
+            crushStrain = crushStrain,
         )
         partList += part
         storeyList += storey
@@ -106,6 +115,26 @@ class BracedFrame(
     val members: List<Truss.Member> = memberList
     val parts: List<Part> = partList
     val storeys: List<Int> = storeyList
+
+    /** One bay of one floor: its corners `a` `b` `c` `d` around it, split into two triangles along
+     * its diagonal brace, and the beams it spans between. */
+    class Bay(val level: Int, val ix: Int, val iz: Int, val corners: List<Int>, val triangles: List<Triangle>, val members: List<Int>)
+
+    val bays: List<Bay> = (1..STOREYS).flatMap { level ->
+        (0 until BAYS_X).flatMap { ix ->
+            (0 until BAYS_Z).map { iz ->
+                val a = node[ix][iz][level]; val b = node[ix + 1][iz][level]
+                val c = node[ix + 1][iz + 1][level]; val d = node[ix][iz + 1][level]
+                // The diagonal brace runs a-c on even bays and b-d on odd ones (see above).
+                val triangles = if ((ix + iz) % 2 == 0) listOf(Triangle(a, b, c), Triangle(a, c, d)) else listOf(Triangle(a, b, d), Triangle(b, c, d))
+                val edges = listOf(a to b, b to c, c to d, d to a).map { memberIndex.getValue(it) }
+                Bay(level, ix, iz, listOf(a, b, c, d), triangles, edges)
+            }
+        }
+    }
+
+    /** Whether [bay]'s slab still holds together: none of its beams torn. */
+    fun isIntact(bay: Bay): Boolean = bay.members.none { truss.isTorn(it) }
 
     /** The mean height of the roof's nodes. */
     fun roofHeight(): Double = roofNodes.sumOf { store.position(it).y } / roofNodes.size

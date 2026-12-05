@@ -40,7 +40,9 @@ import kotlin.math.sqrt
  *   its strength falls away - to [BUCKLED_RESIDUAL] of it once it has shortened [SOFTENING_STRAIN]
  *   past buckling - which is what lets one buckled member pass its load on and bring others down;
  * - one stretched past its [Member.ruptureStrain], or pulled harder than its
- *   [Member.breakingForce] (wire rope), tears and carries nothing from then on.
+ *   [Member.breakingForce] (wire rope), tears and carries nothing from then on;
+ * - one buckled and folded until it has shortened past its [Member.crushStrain] tears too: crushed,
+ *   its end connections sheared off.
  * What has yielded, buckled or torn stays so if [failure] is turned off; only new failure stops.
  * [axialForce] and [stress] report what a member really carries, failure included.
  *
@@ -80,6 +82,7 @@ class Truss(
         val ruptureStrain: Double? = null,
         val breakingForce: Double? = null,
         val compressionOnly: Boolean = false,
+        val crushStrain: Double? = null,
     ) {
         init {
             require(a != b) { "a member needs two different ends" }
@@ -110,6 +113,7 @@ class Truss(
     private val bucklingForce = DoubleArray(members.size) { members[it].bucklingStress?.let { s -> s * members[it].area } ?: Double.POSITIVE_INFINITY }
     private val ruptureStrain = DoubleArray(members.size) { members[it].ruptureStrain ?: Double.POSITIVE_INFINITY }
     private val breakingForce = DoubleArray(members.size) { members[it].breakingForce ?: Double.POSITIVE_INFINITY }
+    private val crushStrain = DoubleArray(members.size) { members[it].crushStrain ?: Double.POSITIVE_INFINITY }
     private val torn = BooleanArray(members.size)
 
     /** Each reeving's members' slots, falls, one fall's `EA`, and unstretched length. */
@@ -314,7 +318,7 @@ class Truss(
                 if (tension > yieldForce[i]) { plasticRest[i] = length - yieldForce[i] / k; tension = yieldForce[i] }
                 val cap = compressionCapacity(i)
                 if (tension < -cap) { plasticRest[i] = length + cap / k; tension = -cap }
-                if (length - rest[i] > ruptureStrain[i] * rest[i] || tension > breakingForce[i]) {
+                if (length - rest[i] > ruptureStrain[i] * rest[i] || tension > breakingForce[i] || rest[i] - length > crushStrain[i] * rest[i]) {
                     torn[i] = true; hasTorn = true
                     i += chunkCount
                     continue

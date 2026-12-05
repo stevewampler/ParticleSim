@@ -31,7 +31,6 @@ class EarthquakeScene : DemoScene {
         val groundBox = FixedBox(quake.store, Vector3(-40.0, -0.4, -40.0), Vector3(64.0, 0.0, 58.0), "ground")
         val groundRest = groundBox.ids.map { quake.store.position(it) }
         val groundMesh = craneMesh(groundBox.surface, BracedFrameDrawing.GROUND_COLOR, 1.0)
-        val slabs = BracedFrameDrawing.slabs(quake.frame)
         val members = BracedFrameDrawing.members(quake.frame)
         val styles = BracedFrameDrawing.styles(quake.frame)
         val ids = quake.store.liveIds()
@@ -102,7 +101,7 @@ class EarthquakeScene : DemoScene {
                 "stress" -> ColorLegend("member stress", "MPa", -FULL_SCALE_STRESS / 1e6, FULL_SCALE_STRESS / 1e6, ColorRamp.SIGNED_STOPS)
                 else -> null
             },
-            meshes = built.slabs + built.groundMesh,
+            meshes = BracedFrameDrawing.slabs(built.quake.frame) + built.groundMesh,
             visibleIds = emptySet(),
             lights = BracedFrameDrawing.LIGHTS,
             skyColor = BracedFrameDrawing.SKY,

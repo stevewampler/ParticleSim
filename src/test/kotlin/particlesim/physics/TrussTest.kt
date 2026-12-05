@@ -289,6 +289,29 @@ class TrussTest {
     }
 
     @Test
+    fun `with failure on, a member crushed past its crush strain tears, and one without a crush strain never does`() {
+        val (store, b, truss) = oneMember { a, b -> Truss.Member(a, b, 1e-4, steel, bucklingStress = 100e6, crushStrain = 0.2) }
+        truss.failure = true
+        store.setPosition(b, Vector3(1.7, 0.0, 0.0)) // 15% shorter: buckled, folding
+        forcesOf(truss, store)
+        assertTrue(truss.hasBuckled(0) && !truss.isTorn(0), "15%: buckled, not crushed")
+        store.setPosition(b, Vector3(1.5, 0.0, 0.0)) // 25%
+        assertEquals(Vector3.ZERO, forcesOf(truss, store).getValue(b))
+        assertTrue(truss.isTorn(0) && truss.hasTorn, "crushed")
+
+        val (plainStore, plainB, plain) = oneMember { a, b -> Truss.Member(a, b, 1e-4, steel, bucklingStress = 100e6) }
+        plain.failure = true
+        plainStore.setPosition(plainB, Vector3(0.5, 0.0, 0.0)) // 75% shorter
+        forcesOf(plain, plainStore)
+        assertTrue(!plain.isTorn(0), "no crush strain: it folds on")
+
+        val (offStore, offB, off) = oneMember { a, b -> Truss.Member(a, b, 1e-4, steel, bucklingStress = 100e6, crushStrain = 0.2) }
+        offStore.setPosition(offB, Vector3(1.0, 0.0, 0.0))
+        forcesOf(off, offStore)
+        assertTrue(!off.isTorn(0), "failure off: elastic")
+    }
+
+    @Test
     fun `with failure off, members stay elastic however far they're pushed`() {
         val (store, b, truss) = oneMember { a, b -> Truss.Member(a, b, 1e-4, steel, yieldStress = 300e6, bucklingStress = 100e6, ruptureStrain = 0.1) }
         store.setPosition(b, Vector3(3.0, 0.0, 0.0))

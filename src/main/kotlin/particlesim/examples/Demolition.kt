@@ -5,15 +5,31 @@ import particlesim.collision.ParticleColliderRule
 import particlesim.collision.ParticleCollisionRule
 import particlesim.collision.ParticleCollisionSystem
 import particlesim.collision.PlaneCollider
+import particlesim.collision.SurfaceCollisionRule
+import particlesim.collision.SurfaceCollisionSystem
 import particlesim.core.Groups
 import particlesim.core.ParticleStore
+import particlesim.core.ScalarExpr
 import particlesim.core.Vector3
 import particlesim.core.VectorExpr
+import particlesim.lifecycle.CountingRandom
+import particlesim.lifecycle.CustomEmitter
+import particlesim.lifecycle.DestructionSystem
+import particlesim.lifecycle.Emitter
 import particlesim.physics.Constraint
+import particlesim.physics.CurlNoiseTurbulence
+import particlesim.physics.Drag
+import particlesim.physics.FieldValue
 import particlesim.physics.FixedPosition
 import particlesim.physics.Force
 import particlesim.physics.Integrator
 import particlesim.physics.Truss
+import particlesim.physics.UniformGravity
+import particlesim.surface.Surface
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.random.Random
 
 /**
  * A steel-framed office block brought down by explosive charges (§5.1, §5.4).
@@ -34,14 +50,23 @@ import particlesim.physics.Truss
  *   building leans onto that side, pivots on the columns left standing, and falls over.
  *
  * Once it's moving, its nodes collide with the ground and with each other ([NODE_RADIUS]),
- * which is what stops one floor falling straight through the next. A buckled member keeps a
- * third of its strength ([Truss.BUCKLED_RESIDUAL]); members don't tear in compression, so the
- * pile stays one tangled frame rather than scattering.
+ * and with the floors: each intact bay of slab ([BracedFrame.bays]) is a collision surface for
+ * the nodes not holding it up, so a node can't fall through the middle of a bay below. A buckled
+ * member keeps a third of its strength ([Truss.BUCKLED_RESIDUAL]) and tears once it has folded
+ * [CRUSH_STRAIN] shorter, so the crushed storeys come apart and the pile breaks into pieces. A
+ * bay whose beams or diagonal have torn breaks: it stops colliding, stops being drawn, and drops
+ * concrete debris.
+ *
+ * Dust and debris come from [rubble], with its own random sub-stream (§11, §14.4): a cloud of
+ * dust from each charge, a puff where each member tears, more where a bay of slab breaks or a
+ * node hits the ground hard; chunks of concrete where a slab breaks, falling onto the floors
+ * below and the ground. The dust drifts in still air, rising slowly, torn about by eddies
+ * ([dustEddies]), and settles out over [DUST_MIN_LIFE]-[DUST_MAX_LIFE] s.
  */
 class Demolition(
     val pattern: Pattern = Pattern.IMPLODE,
     val chargedStoreys: List<Int> = CHARGED_STOREYS,
-    nodeRadius: Double = NODE_RADIUS,
+    private val nodeRadius: Double = NODE_RADIUS,
     val wallDelay: Double = DELAY,
     private val integrator: Integrator = Integrator(),
 ) {
@@ -49,7 +74,7 @@ class Demolition(
 
     val store = ParticleStore()
     val groups = Groups()
-    val frame = BracedFrame(store, groups, nodeRadius)
+    val frame = BracedFrame(store, groups, nodeRadius, crushStrain = CRUSH_STRAIN)
     val truss: Truss get() = frame.truss
     val members: List<Truss.Member> get() = frame.members
     val parts: List<BracedFrame.Part> get() = frame.parts
@@ -59,13 +84,35 @@ class Demolition(
     fun node(ix: Int, iz: Int, level: Int): Int = frame.node(ix, iz, level)
 
     val gravity = RampedGravity(listOf(FRAME_GROUP), groups, GRAVITY_RAMP)
-    val forces: List<Force> = listOf(frame.truss, gravity)
+    val debrisGravity = UniformGravity(DEBRIS_GROUP, Vector3(0.0, -STANDARD_GRAVITY, 0.0), name = "debris gravity")
+    val dustAir = Drag(DUST_GROUP, coefficient = DUST_DRAG, name = "still air", air = Vector3(0.0, DUST_RISE_SPEED, 0.0))
+    val dustEddies = CurlNoiseTurbulence(DUST_GROUP, DUST_TURBULENCE, DUST_EDDY_SIZE, DUST_EDDY_TIME, DUST_DRAG, name = "dust eddies")
+    val forces: List<Force> = listOf(frame.truss, gravity, debrisGravity, dustAir, dustEddies)
     val constraints: List<Constraint> = listOf(FixedPosition.atCurrentPositions(BASE_GROUP, store, groups, name = "column bases"))
 
     val ground = PlaneCollider(VectorExpr.of(Vector3.ZERO), Vector3(0.0, 1.0, 0.0), name = "ground")
     private val groundCollisions = CollisionSystem(listOf(
         ParticleColliderRule(FRAME_GROUP, ground, restitution = 0.0, staticFriction = 0.6, kineticFriction = 0.5),
+        ParticleColliderRule(DEBRIS_GROUP, ground, restitution = 0.2, staticFriction = 0.6, kineticFriction = 0.5),
+        ParticleColliderRule(DUST_GROUP, ground, restitution = 0.0),
     ))
+    private val destruction = DestructionSystem()
+
+    /** The floors' collision surface, rebuilt whenever a bay breaks. */
+    private var floorCollisions = floors()
+    private var intactBays = frame.bays.size
+
+    private fun floors(): SurfaceCollisionSystem {
+        val surface = Surface(frame.bays.filter { frame.isIntact(it) }.flatMap { it.triangles }, name = "floors")
+        return SurfaceCollisionSystem(listOf(
+            SurfaceCollisionRule(FRAME_GROUP, surface, restitution = 0.0, staticFriction = 0.5, kineticFriction = 0.4, skipOwnTriangles = true),
+            SurfaceCollisionRule(DEBRIS_GROUP, surface, restitution = 0.2, staticFriction = 0.6, kineticFriction = 0.5),
+        ))
+    }
+
+    val rubble = Rubble(SEED)
+    private val wasTorn = BooleanArray(frame.members.size)
+    private val bayBroken = BooleanArray(frame.bays.size)
     private val nodeCollisions = ParticleCollisionSystem(listOf(
         ParticleCollisionRule(groupA = BUILDING_GROUP, restitution = 0.0, staticFriction = 0.5, kineticFriction = 0.4),
     ))
@@ -104,15 +151,165 @@ class Demolition(
     val fired: Boolean get() = nextCharge > 0
 
     fun step(t: Double, dt: Double = DT) {
+        val charged = ArrayList<Int>()
         while (nextCharge < charges.size && t >= charges[nextCharge].first) {
-            charges[nextCharge].second.forEach { truss.cut(it) }
+            charges[nextCharge].second.forEach { truss.cut(it); charged += it }
             truss.failure = true
             nextCharge++
         }
         integrator.step(store, groups, forces, constraints, t, dt)
-        if (fired) {
-            groundCollisions.resolve(store, groups, t, dt)
-            nodeCollisions.resolve(store, groups, constraints)
+        if (!fired) return
+        val now = t + dt
+        // The nodes about to hit the ground hard, before the ground stops them.
+        val impacts = frameNodes.filter { store.position(it).y < nodeRadius && store.velocity(it).y < -IMPACT_SPEED }
+        groundCollisions.resolve(store, groups, now, dt)
+        nodeCollisions.resolve(store, groups, constraints)
+        floorCollisions.resolve(store, groups, now, dt)
+        destruction.resolve(store, groups, forces, now, dt)
+        // What tore and broke this step, in member and bay order (the truss tears members on its
+        // chunk threads; reading the flags after the step keeps the spawning in one fixed order).
+        val torn = ArrayList<Int>()
+        for (m in wasTorn.indices) if (!wasTorn[m] && truss.isTorn(m)) { wasTorn[m] = true; torn += m }
+        val broken = ArrayList<BracedFrame.Bay>()
+        for ((i, bay) in frame.bays.withIndex()) if (!bayBroken[i] && !frame.isIntact(bay)) { bayBroken[i] = true; broken += bay }
+        if (broken.isNotEmpty()) {
+            intactBays -= broken.size
+            floorCollisions = floors()
+        }
+        rubble.spawn(torn, charged.toSet(), broken, impacts, now)
+    }
+
+    /** How many bays of slab are still whole. */
+    val baysIntact: Int get() = intactBays
+
+    fun dust(): List<Int> = groups.membersOf(DUST_GROUP).toList()
+    fun debris(): List<Int> = groups.membersOf(DEBRIS_GROUP).toList()
+
+    /** Groups of nodes still joined to each other by members that haven't torn - one for a
+     * frame in one piece. */
+    fun pieces(): Int {
+        val parent = HashMap<Int, Int>()
+        fun find(x: Int): Int { var r = x; while (parent[r] != r) r = parent.getValue(r); return r }
+        for (id in frameNodes + baseNodes) parent[id] = id
+        for ((m, member) in members.withIndex()) if (!truss.isTorn(m)) {
+            val ra = find(member.a); val rb = find(member.b)
+            if (ra != rb) parent[ra] = rb
+        }
+        // Pieces holding at least one frame node (the bases alone are no piece of the building).
+        return frameNodes.map { find(it) }.toSet().size
+    }
+
+    /**
+     * The dust and debris (§14.1's custom emitter): spawns only from what it's told tore, broke
+     * and hit the ground, with its own random sub-stream, so the same collapse gives the same
+     * dust. Editable: `dust` and `debris`, scaling how much of each.
+     */
+    inner class Rubble(seed: Long) : CustomEmitter {
+        override val name = "rubble"
+        private val streamSeed = Emitter.mixSeed(seed, name)
+        private var random = CountingRandom(Random(streamSeed))
+        var dustScale = 1.0
+            private set
+        var debrisScale = 1.0
+            private set
+
+        /** [count] scaled, the fraction rounded up or down at random. */
+        private fun scaled(count: Int, scale: Double): Int {
+            val x = count * scale
+            val whole = x.toInt()
+            return whole + if (random.nextDouble() < x - whole) 1 else 0
+        }
+
+        private fun puff(at: Vector3, velocity: Vector3, now: Double): Int? {
+            if (groups.membersOf(DUST_GROUP).size >= MAX_DUST) return null
+            val id = store.create(
+                position = Vector3(at.x, maxOf(at.y, 0.5), at.z), velocity = velocity,
+                mass = ScalarExpr.of(DUST_MASS), radius = ScalarExpr.of(0.5),
+                spawnTime = now, lifetime = ScalarExpr.of(random.nextDouble(DUST_MIN_LIFE, DUST_MAX_LIFE)),
+            )
+            groups.add(DUST_GROUP, id)
+            return id
+        }
+
+        private fun scatter(speed: Double): Vector3 {
+            val a = random.nextDouble(0.0, 2 * PI)
+            val s = random.nextDouble(0.0, speed)
+            return Vector3(s * cos(a), random.nextDouble(-0.3, 1.0) * speed, s * sin(a))
+        }
+
+        fun spawn(torn: List<Int>, charged: Set<Int>, broken: List<BracedFrame.Bay>, impacts: List<Int>, now: Double): List<Int> {
+            val ids = ArrayList<Int>()
+            val centre = Vector3(BracedFrame.BAYS_X * BracedFrame.BAY / 2, 0.0, BracedFrame.BAYS_Z * BracedFrame.BAY / 2)
+            for (m in torn) {
+                val pa = store.position(members[m].a); val pb = store.position(members[m].b)
+                val va = store.velocity(members[m].a); val vb = store.velocity(members[m].b)
+                val blast = m in charged
+                repeat(scaled(if (blast) BLAST_DUST else DUST_PER_TEAR, dustScale)) {
+                    val f = random.nextDouble()
+                    val at = pa + (pb - pa) * f
+                    val out = if (blast) {
+                        val away = Vector3(at.x - centre.x, 0.0, at.z - centre.z)
+                        val len = away.length()
+                        (if (len > 1e-9) away * (1.0 / len) else Vector3(1.0, 0.0, 0.0)) * random.nextDouble(BLAST_SPEED / 2, BLAST_SPEED)
+                    } else Vector3.ZERO
+                    puff(at, (va + (vb - va) * f) * 0.5 + out + scatter(1.5), now)?.let { ids += it }
+                }
+            }
+            for (bay in broken) {
+                val p = bay.corners.map { store.position(it) }
+                val v = bay.corners.map { store.velocity(it) }
+                fun bilinear(list: List<Vector3>, u: Double, w: Double) =
+                    list[0] * ((1 - u) * (1 - w)) + list[1] * (u * (1 - w)) + list[2] * (u * w) + list[3] * ((1 - u) * w)
+                repeat(scaled(DEBRIS_PER_BAY, debrisScale)) {
+                    if (groups.membersOf(DEBRIS_GROUP).size >= MAX_DEBRIS) return@repeat
+                    val u = random.nextDouble(); val w = random.nextDouble()
+                    val r = random.nextDouble(DEBRIS_MIN_RADIUS, DEBRIS_MAX_RADIUS)
+                    val id = store.create(
+                        position = bilinear(p, u, w) + Vector3(0.0, r, 0.0), velocity = bilinear(v, u, w) + scatter(1.5),
+                        mass = ScalarExpr.of(CONCRETE_DENSITY * 4.0 / 3.0 * PI * r * r * r), radius = ScalarExpr.of(r),
+                        spawnTime = now,
+                    )
+                    groups.add(DEBRIS_GROUP, id)
+                    ids += id
+                }
+                repeat(scaled(DUST_PER_BAY, dustScale)) {
+                    val u = random.nextDouble(); val w = random.nextDouble()
+                    puff(bilinear(p, u, w), bilinear(v, u, w) * 0.5 + scatter(2.0), now)?.let { ids += it }
+                }
+            }
+            for (node in impacts) {
+                val p = store.position(node)
+                repeat(scaled(DUST_PER_IMPACT, dustScale)) {
+                    val a = random.nextDouble(0.0, 2 * PI)
+                    val s = random.nextDouble(ROLL_SPEED / 2, ROLL_SPEED)
+                    puff(p, Vector3(s * cos(a), random.nextDouble(0.0, 1.0), s * sin(a)), now)?.let { ids += it }
+                }
+            }
+            return ids
+        }
+
+        override fun editableFields(): Map<String, FieldValue> = linkedMapOf(
+            "dust" to FieldValue.Scalar(dustScale),
+            "debris" to FieldValue.Scalar(debrisScale),
+        )
+
+        override fun setField(field: String, value: FieldValue): Boolean {
+            if (value !is FieldValue.Scalar) return false
+            val v = value.value.coerceIn(0.0, 10.0)
+            when (field) {
+                "dust" -> dustScale = v
+                "debris" -> debrisScale = v
+                else -> return false
+            }
+            return true
+        }
+
+        override fun captureState(): Map<String, Any?> = mapOf("draws" to random.drawCount, "dust" to dustScale, "debris" to debrisScale)
+
+        override fun restoreState(state: Map<String, Any?>) {
+            random = CountingRandom.restore(streamSeed, (state["draws"] as Number).toLong())
+            dustScale = (state["dust"] as Number).toDouble()
+            debrisScale = (state["debris"] as Number).toDouble()
         }
     }
 
@@ -134,6 +331,39 @@ class Demolition(
         const val STOREY_DELAY = 0.15
         val CHARGED_STOREYS = listOf(1, 3, 5, 7)
         const val NODE_RADIUS = BracedFrame.NODE_RADIUS
+
+        /** A buckled member folded this much shorter tears - its end connections shear off. */
+        const val CRUSH_STRAIN = 0.2
+        const val SEED = 1L
+
+        const val DUST_GROUP = "dust"
+        const val DEBRIS_GROUP = "debris"
+        /** Dust: a puff relaxing to still air over a second ([DUST_DRAG] / [DUST_MASS]), rising
+         * slowly, settling out after its life. */
+        const val DUST_MASS = 0.01
+        const val DUST_DRAG = 0.01
+        const val DUST_RISE_SPEED = 0.4
+        const val DUST_TURBULENCE = 1.0
+        const val DUST_EDDY_SIZE = 6.0
+        const val DUST_EDDY_TIME = 3.0
+        const val DUST_MIN_LIFE = 10.0
+        const val DUST_MAX_LIFE = 18.0
+        const val MAX_DUST = 600
+        /** Puffs from each member a charge cuts, thrown outward at up to [BLAST_SPEED] m/s. */
+        const val BLAST_DUST = 3
+        const val BLAST_SPEED = 10.0
+        const val DUST_PER_TEAR = 1
+        const val DUST_PER_BAY = 3
+        /** A node hitting the ground faster than [IMPACT_SPEED] m/s throws dust rolling outward. */
+        const val DUST_PER_IMPACT = 2
+        const val IMPACT_SPEED = 4.0
+        const val ROLL_SPEED = 6.0
+        /** Concrete chunks where a bay of slab breaks. */
+        const val DEBRIS_PER_BAY = 6
+        const val DEBRIS_MIN_RADIUS = 0.15
+        const val DEBRIS_MAX_RADIUS = 0.4
+        const val CONCRETE_DENSITY = 2400.0
+        const val MAX_DEBRIS = 400
 
         const val BUILDING_GROUP = BracedFrame.BUILDING_GROUP
         const val FRAME_GROUP = BracedFrame.FRAME_GROUP

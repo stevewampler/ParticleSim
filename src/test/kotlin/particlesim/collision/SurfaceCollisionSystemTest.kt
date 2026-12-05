@@ -246,4 +246,36 @@ class SurfaceCollisionSystemTest {
         assertTrue((before - after).length() < 1e-9, "expected $before but was $after")
         assertTrue(store.velocity(ballId).x != 0.5, "friction should have changed the ball's tangential velocity")
     }
+
+    @Test
+    fun `with skipOwnTriangles a surface's own vertex ignores the triangles it's a corner of but still hits the others`() {
+        // Two triangles side by side, sharing nothing with a third vertex that sags onto the
+        // second: it touches its own triangle (always, at no distance) and the other one.
+        val store = ParticleStore()
+        val groups = Groups()
+        fun node(x: Double, y: Double, z: Double) = store.create(position = Vector3(x, y, z), mass = ScalarExpr.of(1.0), radius = ScalarExpr.of(0.2)).also { groups.add("floor", it) }
+        val a = node(0.0, 0.0, 0.0); val b = node(1.0, 0.0, 0.0); val c = node(0.0, 0.0, 1.0)
+        val d = node(3.0, -0.1, 0.0); val e = node(5.0, -0.1, 0.0); val f = node(3.0, -0.1, 2.0)
+        val sag = node(3.5, 0.0, 0.5)
+        val own = Triangle(a, b, c)
+        val mine = Triangle(a, b, sag)
+        val other = Triangle(d, e, f)
+        store.setVelocity(sag, Vector3(0.0, -1.0, 0.0))
+        val surface = Surface(listOf(own, mine, other))
+        SurfaceCollisionSystem(listOf(SurfaceCollisionRule("floor", surface, restitution = 0.0, skipOwnTriangles = true)))
+            .resolve(store, groups, t = 0.0, dt = 1e-3)
+        assertTrue(store.velocity(sag).y > -1.0, "caught by the other triangle: ${store.velocity(sag)}")
+        assertEquals(Vector3.ZERO, store.velocity(a), "nothing pushed apart along its own triangles")
+        assertEquals(Vector3.ZERO, store.velocity(c))
+
+        // Without it, every vertex is in contact with its own triangle at no distance.
+        val store2 = ParticleStore()
+        val groups2 = Groups()
+        val p = store2.create(position = Vector3.ZERO, mass = ScalarExpr.of(1.0), radius = ScalarExpr.of(0.2)).also { groups2.add("floor", it) }
+        val q = store2.create(position = Vector3(1.0, 0.0, 0.0), mass = ScalarExpr.of(1.0), radius = ScalarExpr.of(0.2)).also { groups2.add("floor", it) }
+        val r = store2.create(position = Vector3(0.0, 0.0, 1.0), mass = ScalarExpr.of(1.0), radius = ScalarExpr.of(0.2)).also { groups2.add("floor", it) }
+        SurfaceCollisionSystem(listOf(SurfaceCollisionRule("floor", Surface(listOf(Triangle(p, q, r))), restitution = 0.0)))
+            .resolve(store2, groups2, t = 0.0, dt = 1e-3)
+        assertTrue(store2.position(p) != Vector3.ZERO, "its own triangle pushes it: ${store2.position(p)}")
+    }
 }

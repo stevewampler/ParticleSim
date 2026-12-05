@@ -34,6 +34,10 @@ data class SurfaceCollisionRule(
      * than a hard stop. Both default to `0.0` (frictionless). */
     val staticFriction: Double = 0.0,
     val kineticFriction: Double = 0.0,
+    /** Whether a particle that is itself a vertex of the surface skips the triangles it's a
+     * corner of - a floor's own nodes colliding with the rest of the floor but not with the
+     * bays they hold up (they'd always be touching those, at no distance at all). */
+    val skipOwnTriangles: Boolean = false,
 )
 
 /**
@@ -59,13 +63,87 @@ class SurfaceCollisionSystem(
     private val restPenetration: Double = 0.005,
 ) {
     fun resolve(store: ParticleStore, groups: Groups, t: Double, dt: Double) {
+        // One grid a surface, shared by every rule against it, padded for the largest particle
+        // any of them brings.
+        val grids = java.util.IdentityHashMap<Surface, TriangleGrid>()
+        for (rule in rules) {
+            val surface = rule.surface
+            if (surface.triangles.size < GRID_MIN_TRIANGLES || grids.containsKey(surface)) continue
+            var maxRadius = 0.0
+            for (other in rules) if (other.surface === surface && groups.isEnabled(other.group)) {
+                for (id in groups.membersOf(other.group)) maxRadius = maxOf(maxRadius, store.radius(id) ?: 0.0)
+            }
+            grids[surface] = TriangleGrid(store, surface.triangles, maxRadius)
+        }
         for (rule in rules) {
             if (!groups.isEnabled(rule.group)) continue
-            for (id in groups.membersOf(rule.group)) {
+            val members = groups.membersOf(rule.group)
+            val triangles = rule.surface.triangles
+            val grid = grids[rule.surface]
+            for (id in members) {
                 val radius = store.radius(id) ?: continue
-                val contact = deepestContact(store, rule.surface, store.position(id), radius) ?: continue
+                val position = store.position(id)
+                val contact = (if (grid != null) grid.deepestContact(store, id, position, radius, rule.skipOwnTriangles)
+                else deepestContact(store, triangles, id, position, radius, rule.skipOwnTriangles)) ?: continue
                 respond(store, id, contact, rule)
             }
+        }
+    }
+
+    /**
+     * A broad phase for a surface of many triangles: a uniform grid, its cells a third of the
+     * largest triangle's bounding box across, each triangle listed in every cell its box overlaps -
+     * padded by twice the largest particle radius (one for the particle, one for the vertices a
+     * contact earlier in the same pass may have nudged). A particle then looks only at its own
+     * cell's triangles, listed in triangle order, so the deepest contact (and which of two equal
+     * ones wins) is exactly what looking at them all would give.
+     */
+    private inner class TriangleGrid(store: ParticleStore, private val triangles: List<particlesim.surface.Triangle>, maxRadius: Double) {
+        private val cells = HashMap<Long, IntArray>()
+        private val size: Double
+        /** Each triangle's three vertex slots, looked up once. */
+        private val slots = IntArray(triangles.size * 3).also { s ->
+            for ((i, tri) in triangles.withIndex()) { s[i * 3] = store.slotOf(tri.a); s[i * 3 + 1] = store.slotOf(tri.b); s[i * 3 + 2] = store.slotOf(tri.c) }
+        }
+
+        init {
+            val n = triangles.size
+            val box = DoubleArray(n * 6)
+            var largest = 0.0
+            val pad = 2 * maxRadius
+            for ((i, tri) in triangles.withIndex()) {
+                val a = store.position(tri.a); val b = store.position(tri.b); val c = store.position(tri.c)
+                box[i * 6] = minOf(a.x, b.x, c.x) - pad; box[i * 6 + 1] = maxOf(a.x, b.x, c.x) + pad
+                box[i * 6 + 2] = minOf(a.y, b.y, c.y) - pad; box[i * 6 + 3] = maxOf(a.y, b.y, c.y) + pad
+                box[i * 6 + 4] = minOf(a.z, b.z, c.z) - pad; box[i * 6 + 5] = maxOf(a.z, b.z, c.z) + pad
+                largest = maxOf(largest, box[i * 6 + 1] - box[i * 6], box[i * 6 + 3] - box[i * 6 + 2], box[i * 6 + 5] - box[i * 6 + 4])
+            }
+            size = maxOf(largest / CELLS_ACROSS_LARGEST, 2 * pad, 1e-6)
+            val lists = HashMap<Long, MutableList<Int>>()
+            for (i in 0 until n) {
+                for (cx in cell(box[i * 6])..cell(box[i * 6 + 1]))
+                    for (cy in cell(box[i * 6 + 2])..cell(box[i * 6 + 3]))
+                        for (cz in cell(box[i * 6 + 4])..cell(box[i * 6 + 5]))
+                            lists.getOrPut(key(cx, cy, cz)) { ArrayList() }.add(i)
+            }
+            for ((k, list) in lists) cells[k] = list.toIntArray()
+        }
+
+        private fun cell(x: Double): Int = kotlin.math.floor(x / size).toInt()
+        private fun key(x: Int, y: Int, z: Int): Long =
+            ((x.toLong() and 0x1FFFFF) shl 42) or ((y.toLong() and 0x1FFFFF) shl 21) or (z.toLong() and 0x1FFFFF)
+
+        /** The deepest contact among the triangles in [p]'s cell, in triangle order. */
+        fun deepestContact(store: ParticleStore, id: Int, p: Vector3, radius: Double, skipOwn: Boolean): TriangleContact? {
+            val near = cells[key(cell(p.x), cell(p.y), cell(p.z))] ?: return null
+            var best: TriangleContact? = null
+            for (i in near) {
+                val triangle = triangles[i]
+                if (skipOwn && (triangle.a == id || triangle.b == id || triangle.c == id)) continue
+                if (outsideSlots(store, slots[i * 3], slots[i * 3 + 1], slots[i * 3 + 2], p, radius)) continue
+                best = closer(store, triangle, p, radius, best)
+            }
+            return best
         }
     }
 
@@ -76,22 +154,40 @@ class SurfaceCollisionSystem(
         val u: Double, val v: Double, val w: Double,
     )
 
-    private fun deepestContact(store: ParticleStore, surface: Surface, particlePos: Vector3, radius: Double): TriangleContact? {
+    private fun deepestContact(store: ParticleStore, triangles: List<particlesim.surface.Triangle>, id: Int, particlePos: Vector3, radius: Double, skipOwn: Boolean): TriangleContact? {
         var best: TriangleContact? = null
-        for (triangle in surface.triangles) {
-            val closest = triangle.closestPoint(store, particlePos)
-            val delta = particlePos - closest.point
-            val dist = delta.length()
-            val penetration = radius - dist
-            if (penetration <= 0.0) continue
-            // Degenerate only when the particle center sits exactly on the surface point; an
-            // arbitrary normal here is no worse than SphereCollider's own coincident-centers case.
-            val normal = if (dist > 1e-12) delta * (1.0 / dist) else Vector3(0.0, 1.0, 0.0)
-            if (best == null || penetration > best.penetration) {
-                best = TriangleContact(normal, penetration, triangle.a, triangle.b, triangle.c, closest.u, closest.v, closest.w)
-            }
+        for (triangle in triangles) {
+            if (skipOwn && (triangle.a == id || triangle.b == id || triangle.c == id)) continue
+            if (outsideSlots(store, store.slotOf(triangle.a), store.slotOf(triangle.b), store.slotOf(triangle.c), particlePos, radius)) continue
+            best = closer(store, triangle, particlePos, radius, best)
         }
         return best
+    }
+
+    /** [best], or [triangle]'s contact with the particle if it has one and it's deeper. */
+    private fun closer(store: ParticleStore, triangle: particlesim.surface.Triangle, particlePos: Vector3, radius: Double, best: TriangleContact?): TriangleContact? {
+        val closest = triangle.closestPoint(store, particlePos)
+        val delta = particlePos - closest.point
+        val dist = delta.length()
+        val penetration = radius - dist
+        if (penetration <= 0.0) return best
+        // Degenerate only when the particle center sits exactly on the surface point; an
+        // arbitrary normal here is no worse than SphereCollider's own coincident-centers case.
+        val normal = if (dist > 1e-12) delta * (1.0 / dist) else Vector3(0.0, 1.0, 0.0)
+        return if (best == null || penetration > best.penetration) {
+            TriangleContact(normal, penetration, triangle.a, triangle.b, triangle.c, closest.u, closest.v, closest.w)
+        } else best
+    }
+
+    /** Whether [p] is clear of the triangle on slots [sa] [sb] [sc]'s bounding box by more than
+     * [r] - so it can't be touching it. */
+    private fun outsideSlots(store: ParticleStore, sa: Int, sb: Int, sc: Int, p: Vector3, r: Double): Boolean {
+        val ax = store.xAt(sa); val bx = store.xAt(sb); val cx = store.xAt(sc)
+        if (p.x + r < minOf(ax, bx, cx) || p.x - r > maxOf(ax, bx, cx)) return true
+        val ay = store.yAt(sa); val by = store.yAt(sb); val cy = store.yAt(sc)
+        if (p.y + r < minOf(ay, by, cy) || p.y - r > maxOf(ay, by, cy)) return true
+        val az = store.zAt(sa); val bz = store.zAt(sb); val cz = store.zAt(sc)
+        return p.z + r < minOf(az, bz, cz) || p.z - r > maxOf(az, bz, cz)
     }
 
     private fun respond(store: ParticleStore, id: Int, contact: TriangleContact, rule: SurfaceCollisionRule) {
@@ -154,5 +250,12 @@ class SurfaceCollisionSystem(
         store.setVelocity(contact.c, velC - totalImpulse * (contact.w / massC))
 
         store.setPosition(id, store.position(id) + contact.normal * (contact.penetration * rule.correctionFactor))
+    }
+
+    private companion object {
+        /** Fewer triangles than this are quicker looked at one by one. */
+        const val GRID_MIN_TRIANGLES = 32
+        /** How many grid cells span the largest triangle's box. */
+        const val CELLS_ACROSS_LARGEST = 3.0
     }
 }

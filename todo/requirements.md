@@ -469,7 +469,9 @@ run. It does not reform.
   buckles in compression at a Rankine stress from its slenderness and then
   loses strength as it folds on (to 30% within 1% more shortening - what
   lets a collapse spread), and tears past a rupture strain; wire rope snaps
-  at its breaking force. Torn members carry nothing and aren't drawn. Turning
+  at its breaking force. A member given a crush strain also tears once it
+  has folded that much shorter - crushed, its end connections sheared off
+  (the `demolition` scene's frame: 20%). Torn members carry nothing and aren't drawn. Turning
   failure off stops new failure without undoing what has happened. The
   `towerCrane`, `luffingCrane`, `gantryCrane`, `crawlerCrane`, `crawlerLuffingJib`, `guyDerrick` and
   `stiffLegDerrick` scenes' checkbox; the
@@ -1744,9 +1746,13 @@ main lever for performance.
 
 - **Broad phase**: a uniform grid (§9.3, `particlesim.collision.SpatialGrid`)
   sized to the finer of the two group's contact radii — done for
-  particle-particle collision (`ParticleCollisionSystem`); `SurfaceCollisionSystem`
-  is still brute-force, since a single surface's triangle count hasn't
-  needed it yet. **Not** shared with N-body gravity — see §9.3's own note on
+  particle-particle collision (`ParticleCollisionSystem`). `SurfaceCollisionSystem`
+  looks at a small surface's triangles one by one, but gives a surface of
+  32 or more its own uniform grid each pass (cells a third of its largest
+  triangle across, each triangle listed in every cell its padded box
+  touches, in triangle order) - so the deepest contact, ties included, is
+  exactly what looking at them all gives. A cheap bounding-box test
+  rejects most triangles either way. **Not** shared with N-body gravity — see §9.3's own note on
   why a hard-cutoff grid isn't valid for gravity's unbounded interaction
   range, a correction to this section's original "one structure serves
   both" plan.
@@ -1771,6 +1777,10 @@ main lever for performance.
   second pairing: the rope and pole can't pass through the flag's surface
   either (`buildFlagOnRopeScenario`'s `poleRopeCollidable` group vs.
   `flag.surface`, see `todo/TODO.md`'s own entry for the wiring detail).
+  A third: the `demolition` scene's floors are a surface whose vertices are
+  the frame's own nodes, colliding with those same nodes - so a rule can
+  `skipOwnTriangles`, letting a vertex ignore the triangles it's a corner of
+  (it's always touching those) while still hitting the rest.
 - **Surface self-collision** (cloth colliding with itself) — no longer
   `[stretch]`: built for §7.3's flag, so the flag's own particles can't
   pass through its own surface as it billows and folds under wind

@@ -68,9 +68,30 @@ class DemolitionTest {
     fun `the same on one thread or a pool, through the collapse`() {
         fun run(pool: Boolean): List<particlesim.core.Vector3> {
             val d = Demolition(integrator = Integrator(chunkCount = 4, executor = if (pool) Integrator.sharedPool else null))
-            runTo(d, Demolition.FIRE_TIME + 1.0)
-            return d.frameNodes.map { d.store.position(it) }
+            runTo(d, Demolition.FIRE_TIME + 2.0)
+            assertTrue(d.dust().isNotEmpty() && d.debris().isNotEmpty())
+            return (d.frameNodes + d.dust() + d.debris()).map { d.store.position(it) }
         }
         assertEquals(run(false), run(true))
+    }
+
+    @Test
+    fun `imploded, crushed members tear and the pile comes apart, bays of floor break, and it raises dust and debris`() {
+        val d = Demolition()
+        runTo(d, Demolition.FIRE_TIME)
+        assertEquals(1, d.pieces())
+        assertTrue(d.dust().isEmpty() && d.debris().isEmpty())
+        runTo(d, 12.0, Demolition.FIRE_TIME)
+        val cut = d.charges.sumOf { it.second.size }
+        val crushed = d.members.indices.count { d.truss.isTorn(it) && d.truss.hasBuckled(it) }
+        assertTrue(crushed > 50, "$crushed crushed")
+        assertTrue(d.members.indices.count { d.truss.isTorn(it) } > cut + 50)
+        assertTrue(d.pieces() > 1, "${d.pieces()} pieces")
+        assertTrue(d.baysIntact in 1 until 120, "${d.baysIntact} bays whole")
+        assertTrue(d.dust().size in 1..Demolition.MAX_DUST && d.debris().size in 1..Demolition.MAX_DEBRIS)
+        assertTrue(d.debris().all { d.store.position(it).y > -0.01 }, "no debris through the ground")
+        // The floors still standing hold the storeys apart: ten storeys don't pile lower than
+        // about a metre each.
+        assertTrue(d.roofHeight() > 8.0, "roof down to ${d.roofHeight()} m")
     }
 }
