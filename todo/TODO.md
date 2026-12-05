@@ -7056,8 +7056,7 @@ Bigger projects:
 - [x] **Granular hourglass / silo flow**: many particles in a tight space;
       pushes particle-collision performance (§12.4). Built 2026-12-05, see
       "Hourglass and silo" below.
-- [ ] **Bubbles / foam**: soft bodies with surface tension that merge and
-      pop.
+- [x] **Bubbles / foam** (§5.1/§14): built 2026-12-05, see "Foam" below.
 - [x] **Earthquake on a building** (§5.1/§6): built 2026-12-03, see
       "Earthquake" below.
 - [ ] **Plasma / charged particles**: electric and magnetic forces, e.g.
@@ -7707,6 +7706,41 @@ Bigger projects:
       average speed, slowest car, cars stopped. `TrafficSceneTest` (2).
 - [ ] Gaps: one lane, no overtaking or lane changes (MOBIL); no
       junctions or lights; cars are drawn as capsules, not car bodies.
+
+## Foam (`foam`, §5.1/§14/§9.6, 2026-12-05)
+- [x] **`Foam`** (`examples/Foam.kt`): a straw blows 25 bubbles a second
+      (2-4.5 mm) into a glass of soapy water 8 cm across for 20 s. The
+      contact model is Durian's soft bubbles: `2πγδ`, γ 0.03 N/m. Each
+      bubble's inertia is its added mass; buoyancy goes with its submerged
+      cap, quadratic drag (Cd 1) in the water, film damping (0.02 s) and
+      its film's liquid (5%) in the foam. The glass pushes back the same
+      way. Between steps:
+      - gas diffuses through each film, small to large, by contact area ×
+        Laplace pressure difference, and to the open air from the top;
+      - films in the foam rupture at random (0.004 a film a second), and
+        the two bubbles merge with volume and momentum conserved;
+      - bubbles on top pop after a random drain time (mean 12 s);
+      - a bubble that shrinks under 0.6 mm is gone.
+      Weak soap breaks and drains four times as fast. All the rates are
+      much faster than a real foam's. Bubbles rise at about 0.25 m/s (the
+      terminal speed). A head of about 2 cm builds up; with strong soap it
+      is still standing at 50 s, with fewer, larger bubbles; with weak soap
+      it is gone in about a minute. Contacts are found on a grid with
+      cells two blown bubbles across: a blown bubble searches its 3 × 3 × 3
+      cells, a bigger one its own reach. At first the cells were sized to
+      the biggest bubble, and the search cost 1.2 ms a step. dt 1 ms,
+      0.9 ms a step at 700 bubbles. `FoamTest` (5): contact area, terminal
+      speed and floating balance, gas going small to large with none lost,
+      the foam's life with the two soaps, thread pool.
+- [x] **`FoamScene`**: bubbles as puffs at their size, silvery under
+      water; see-through glass, a red straw, a wooden table. Options:
+      `soap` (strong/weak, restarts) and `straw` (blowing/stopped, live).
+      Readouts: bubbles, foam height, merged, popped, shrunk away.
+      `FoamSceneTest` (2).
+- [ ] Gaps: the water isn't drawn (a translucent mesh in front of the
+      rising bubbles hid them); bubbles are spheres, not the polyhedra of
+      a dry foam; no drainage profile (the liquid fraction is fixed); popping
+      throws no droplets.
 
 ## Docs (ongoing, not a phase)
 - [ ] Keep `todo/requirements.md` current as design decisions change

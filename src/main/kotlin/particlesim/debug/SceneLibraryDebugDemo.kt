@@ -77,6 +77,7 @@ fun main(args: Array<String>) {
         "clothTearing" to { ClothTearingScene() },
         "antColony" to { AntColonyScene() },
         "traffic" to { TrafficScene() },
+        "foam" to { FoamScene() },
     )
     val requestedScene = args.getOrNull(0)
     if (requestedScene != null && requestedScene !in factories) {

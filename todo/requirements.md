@@ -365,6 +365,19 @@ targeted for visualization.
   crane scenes (§9.6) drive it from their `wind`, `wind direction` and
   `gusts` controls rather than §10.4's velocity editor, which stays
   specific to §5.2's wind. In still air it does nothing.
+- **Soft bubble contacts**: bubbles in a liquid and in a foam (the `foam`
+  scene, §9.6), after Durian's bubble model. Touching bubbles squash
+  rather than collide hard: overlapping by `δ` they push apart with
+  `2πγδ` (Laplace pressure over the flattened contact), γ the liquid's
+  surface tension. Each bubble's inertia is its added mass (half its
+  volume of liquid), buoyancy goes with how much of it is under the
+  surface, and it feels quadratic drag in the liquid and film damping in
+  the foam. Bubbles change between steps: gas diffuses through each film
+  from the smaller bubble to the larger (Laplace pressure `4γ/R`), so the
+  foam coarsens; films rupture at random and two bubbles merge, with
+  volume and momentum conserved; bubbles on top pop after a random drain
+  time (§14.2 destruction); a bubble that shrinks too small is gone. The
+  straw that blows them is an emitter in all but name (§14.1).
 
 ### 5.2 Field forces (applied to a group of particles)
 - **Uniform gravity**: constant acceleration vector (e.g. `[0, -9.8, 0]`),
