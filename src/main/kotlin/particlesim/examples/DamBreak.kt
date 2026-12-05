@@ -50,6 +50,8 @@ class DamBreak(
     viscosity: Double = VISCOSITY,
     dt: Double? = null,
     wallFriction: Double = WALL_FRICTION,
+    /** XSPH velocity smoothing a step ([SphFluid.smoothVelocities]). */
+    val smoothing: Double = SMOOTHING,
 ) {
     val store = ParticleStore()
     val groups = Groups()
@@ -136,6 +138,7 @@ class DamBreak(
     fun step(t: Double) {
         if (gate.active && t >= releaseTime) gate.active = false
         integrator.step(store, groups, forces, emptyList(), t, dt)
+        sph.smoothVelocities(store, groups, smoothing)
         collisions.resolve(store, groups, t, dt)
     }
 
@@ -157,6 +160,9 @@ class DamBreak(
         const val REFERENCE_SPACING = 0.05
         const val GAS_CONSTANT = 0.06
         const val VISCOSITY = 0.02
+        /** XSPH smoothing a step: at 0.03 the spray off the far wall tops out near a metre (it went
+         * 3.4 m up with 800 particles without it, a thin jet); the front arrives as before. */
+        const val SMOOTHING = 0.03
         const val WALL_FRICTION = 0.0
 
         const val COLUMN_WIDTH = 0.5

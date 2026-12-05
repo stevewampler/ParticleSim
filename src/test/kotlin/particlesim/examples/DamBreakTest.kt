@@ -76,4 +76,14 @@ class DamBreakTest {
         assertEquals(DamBreak.DT, DamBreak(particleCount = 3200).dt)
         assertEquals(DamBreak.DT * 0.025 / DamBreak.FINEST_FULL_STEP_SPACING, DamBreak(particleCount = 6400).dt, 1e-9)
     }
+
+    @Test
+    fun `the spray off the far wall stays near a metre, not a thin jet metres high`() {
+        val d = DamBreak(particleCount = 800, obstacle = false)
+        var t = 0.0
+        var top = 0.0
+        while (t < d.releaseTime + 2.5) { d.step(t); t += d.dt; if (d.released) top = maxOf(top, d.ids.maxOf { d.store.position(it).y }) }
+        assertTrue(top < 1.6, "spray reached $top m")
+        assertTrue(top > 0.7, "the water still runs up the wall: $top m")
+    }
 }

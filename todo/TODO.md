@@ -7157,9 +7157,25 @@ Bigger projects:
       from 200 to 10000, all in the column, the same total water, the step
       rule; the scene option restarting on its own clock, ignoring counts
       not offered.
-- [ ] Gaps: a few particles spray metres up the far wall without the
-      obstacle (a thin jet, exaggerated by the coarse 5 cm particles);
-      the water is drawn as dots, not a surface.
+- [x] **Spray tamed with XSPH** (`dam-break-gaps`, 2026-12-05):
+      `SphFluid.smoothVelocities` (§5.5), ε = 0.03 a step after the
+      integration. Probed without the obstacle, the far-wall spray's peak
+      went from 3.4 m to 1.2 m with 800 particles and from 1.7 m to 0.8 m
+      with 3200; the front still reaches the far wall 0.55-0.64 s after
+      release and the water calms sooner. It reuses the force pass's
+      neighbour lists and densities, so it adds about 30% to a step, not
+      the 100% of finding them again. Tested: momentum conserved, a pair's
+      velocities pulled together, a lone particle untouched; the spray
+      stays between 0.7 and 1.6 m with 800 particles.
+- [x] **Water drawn as a surface** (§10.2, 2026-12-05): `LiquidSurface` in
+      the scene frame and its own `BinaryFrame` section; the viewer meshes
+      it with three.js's marching cubes (one ball per particle, tinted with
+      its speed colour). The scene's `water` option (surface / particles)
+      switches between it and the dots. Checked in the viewer through the
+      surge and the settled pools; the surface costs the viewer nothing the
+      server notices (the simulation advances at the same rate either way).
+      Tested: the section round-trips and defaults to none; the scene's
+      option and that the surface covers exactly the drawn water.
 
 ## Building demolition (`demolition`, §5.4/§9.6, 2026-12-03)
 - [x] **`Truss.cut(member)`**: tears a member on command, failure on or

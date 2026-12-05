@@ -234,6 +234,10 @@ import kotlin.math.roundToInt
  * i32  fishGlyphCount; fishGlyphCount * { i32 particleId, f32 yaw }
  *                (particles drawn as a small fish pointing along its velocity, turned [yaw]
  *                radians to its right - its tail beat - instead of a dot; SceneFrame.fishGlyphs)
+ * i32  liquidCount (0: none); if > 0: f32 r, f32 g, f32 b, f32 radius, f32 opacity,
+ *                liquidCount * i32 particleId
+ *                (a liquid drawn as one smooth surface through these particles - see
+ *                [particlesim.render.LiquidSurface])
  * ```
  *
  * The event section is §9.1's discrete-event channel ([SimEvent]) — everything above it in this
@@ -426,6 +430,7 @@ object BinaryFrame {
         readouts: List<SceneReadout> = emptyList(),
         birdGlyphs: Map<Int, Double> = emptyMap(),
         fishGlyphs: Map<Int, Double> = emptyMap(),
+        liquid: particlesim.render.LiquidSurface? = null,
     ): ByteBuffer {
         // A wall of revolution has no wireframe kind; its scene draws it as a mesh.
         @Suppress("NAME_SHADOWING") val colliders = colliders.filter { it !is RevolvedWallCollider }
@@ -476,7 +481,8 @@ object BinaryFrame {
             4 + puffs.size * PUFF_SIZE +
             4 + readouts.sumOf { stringSize(it.name) + stringSize(it.unit) + 8 + 1 + (if (it.fraction != null) 8 else 0) + stringSize(it.note) } +
             4 + birdGlyphs.size * 8 +
-            4 + fishGlyphs.size * 8
+            4 + fishGlyphs.size * 8 +
+            4 + (if (liquid != null && liquid.ids.isNotEmpty()) 20 + liquid.ids.size * 4 else 0)
         val buffer = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
 
         buffer.putDouble(t)
@@ -750,6 +756,15 @@ object BinaryFrame {
             buffer.putInt(id)
             buffer.putFloat(yaw.toFloat())
         }
+        if (liquid == null || liquid.ids.isEmpty()) {
+            buffer.putInt(0)
+        } else {
+            buffer.putInt(liquid.ids.size)
+            buffer.putFloat(liquid.color.r.toFloat()); buffer.putFloat(liquid.color.g.toFloat()); buffer.putFloat(liquid.color.b.toFloat())
+            buffer.putFloat(liquid.radius.toFloat())
+            buffer.putFloat(liquid.opacity.toFloat())
+            for (id in liquid.ids) buffer.putInt(id)
+        }
 
         buffer.flip()
         return buffer
@@ -973,11 +988,18 @@ object BinaryFrame {
         }
         val birdGlyphs = (0 until buf.int).associate { buf.int to buf.float.toDouble() }
         val fishGlyphs = (0 until buf.int).associate { buf.int to buf.float.toDouble() }
+        val liquidCount = buf.int
+        val liquid = if (liquidCount == 0) null else {
+            val color = Color(buf.float.toDouble(), buf.float.toDouble(), buf.float.toDouble())
+            val radius = buf.float.toDouble()
+            val opacity = buf.float.toDouble()
+            particlesim.render.LiquidSurface((0 until liquidCount).map { buf.int }, color, radius, opacity)
+        }
         return DecodedFrame(
             t, step, particles, connections, camera, spheres, particleColors, meshes, coloredArrowGroups, visibleIds, registry,
             colliders, events, availableScenes, activeScene, lights, hiddenByDefaultGroups, connectionStyles, shownByDefaultArrows,
             skyColor, solidParticleColors, accelerations, trailSeconds, options, lineLegend, restPositions, deformationScale, controls,
-            puffs, skyHorizonColor, readouts, birdGlyphs, fishGlyphs,
+            puffs, skyHorizonColor, readouts, birdGlyphs, fishGlyphs, liquid,
         )
     }
 
@@ -1431,4 +1453,5 @@ data class DecodedFrame(
     val readouts: List<SceneReadout> = emptyList(),
     val birdGlyphs: Map<Int, Double> = emptyMap(),
     val fishGlyphs: Map<Int, Double> = emptyMap(),
+    val liquid: particlesim.render.LiquidSurface? = null,
 )

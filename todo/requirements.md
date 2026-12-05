@@ -535,6 +535,16 @@ in a narrow flume, released into a surge that crosses an obstacle and
 climbs the far wall. Walls containing a fluid should have no Coulomb
 friction: friction on each particle holds a thin advancing sheet still.
 
+**XSPH velocity smoothing** (Monaghan 1989), optional and called once a
+step after integration: each particle's velocity moves a fraction ε of the
+way toward its neighbours' kernel-weighted mean. It conserves momentum
+(each pair's exchange is equal and opposite) and keeps the water moving
+coherently - in particular it stops a few particles squeezed out of water
+piling into a corner from being launched far faster than the water around
+them (the dam break's far wall: a jet 3.4 m high with ε = 0, about a metre
+with ε = 0.03). It reuses the step's own neighbour lists and densities, so
+it costs about a third of the force pass, not a second one.
+
 ### 5.6 Flocking
 
 A named group can be given **self-propelled flocking** behaviour: each
@@ -1129,6 +1139,15 @@ material) always overrides it. Particles need no such fallback: every
 particle already draws as a dot with no renderer declared at all (§10's
 own `--render-all` baseline), so there's no "named but unrendered" gap
 for groups the way there was for field forces and surfaces.
+
+**Liquid surface**: a scene can name a set of particles to draw as one
+smooth liquid surface instead of dots (`LiquidSurface`: the ids, a colour,
+a radius, an opacity; one per frame, its own `BinaryFrame` section). The
+viewer builds it each frame with marching cubes over a metaball field - one
+ball per particle at the given radius, each tinted with that particle's own
+colour where it has one - and stops drawing those particles as dots. It's a
+viewer-side drawing only; the particles' physics is untouched (§9.1). The
+`damBreak` scene draws its water this way by default.
 
 **Per-particle color**: a scene can additionally send a per-particle
 render-color override — computed server-side (e.g. the campfire worked

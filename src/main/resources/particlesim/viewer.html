@@ -309,6 +309,7 @@
 <script type="module">
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { MarchingCubes } from "three/addons/objects/MarchingCubes.js";
 
 const statusEl = document.getElementById("status");
 const statusBarTextEl = document.getElementById("statusBarText");
@@ -1895,6 +1896,61 @@ function buildMeshGeometry(meshDecl, byId) {
   return { geometry, triangleVertexIds };
 }
 
+// --- Liquid surface (frame.liquid) ----------------------------------------------------------
+// One marching-cubes mesh, refilled each frame: every liquid particle adds a soft blob to a field
+// over a cube around the liquid, and the surface is drawn where the field crosses the threshold,
+// so blobs close together merge into one body, coloured by their particles' colours. The cube is re-fitted to the liquid each frame;
+// a single blob's surface lies at the particle's radius (strength and subtract below solve
+// strength/r^2 - subtract = isolation, with the blob's reach 2.5 radii).
+const LIQUID_RESOLUTION = 96;
+const LIQUID_ISOLATION = 80;
+let liquidMesh = null;
+const liquidBallColor = new THREE.Color();
+function updateLiquid(liquid, byId, particleColorMap) {
+  if (!liquid) { if (liquidMesh) liquidMesh.visible = false; return; }
+  if (!liquidMesh) {
+    const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.12, metalness: 0.0, vertexColors: true });
+    liquidMesh = new MarchingCubes(LIQUID_RESOLUTION, material, false, true, 300000);
+    liquidMesh.isolation = LIQUID_ISOLATION;
+    liquidMesh.frustumCulled = false;
+    scene.add(liquidMesh);
+  }
+  let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  const points = [];
+  for (const id of liquid.ids) {
+    const p = byId.get(id);
+    if (!p) continue;
+    points.push(p);
+    if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
+    if (p.z < minZ) minZ = p.z; if (p.z > maxZ) maxZ = p.z;
+  }
+  if (points.length === 0) { liquidMesh.visible = false; return; }
+  const pad = 3 * liquid.radius;
+  const size = Math.max(maxX - minX, maxY - minY, maxZ - minZ) + 2 * pad;
+  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2, cz = (minZ + maxZ) / 2;
+  liquidMesh.position.set(cx, cy, cz);
+  liquidMesh.scale.set(size / 2, size / 2, size / 2);
+  const r = liquid.radius / size;
+  const reach = 2.5;
+  const strength = LIQUID_ISOLATION * r * r / (1 - 1 / (reach * reach));
+  const subtract = strength / (reach * r * reach * r);
+  liquidMesh.reset();
+  // Each blob in its particle's own colour if it has one (e.g. foam-white where the water is
+  // fast), else the liquid's; the surface blends them.
+  for (const p of points) {
+    const c = particleColorMap.get(p.id) || liquid.color;
+    liquidBallColor.setRGB(c.r, c.g, c.b, THREE.SRGBColorSpace);
+    liquidMesh.addBall((p.x - cx) / size + 0.5, (p.y - cy) / size + 0.5, (p.z - cz) / size + 0.5, strength, subtract, liquidBallColor);
+  }
+  liquidMesh.update();
+  const translucent = liquid.opacity < 1;
+  liquidMesh.material.transparent = translucent;
+  liquidMesh.material.opacity = liquid.opacity;
+  liquidMesh.material.depthWrite = !translucent;
+  liquidMesh.visible = true;
+}
+
 function applyFrame(frame) {
   // The scene's sky, or the viewer's own dark background.
   if (frame.skyColor) scene.background.setRGB(frame.skyColor.r, frame.skyColor.g, frame.skyColor.b);
@@ -1980,6 +2036,9 @@ function applyFrame(frame) {
   const visibleIdSet = new Set(serverVisible.map((p) => p.id));
   for (const id of hiddenParticleIds) visibleIdSet.delete(id);
   for (const id of revealedIds) visibleIdSet.add(id);
+  // A liquid's particles are drawn as its surface, not as dots.
+  if (frame.liquid) for (const id of frame.liquid.ids) visibleIdSet.delete(id);
+  updateLiquid(frame.liquid, byId, particleColorMap);
   const visible = [...visibleIdSet].map((id) => byId.get(id)).filter(Boolean);
 
   updateDots(visible, sphereRadii, particleColorMap, frame.solidParticleColors, frame.birdGlyphs, frame.fishGlyphs);
@@ -2757,12 +2816,24 @@ function decodeFrame(buffer) {
     fishGlyphs.set(view.getInt32(offset, true), view.getFloat32(offset + 4, true));
     offset += 8;
   }
+  // Liquid: particles drawn as one smooth surface (marching cubes), not dots. Count 0 = none.
+  const liquidCount = view.getInt32(offset, true); offset += 4;
+  let liquid = null;
+  if (liquidCount > 0) {
+    const color = { r: view.getFloat32(offset, true), g: view.getFloat32(offset + 4, true), b: view.getFloat32(offset + 8, true) };
+    const radius = view.getFloat32(offset + 12, true);
+    const opacity = view.getFloat32(offset + 16, true);
+    offset += 20;
+    const ids = new Array(liquidCount);
+    for (let i = 0; i < liquidCount; i++) { ids[i] = view.getInt32(offset, true); offset += 4; }
+    liquid = { color, radius, opacity, ids };
+  }
 
   return {
     t, step, particles, connections, camera: cam, spheres, particleColors, meshes, arrowGroups, visibleIds, registry,
     colliders, events, availableScenes, activeScene, lights, hiddenByDefaultGroups, connectionStyles, shownByDefaultArrows,
     skyColor, solidParticleColors, trailSeconds, options, lineLegend, rest, suggestedDeformation, controls,
-    puffs, skyHorizonColor, readouts, birdGlyphs, fishGlyphs,
+    puffs, skyHorizonColor, readouts, birdGlyphs, fishGlyphs, liquid,
   };
 }
 

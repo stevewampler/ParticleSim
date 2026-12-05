@@ -48,12 +48,25 @@ class DamBreakSceneTest {
         scene.handleControl(SceneControlMessage.SetSceneOption("particles", "800"), 2.0)
         val frame = scene.frame(2.0)
         assertEquals(800, frame.visibleIds!!.size)
-        assertEquals(listOf("800", "off"), frame.options.map { it.selected })
+        assertEquals(listOf("800", "off", "surface"), frame.options.map { it.selected })
         assertEquals("gate opens in", frame.readouts.first().name)
         assertEquals(1.0, frame.readouts.first().value, 1e-9)
         scene.handleControl(SceneControlMessage.SetSceneOption("particles", "6400"), 3.0)
         assertTrue(scene.dt < 5e-4, "finer water, finer step: ${scene.dt}")
         scene.handleControl(SceneControlMessage.SetSceneOption("particles", "123"), 3.0)
         assertEquals("6400", scene.frame(3.0).options.first().selected, "not one of the choices: ignored")
+    }
+
+    @Test
+    fun `the water is drawn as a surface through its particles by default, or as the particles`() {
+        val scene = DamBreakScene()
+        val surface = scene.frame(0.0)
+        val liquid = surface.liquid!!
+        assertEquals(surface.visibleIds, liquid.ids.toSet())
+        assertEquals("surface", surface.options.first { it.name == "water" }.selected)
+        scene.handleControl(SceneControlMessage.SetSceneOption("water", "particles"), 0.0)
+        val dots = scene.frame(0.0)
+        assertEquals(null, dots.liquid)
+        assertEquals("particles", dots.options.first { it.name == "water" }.selected)
     }
 }

@@ -90,4 +90,22 @@ class SphFluidTest {
 
         assertEquals(Vector3.ZERO, netForceOn(a, store, groups, fluid))
     }
+
+    @Test
+    fun `XSPH smoothing pulls neighbours' velocities together, conserving momentum, and leaves a lone particle alone`() {
+        val store = ParticleStore()
+        val groups = Groups()
+        val a = store.create(position = Vector3.ZERO, velocity = Vector3(1.0, 0.0, 0.0)).also { groups.add("w", it) }
+        val b = store.create(position = Vector3(0.05, 0.0, 0.0), velocity = Vector3(-1.0, 0.5, 0.0)).also { groups.add("w", it) }
+        val lone = store.create(position = Vector3(5.0, 0.0, 0.0), velocity = Vector3(0.0, 3.0, 0.0)).also { groups.add("w", it) }
+        val sph = SphFluid("w", restDensity = 1.0, gasConstant = 1.0, viscosity = 0.0, smoothingRadius = 0.1)
+        val before = store.velocity(a) + store.velocity(b)
+        val gap = (store.velocity(a) - store.velocity(b)).length()
+        sph.smoothVelocities(store, groups, 0.3)
+        val after = store.velocity(a) + store.velocity(b)
+        assertTrue((after - before).length() < 1e-12, "momentum $before -> $after")
+        val newGap = (store.velocity(a) - store.velocity(b)).length()
+        assertTrue(newGap < gap && newGap > 0.0, "gap $gap -> $newGap")
+        assertEquals(Vector3(0.0, 3.0, 0.0), store.velocity(lone))
+    }
 }

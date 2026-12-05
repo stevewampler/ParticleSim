@@ -1149,4 +1149,18 @@ class BinaryFrameTest {
         assertEquals(birds, decoded.birdGlyphs)
         assertEquals(fish, decoded.fishGlyphs)
     }
+
+    @Test
+    fun `a liquid surface round-trips after the fish glyphs, defaulting to none`() {
+        val store = particlesim.core.ParticleStore()
+        val a = store.create(position = particlesim.core.Vector3.ZERO)
+        val b = store.create(position = particlesim.core.Vector3(1.0, 0.0, 0.0))
+        assertEquals(null, BinaryFrame.decode(BinaryFrame.encode(t = 0.0, step = 0L, store = store, ids = listOf(a), connections = emptyList())).liquid)
+        val liquid = particlesim.render.LiquidSurface(listOf(a, b), particlesim.render.Color(0.25, 0.5, 0.75), 0.125, 0.5) // exact in f32
+        val decoded = BinaryFrame.decode(
+            BinaryFrame.encode(t = 0.0, step = 0L, store = store, ids = listOf(a, b), connections = emptyList(), fishGlyphs = mapOf(b to 0.5), liquid = liquid),
+        )
+        assertEquals(mapOf(b to 0.5), decoded.fishGlyphs)
+        assertEquals(liquid, decoded.liquid)
+    }
 }

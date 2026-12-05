@@ -136,6 +136,94 @@ class SphFluid(
             }
         }
         for (i in 0 until n) chunk.add(slot[i], fxs[i], fys[i], fzs[i])
+        cachedMembers = members; cachedDensity = density; cachedNeighbors = neighborsOf
+    }
+
+    /** The last [accumulate]'s members, densities and neighbour lists, for [smoothVelocities]. */
+    private var cachedMembers: List<Int>? = null
+    private var cachedDensity: DoubleArray? = null
+    private var cachedNeighbors: Array<IntArray?>? = null
+
+    /**
+     * XSPH velocity smoothing (Monaghan 1989): nudges each particle's velocity [epsilon] of the
+     * way toward its neighbours' kernel-weighted mean, `v_i += ε Σ_j 2 m_j / (ρ_i + ρ_j) (v_j − v_i)
+     * W_ij`. Call it once a step, after the integration. It keeps neighbouring particles moving
+     * together - the water stays coherent - and conserves momentum (each pair's exchange is equal
+     * and opposite). In particular it damps the squirt where water piles into a corner: without it,
+     * a few particles squeezed out of the pile there are launched far faster than the water around
+     * them, a thin jet of spray metres high.
+     *
+     * Every particle's change is computed from the velocities before any is changed, so the order
+     * (and the thread slicing) doesn't matter (§9.3). Right after this force's [accumulate] it
+     * reuses that step's neighbour lists and densities (the weights still from the positions now,
+     * so each pair's exchange stays equal and opposite) instead of finding them again.
+     */
+    fun smoothVelocities(store: ParticleStore, groups: Groups, epsilon: Double) {
+        if (epsilon <= 0.0 || !groups.isEnabled(group)) return
+        val members = groups.membersOf(group).toList()
+        val n = members.size
+        if (n == 0) return
+        val slot = IntArray(n) { store.slotOf(members[it]) }
+        val px = DoubleArray(n) { store.xAt(slot[it]) }
+        val py = DoubleArray(n) { store.yAt(slot[it]) }
+        val pz = DoubleArray(n) { store.zAt(slot[it]) }
+        val vx = DoubleArray(n) { store.vxAt(slot[it]) }
+        val vy = DoubleArray(n) { store.vyAt(slot[it]) }
+        val vz = DoubleArray(n) { store.vzAt(slot[it]) }
+        val mass = DoubleArray(n) { store.massAt(slot[it]) }
+        val cachedRho = cachedDensity; val cachedNbrs = cachedNeighbors
+        if (cachedRho != null && cachedNbrs != null && cachedMembers == members) {
+            val dvx = DoubleArray(n); val dvy = DoubleArray(n); val dvz = DoubleArray(n)
+            forEachRange(n) { from, to ->
+                for (i in from until to) {
+                    var ax = 0.0; var ay = 0.0; var az = 0.0
+                    for (j in cachedNbrs[i]!!) {
+                        if (j == i) continue
+                        val dx = px[j] - px[i]; val dy = py[j] - py[i]; val dz = pz[j] - pz[i]
+                        val r2 = dx * dx + dy * dy + dz * dz
+                        if (r2 < h2) {
+                            val w = 2 * mass[j] / (cachedRho[i] + cachedRho[j]) * poly6Coeff * (h2 - r2).pow(3)
+                            ax += (vx[j] - vx[i]) * w; ay += (vy[j] - vy[i]) * w; az += (vz[j] - vz[i]) * w
+                        }
+                    }
+                    dvx[i] = epsilon * ax; dvy[i] = epsilon * ay; dvz[i] = epsilon * az
+                }
+            }
+            for (i in 0 until n) store.setVelocityAt(slot[i], vx[i] + dvx[i], vy[i] + dvy[i], vz[i] + dvz[i])
+            return
+        }
+        val grid = SpatialGrid(h)
+        for (i in 0 until n) grid.insert(i, Vector3(px[i], py[i], pz[i]))
+        val density = DoubleArray(n)
+        forEachRange(n) { from, to ->
+            for (i in from until to) {
+                var rho = 0.0
+                grid.forEachNeighbor(Vector3(px[i], py[i], pz[i])) { j ->
+                    val dx = px[j] - px[i]; val dy = py[j] - py[i]; val dz = pz[j] - pz[i]
+                    val r2 = dx * dx + dy * dy + dz * dz
+                    if (r2 < h2) rho += mass[j] * poly6Coeff * (h2 - r2).pow(3)
+                }
+                density[i] = rho
+            }
+        }
+        val dvx = DoubleArray(n); val dvy = DoubleArray(n); val dvz = DoubleArray(n)
+        forEachRange(n) { from, to ->
+            for (i in from until to) {
+                var ax = 0.0; var ay = 0.0; var az = 0.0
+                grid.forEachNeighbor(Vector3(px[i], py[i], pz[i])) { j ->
+                    if (j != i) {
+                        val dx = px[j] - px[i]; val dy = py[j] - py[i]; val dz = pz[j] - pz[i]
+                        val r2 = dx * dx + dy * dy + dz * dz
+                        if (r2 < h2) {
+                            val w = 2 * mass[j] / (density[i] + density[j]) * poly6Coeff * (h2 - r2).pow(3)
+                            ax += (vx[j] - vx[i]) * w; ay += (vy[j] - vy[i]) * w; az += (vz[j] - vz[i]) * w
+                        }
+                    }
+                }
+                dvx[i] = epsilon * ax; dvy[i] = epsilon * ay; dvz[i] = epsilon * az
+            }
+        }
+        for (i in 0 until n) store.setVelocityAt(slot[i], vx[i] + dvx[i], vy[i] + dvy[i], vz[i] + dvz[i])
     }
 
     /** Runs [body] over `0 until n` in slices on [executor] (or all at once without one). Each

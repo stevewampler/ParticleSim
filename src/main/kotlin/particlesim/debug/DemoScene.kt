@@ -95,6 +95,9 @@ data class SceneFrame(
      * the given angle (radians, positive to its right) - its tail beat; sized by [sphereRadii] as
      * half its length. E.g. [FishSchoolScene]'s fish. */
     val fishGlyphs: Map<Int, Double> = emptyMap(),
+    /** A liquid drawn as a surface through its particles, not as dots - e.g. [DamBreakScene]'s
+     * water. Its particles are left out of the dots whatever [visibleIds] says. */
+    val liquid: particlesim.render.LiquidSurface? = null,
     /** Particles drawn as lit, translucent smoke puffs ([particlesim.render.Puff]) rather than
      * dots - leave them out of [visibleIds] so they don't also get a dot. */
     val puffs: Map<Int, particlesim.render.Puff> = emptyMap(),

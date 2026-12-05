@@ -132,6 +132,15 @@ data class SceneOption(val name: String, val choices: List<String>, val selected
 data class Puff(val radius: Double, val opacity: Double, val color: Color)
 
 /**
+ * A body of liquid drawn as one smooth surface through its particles rather than as dots (§10.2):
+ * each particle a soft blob of [radius], blobs close together merging (marching cubes over their
+ * summed field, viewer-side). [ids] are the liquid's particles - leave them out of a frame's dots.
+ * The surface takes each particle's own colour where the frame gives one (blended between
+ * neighbours), else [color].
+ */
+data class LiquidSurface(val ids: Collection<Int>, val color: Color, val radius: Double, val opacity: Double = 1.0)
+
+/**
  * A number the scene lets the person set (§9.6), shown in the viewer's "controls" section as a
  * slider from [min] to [max] beside a box for typing it - e.g. where a crane should slew to.
  * [value] is what it's set to; [current], if given, is where the thing it drives has actually got
