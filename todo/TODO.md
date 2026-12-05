@@ -7049,8 +7049,7 @@ Moderate new physics:
 - [x] **Dam break** (§5.5): built 2026-12-03, see "Dam break" below.
 - [x] **Cloth tearing** (§14.3): built 2026-12-05, see "Cloth tearing" below.
 - [x] **Building demolition** (§5.1/§5.4): built 2026-12-03, see "Building demolition" below.
-- [ ] **Ant colony foraging**: agents laying and following pheromone trails
-      - a field that fades over time.
+- [x] **Ant colony foraging** (§5.6): built 2026-12-05, see "Ant colony" below.
 - [ ] **Traffic flow**: agents on lanes, phantom jams; behaviour rules like
       flocking (§5.6).
 
@@ -7643,6 +7642,41 @@ Bigger projects:
       always tears near the hoist, where the steady tension is highest,
       and comes off nearly whole rather than fraying from the fly; the
       cloth doesn't collide with itself or the pole once torn.
+
+## Ant colony (`antColony`, §5.6/§10.2/§9.6, 2026-12-05)
+- [x] **`PheromoneField(halfSize, cell, halfLife, diffusion)`**: a square
+      grid on the ground; `deposit` at the nearest cell, `at` by bilinear
+      interpolation (zero outside), `advance(dt)` evaporates and diffuses
+      it explicitly, with zero-flux edges. Tested: halves in its half-life;
+      diffusion keeps the total and matches the 2D Gaussian's peak.
+- [x] **`AntColony`** (`examples/AntColony.kt`): 300 ants (5 mm, 5 cm/s)
+      in a 1.6 m square with the nest in the middle and three piles of
+      1500 crumbs, 0.43, 0.58 and 0.65 m out, plus a rock across the way to
+      the nearest. Searchers lay a home trail and follow the food trail;
+      carriers the reverse. The amount laid fades with the time since
+      leaving the nest or food (30 s), so trails grade toward their ends.
+      An ant smells with two antennae and the middle, 2 cm ahead at ±40°,
+      and turns (3 rad/s) only if the trail is above a detection threshold
+      and one side is clearly stronger. Without that threshold a
+      vanishingly faint trail steered every ant, and the colony never left
+      the first pile's neighbourhood. It wanders (angular diffusion
+      1 rad²/s), smells the nest within 8 cm, sees food within 5 cm, turns
+      back at the edge, and slides round the rock. Trails have a half-life
+      of 60 s, much shorter than real ones, so the demo shows them fading.
+      Moved by a steering force; behaviour runs between steps with one
+      seeded stream. Without the rock the nearest pile is emptied first, by
+      about 4 min of ant time; with it, the middle one goes first. All
+      three are gone by 12-14 min.
+      0.15 ms a step at dt 1/30 s. `AntColonyTest` (4).
+- [x] **`AntColonyScene`**: the ground (a 41 × 41 mesh) tinted blue by
+      the home trail and orange by the food trail; ants dark, carriers
+      pale; piles shrink as they're eaten. Options: `ants` (100/300/1000)
+      and `rock`, each restarting, and `speed` (real time / 5x / 20x; a
+      time-lapse that runs several colony steps per viewer step). At 81 ×
+      81 ground vertices the viewer fell behind. `AntColonySceneTest` (2).
+- [ ] Gaps: ants don't collide with each other or queue on a trail; no
+      recruitment differences by food quality; the trail field isn't
+      checkpointed (no scene checkpoints yet).
 
 ## Docs (ongoing, not a phase)
 - [ ] Keep `todo/requirements.md` current as design decisions change

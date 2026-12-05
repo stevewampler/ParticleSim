@@ -622,6 +622,21 @@ Starlings fly at 10 m/s with about 1-2 m between neighbours, and a falcon
 makes passes. The scene's dusk sky and solid dark dots use §10.2's scene
 sky color and solid particle colors.
 
+**Agents that change a shared field (stigmergy).** Self-propelled agents
+can also steer by a field they lay down themselves, rather than by each
+other: a grid of concentrations on the ground that agents deposit into,
+sense ahead of themselves, and that evaporates (a half-life) and diffuses
+between steps. Ants foraging are the worked example (`antColony`, §9.6):
+two trail pheromones, one laid while searching (pointing home), one while
+carrying (pointing to food), each agent turning toward the stronger of its
+two antennae when the difference is above what it can smell. The agents
+are ordinary particles moved by a steering force (velocity relaxed toward
+the heading at walking speed); headings, sensing and depositing run
+between steps in a fixed order with one seeded random stream, so results
+don't depend on the thread count (§11). A field is not a force and isn't
+drawn as particles: the scene shows it by tinting a ground mesh's vertex
+colours (§10.2).
+
 ## 6. Constraints
 
 A constraint pins some aspect of a particle's state, overriding what the

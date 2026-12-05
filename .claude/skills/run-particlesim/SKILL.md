@@ -1,6 +1,6 @@
 ---
 name: run-particlesim
-description: Build, run, and drive the ParticleSim viewer in a browser. Use when asked to start ParticleSim, launch the viewer, run a demo scene (flag, ballBounce, trampoline, sparks, fire, fluid, drag, particleCollision, spatialGrid, multiShape, poleRope, flagOnRope, iBeam, towerCrane, luffingCrane, gantryCrane, crawlerCrane, crawlerLuffingJib, guyDerrick, stiffLegDerrick, galaxyCollision, damBreak, demolition, earthquake, fishSchool, waterfall, avalanche, snowfall, hourglass, clothTearing), take a screenshot of it, or interact with its outliner/panels/toggles.
+description: Build, run, and drive the ParticleSim viewer in a browser. Use when asked to start ParticleSim, launch the viewer, run a demo scene (flag, ballBounce, trampoline, sparks, fire, fluid, drag, particleCollision, spatialGrid, multiShape, poleRope, flagOnRope, iBeam, towerCrane, luffingCrane, gantryCrane, crawlerCrane, crawlerLuffingJib, guyDerrick, stiffLegDerrick, galaxyCollision, damBreak, demolition, earthquake, fishSchool, waterfall, avalanche, snowfall, hourglass, clothTearing, antColony), take a screenshot of it, or interact with its outliner/panels/toggles.
 ---
 
 ParticleSim is a Kotlin/Gradle JVM physics engine that serves a plain
