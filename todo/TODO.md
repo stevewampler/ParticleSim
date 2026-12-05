@@ -7050,8 +7050,7 @@ Moderate new physics:
 - [x] **Cloth tearing** (§14.3): built 2026-12-05, see "Cloth tearing" below.
 - [x] **Building demolition** (§5.1/§5.4): built 2026-12-03, see "Building demolition" below.
 - [x] **Ant colony foraging** (§5.6): built 2026-12-05, see "Ant colony" below.
-- [ ] **Traffic flow**: agents on lanes, phantom jams; behaviour rules like
-      flocking (§5.6).
+- [x] **Traffic flow** (§5.6): built 2026-12-05, see "Traffic" below.
 
 Bigger projects:
 - [x] **Granular hourglass / silo flow**: many particles in a tight space;
@@ -7677,6 +7676,37 @@ Bigger projects:
 - [ ] Gaps: ants don't collide with each other or queue on a trail; no
       recruitment differences by food quality; the trail field isn't
       checkpointed (no scene checkpoints yet).
+
+## Traffic (`traffic`, §5.6/§9.6, 2026-12-05)
+- [x] **`Driver`**: the Intelligent Driver Model (Treiber, Hennecke &
+      Helbing 2000), with `acceleration(v, gap, leaderSpeed)` and
+      `equilibriumSpeed(gap)` found by bisection. Tested: open-road
+      acceleration, the equilibrium-gap relation, harder braking when
+      closing on a slower car.
+- [x] **`Traffic`** (`examples/Traffic.kt`): Sugiyama et al. 2008's ring,
+      22 cars on a single-lane 230 m circle, starting evenly spaced at
+      their equilibrium speed, with driver noise (0.3 m/s² white). The
+      cars are particles moved by one `driving` force: the IDM acceleration
+      along the road, plus a centripetal pull and a stiff spring and damper
+      to the road's radius. A stopped car's braking only holds it.
+      Human drivers: desired 45 km/h, T 0.6 s, s0 1.5 m, a 0.8 m/s²,
+      b 1.5 m/s²; evenly spaced they'd hold 25 km/h. On the ring that state
+      is unstable: a jam forms by about 250-300 s, the average drops to
+      about 10 km/h with cars stopping, and the wave runs backward at about
+      14 km/h (Sugiyama measured about 20). 16 cars flow freely at 36 km/h,
+      and 30 jam within a minute. Attentive drivers (a 2 m/s²) hold 22
+      steady but jam at 30. `smartCar`, after Stern et al. 2018: car 0
+      cruises at the ring's 30 s average speed + 0.3 m/s with a 2.5 s
+      headway, which keeps 22 human drivers flowing at 19 km/h (no jam).
+      `TrafficTest` (5).
+- [x] **`TrafficScene`**: cars drawn as lit capsules a car long (a tail
+      particle placed behind each front), coloured by speed red-amber-green
+      with a legend; a ring of asphalt on grass; the smart car carries a
+      blue roof light. Options: `cars` (16/22/30), `drivers`
+      (human/attentive), `smart car`, each restarting. Readouts: time,
+      average speed, slowest car, cars stopped. `TrafficSceneTest` (2).
+- [ ] Gaps: one lane, no overtaking or lane changes (MOBIL); no
+      junctions or lights; cars are drawn as capsules, not car bodies.
 
 ## Docs (ongoing, not a phase)
 - [ ] Keep `todo/requirements.md` current as design decisions change

@@ -637,6 +637,15 @@ don't depend on the thread count (§11). A field is not a force and isn't
 drawn as particles: the scene shows it by tinting a ground mesh's vertex
 colours (§10.2).
 
+**Agents following a road.** Agents can also be held to a path and steer
+only along it, each reacting to the one ahead: cars on a ring road, each
+driven by a car-following rule (the Intelligent Driver Model), the force
+being that rule's acceleration along the road plus what holds the car to
+its lane. The worked example is the `traffic` scene (§9.6), Sugiyama's
+experiment, where a jam forms with no bottleneck because evenly spaced
+traffic at that density is unstable; one car under a smoothing rule can
+keep it from forming.
+
 ## 6. Constraints
 
 A constraint pins some aspect of a particle's state, overriding what the
