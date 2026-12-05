@@ -7038,8 +7038,9 @@ Mostly existing parts:
 - [ ] **Avalanche / rockfall**: emitters (§14.1), particle collisions and
       friction (§12.5), sleeping (§12.7) - grains piling at the angle of
       repose and sliding off a slope.
-- [ ] **Waterfall / fountain**: emitters, gravity, drag, spray as smoke puffs
-      (§10.2).
+- [x] **Waterfall** (§14.1/§10.2): built 2026-12-04, see "Waterfall"
+      below. (A fountain is the `sparks` scene's emitter pointed up with
+      water's numbers; not built separately.)
 - [ ] **Snowfall with drifting**: emitters, `CurlNoiseTurbulence` and wind
       (§5.2), flakes settling and sleeping on surfaces (§12.7).
 - [ ] **Hanging chain / rope bridge**: springs, fixed points (§6) and break
@@ -7268,6 +7269,31 @@ Bigger projects:
       (250/500/1000/2000, restarts). Readouts: fish left, eaten, whether the
       shark is rushing or circling, and how much the school swims together
       (polarisation). The camera circles the school from a little below.
+
+## Waterfall (`waterfall`, §14.1/§5.2/§10.2/§9.6, 2026-12-04)
+- [x] **The model** (`Waterfall`): a river 6 m wide pours off a 15 m cliff.
+      An `Emitter` at the lip releases 1.5-litre parcels (2000 a second =
+      3 m³/s) at the river's 2 m/s; they fall under gravity with light
+      quadratic drag, ride the cliff top where they start over it (a
+      `BoxCollider`), and are destroyed on reaching the pool
+      (`CollisionDestroyRule`). Landings are read before destruction, and a
+      `CustomEmitter` (`Splash`, its own random sub-stream, checkpointable)
+      throws up spray drops (12% of landings; quadratic drag, terminal about
+      6 m/s) and mist puffs (6%). The mist rides the "waterfall wind" (a
+      `Drag` toward air moving out across the pool at 2.5 m/s and up at
+      0.5 m/s) torn by curl-noise eddies, and evaporates after 4-8 s.
+      1.2 ms a step at dt 1/120 s: real time.
+      - Tested: the first water lands at the free-fall time, at 90-103% of
+        free-fall speed, as far out as the river's speed carries it; steady
+        state holds flow × fall time in the air and all of it lands when the
+        flow stops; spray and mist appear in proportion and the mist drifts
+        out and rises; the same with and without the thread pool; the
+        splash's state round-trips.
+- [x] **The scene**: water as pale dots drawn a little larger than they
+      collide (so the falls read as a sheet), spray as small white dots, mist
+      as soft puffs that swell and thin. `flow` option (trickle 0.75, steady
+      3, flood 7.5 m³/s) changes the flow live. Readouts: flow, parcels
+      falling, landing speed against free fall, mist puffs.
 
 ## Docs (ongoing, not a phase)
 - [ ] Keep `todo/requirements.md` current as design decisions change
