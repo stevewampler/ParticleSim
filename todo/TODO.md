@@ -7241,10 +7241,59 @@ Bigger projects:
         above 8 m; bit-identical on one thread and the pool, dust and debris
         included. Scene: puffs and debris drawn, live ids, a broken bay's
         slab gone.
-- [ ] Gaps: the pile still holds together through the floors' beams (4
-      pieces), since a truss has no bending to break a beam; the debris
-      doesn't hit the frame's nodes or members; the dust ignores the
-      building (it drifts through the standing frame).
+- [x] **The pile breaks up, debris hits the frame, dust meets the floors**
+      (`demolition-pile`, 2026-12-05):
+      - What held the pile together:
+        - In a crushed storey the wall X-braces are only about 13%
+          shorter, under the 20% crush strain, so they tied each block of
+          storeys together. Wall braces now tear at 5% buckled shortening
+          (`BracedFrame.braceCrushStrain`); in brace tests, connections
+          fracture at storey drifts of 2-4%.
+        - The floor plates stayed whole because a truss beam only carries
+          axial load. Now a beam snaps if either end's velocity changes
+          by more than 7.7 m/s within 20 ms, gravity aside
+          (`BEAM_BREAK_SPEED`). That is when the slab it carries (10.8 t)
+          has more kinetic energy relative to the end than the beam's
+          three plastic hinges take through 0.05 rad (320 kJ).
+      - Tried and dropped:
+        - Rigid beam-to-column joints that let go of their beam when they
+          fracture made the frame stiffer and crushed fewer members (the
+          pile was still 4 pieces).
+        - Breaking a bay by the impact energy it absorbs: nodes land on
+          nodes, not mid-bay, so bays took under 0.5 MJ against 1.3 MJ.
+      - `SegmentCollisionSystem` (new, §12.4): debris against the standing
+        members, as capsules 0.2 m round, with the impulse shared by lever
+        arm. Debris also hits the frame's nodes.
+      - Dust collides with the intact floors, so it no longer rises
+        through a standing slab. Dust against members and nodes was
+        dropped: it cost 0.2 ms a step and showed nothing.
+      - Imploded: 46 pieces (it was 4), about 185 beams snapped, 650
+        members torn, 23 bays whole. The roof is at 8 m 8 s after the
+        charges and about 5 m by 12 s (it was 10 m). Toppled: the roof
+        ends under 1 m, but the frame lands as one piece, its columns
+        lying on their side still joining the floors.
+      - Speed: about 0.85 ms a step after the charges (it was 0.5): floors
+        0.2, members 0.2, debris against nodes 0.1, forces 0.25. The
+        viewer runs at about half real time after the charges.
+      - Tests:
+        - `SegmentCollisionSystemTest` (3): a quarter-span strike shared
+          3:1 with momentum kept and the right bounce; friction capped and
+          a strike past the end; spawned, destroyed, torn and receding
+          cases.
+        - `DemolitionTest` +2: the break speed lies between a half-storey
+          and a full-storey drop, nothing snaps while it stands, and
+          braces and columns have their crush strains; a puff rising
+          under the roof stays under it, and a chunk dropped on a beam
+          stops on it.
+        - Imploded, it now asks for more than 20 pieces and 50 snapped
+          beams, and a roof above 6 m (it was 8).
+- [ ] Gaps:
+      - The beam break is an energy criterion, not bending: beams still
+        carry only axial load.
+      - A toppled frame lands as one piece.
+      - Dust doesn't hit members or nodes, and there is no air flow round
+        the building.
+      - Slower than real time after the charges.
 
 ## Earthquake (`earthquake`, §5.1/§6/§9.6, 2026-12-03)
 - [x] **`BracedFrame`**: the demolition scene's building pulled out so both

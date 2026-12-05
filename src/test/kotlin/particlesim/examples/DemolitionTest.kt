@@ -86,12 +86,58 @@ class DemolitionTest {
         val crushed = d.members.indices.count { d.truss.isTorn(it) && d.truss.hasBuckled(it) }
         assertTrue(crushed > 50, "$crushed crushed")
         assertTrue(d.members.indices.count { d.truss.isTorn(it) } > cut + 50)
-        assertTrue(d.pieces() > 1, "${d.pieces()} pieces")
+        // The floors break up: beams snap under their slabs, braces' connections let go.
+        assertTrue(d.pieces() > 20, "${d.pieces()} pieces")
+        assertTrue(d.snapped > 50, "${d.snapped} beams snapped")
         assertTrue(d.baysIntact in 1 until 120, "${d.baysIntact} bays whole")
         assertTrue(d.dust().size in 1..Demolition.MAX_DUST && d.debris().size in 1..Demolition.MAX_DEBRIS)
         assertTrue(d.debris().all { d.store.position(it).y > -0.01 }, "no debris through the ground")
-        // The floors still standing hold the storeys apart: ten storeys don't pile lower than
-        // about a metre each.
-        assertTrue(d.roofHeight() > 8.0, "roof down to ${d.roofHeight()} m")
+        // The pile still holds the storeys apart: ten storeys don't pile lower than about 0.6 m
+        // each (a demolition's rubble is commonly a fifth to a third of the building's height).
+        assertTrue(d.roofHeight() > 6.0, "roof down to ${d.roofHeight()} m")
+    }
+
+    @Test
+    fun `a beam snaps when its end is stopped dead from a storey's fall, not half of one, and none snap while it stands`() {
+        val fullStorey = kotlin.math.sqrt(2 * STANDARD_GRAVITY * Demolition.STOREY)
+        val halfStorey = kotlin.math.sqrt(STANDARD_GRAVITY * Demolition.STOREY)
+        assertTrue(Demolition.BEAM_BREAK_SPEED in halfStorey..fullStorey, "${Demolition.BEAM_BREAK_SPEED} m/s")
+        // ½ m v² at the break speed is the beam's plastic energy.
+        assertEquals(Demolition.BEAM_BREAK_ENERGY, 0.5 * Demolition.BEAM_SLAB_MASS * Demolition.BEAM_BREAK_SPEED * Demolition.BEAM_BREAK_SPEED, 1e-6)
+        val d = Demolition()
+        runTo(d, Demolition.FIRE_TIME)
+        assertEquals(0, d.snapped)
+        // Braces let go sooner than columns once buckled.
+        val brace = d.parts.indexOf(BracedFrame.Part.WALL_BRACE)
+        val column = d.parts.indexOf(BracedFrame.Part.COLUMN)
+        assertEquals(Demolition.BRACE_CRUSH_STRAIN, d.members[brace].crushStrain)
+        assertEquals(Demolition.CRUSH_STRAIN, d.members[column].crushStrain)
+    }
+
+    @Test
+    fun `dust rising under a standing floor stays under it, and debris falling on the frame is stopped by it`() {
+        val d = Demolition()
+        var t = runTo(d, Demolition.FIRE_TIME + 0.01)
+        // Under the roof slab, mid-bay, rising fast; the top storeys are still standing.
+        val roofY = d.store.position(d.node(1, 1, Demolition.STOREYS)).y
+        val puff = d.store.create(
+            position = particlesim.core.Vector3(9.0, roofY - 1.0, 9.0), velocity = particlesim.core.Vector3(0.0, 4.0, 0.0),
+            mass = particlesim.core.ScalarExpr.of(Demolition.DUST_MASS), radius = particlesim.core.ScalarExpr.of(0.5), spawnTime = t,
+        )
+        d.groups.add(Demolition.DUST_GROUP, puff)
+        // A chunk of concrete dropped onto a roof beam's middle.
+        val beamY = d.store.position(d.node(0, 0, Demolition.STOREYS)).y
+        val chunk = d.store.create(
+            position = particlesim.core.Vector3(3.0, beamY + 2.0, 0.0), velocity = particlesim.core.Vector3(0.0, -5.0, 0.0),
+            mass = particlesim.core.ScalarExpr.of(100.0), radius = particlesim.core.ScalarExpr.of(0.3), spawnTime = t,
+        )
+        d.groups.add(Demolition.DEBRIS_GROUP, chunk)
+        var highest = Double.NEGATIVE_INFINITY; var lowest = Double.POSITIVE_INFINITY
+        t = runTo(d, t + 0.5, t)
+        val slab = d.store.position(d.node(1, 1, Demolition.STOREYS)).y
+        highest = d.store.position(puff).y
+        lowest = d.store.position(chunk).y
+        assertTrue(highest < slab, "dust at $highest, the roof at $slab")
+        assertTrue(lowest > beamY - 0.5 && d.memberHits.contacts > 0, "the chunk at $lowest, on the beam at $beamY")
     }
 }

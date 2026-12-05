@@ -38,6 +38,9 @@ class BracedFrame(
     stiffnessDamping: Double = STIFFNESS_DAMPING,
     wallBraceArea: (storey: Int) -> Double = { WALL_BRACE_AREA },
     private val crushStrain: Double? = null,
+    /** A wall brace's crush strain, if it differs from [crushStrain]: a buckled brace's end
+     * connections fracture long before it has folded as short as a crushed column. */
+    private val braceCrushStrain: Double? = crushStrain,
     val lateral: Lateral = Lateral.BRACED,
     /** Each storey's joints' stiffness and strength as a fraction of the usual (a moment frame's). */
     jointScale: (storey: Int) -> Double = { 1.0 },
@@ -91,7 +94,7 @@ class BracedFrame(
             yieldStress = YIELD_STRESS,
             bucklingStress = Truss.rankineBucklingStress(YIELD_STRESS, STEEL_YOUNGS_MODULUS, length, Truss.tubeRadiusOfGyration(area)),
             ruptureStrain = RUPTURE_STRAIN,
-            crushStrain = crushStrain,
+            crushStrain = if (part == Part.WALL_BRACE) braceCrushStrain else crushStrain,
         )
         partList += part
         storeyList += storey

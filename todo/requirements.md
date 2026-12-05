@@ -528,7 +528,15 @@ run. It does not reform.
   lets a collapse spread), and tears past a rupture strain; wire rope snaps
   at its breaking force. A member given a crush strain also tears once it
   has folded that much shorter - crushed, its end connections sheared off
-  (the `demolition` scene's frame: 20%). Torn members carry nothing and aren't drawn. Turning
+  (the `demolition` scene's frame: 20%, its wall braces 5% - a buckled
+  brace's connections fracture after a few percent). Torn members carry nothing and aren't drawn.
+  A truss has no bending, so the `demolition` scene breaks a beam by the
+  inertia of the slab it carries instead: if either end's velocity changes
+  by more than `√(2E/m)` within 20 ms (gravity taken out; `m` the slab the
+  beam carries, `E` its three plastic hinges' energy through 0.05 rad),
+  the slab's kinetic energy relative to that end is more than the beam can
+  absorb, and it tears. That is about 7.7 m/s: a floor dropped one storey
+  and stopped dead breaks its beams; dropped half a storey, it doesn't. Turning
   failure off stops new failure without undoing what has happened. The
   `towerCrane`, `luffingCrane`, `gantryCrane`, `crawlerCrane`, `crawlerLuffingJib`, `guyDerrick` and
   `stiffLegDerrick` scenes' checkbox; the
@@ -1874,7 +1882,14 @@ main lever for performance.
   range, a correction to this section's original "one structure serves
   both" plan.
 - **Narrow phase**: sphere–sphere (particle–particle), sphere–plane,
-  sphere–box, sphere–sphere-collider (particle–static sphere).
+  sphere–box, sphere–sphere-collider (particle–static sphere), and
+  sphere–member (`SegmentCollisionSystem`): a sphere against the capsule
+  round the line between two particles, a truss member. The point struck,
+  a fraction `s` along, has its mass shared by lever arm
+  (`1/m_eff = 1/m + (1−s)²/m_a + s²/m_b`). The impulse goes `(1−s)` and
+  `s` to the two ends, so momentum is kept. The members go into the shared
+  grid, listed at points no more than a cell apart; each sphere looks in
+  the cells round it.
 - **Timing**: discrete, checked once per integration step by default —
   simplest to implement and reason about. Fast-moving particles — or now,
   fast-moving colliders (§12.5) — can tunnel through a thin collider (or a

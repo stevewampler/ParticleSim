@@ -5,6 +5,8 @@ import particlesim.collision.ParticleColliderRule
 import particlesim.collision.ParticleCollisionRule
 import particlesim.collision.ParticleCollisionSystem
 import particlesim.collision.PlaneCollider
+import particlesim.collision.SegmentCollisionRule
+import particlesim.collision.SegmentCollisionSystem
 import particlesim.collision.SurfaceCollisionRule
 import particlesim.collision.SurfaceCollisionSystem
 import particlesim.core.Groups
@@ -74,7 +76,7 @@ class Demolition(
 
     val store = ParticleStore()
     val groups = Groups()
-    val frame = BracedFrame(store, groups, nodeRadius, crushStrain = CRUSH_STRAIN)
+    val frame = BracedFrame(store, groups, nodeRadius, crushStrain = CRUSH_STRAIN, braceCrushStrain = BRACE_CRUSH_STRAIN)
     val truss: Truss get() = frame.truss
     val members: List<Truss.Member> get() = frame.members
     val parts: List<BracedFrame.Part> get() = frame.parts
@@ -107,14 +109,26 @@ class Demolition(
         return SurfaceCollisionSystem(listOf(
             SurfaceCollisionRule(FRAME_GROUP, surface, restitution = 0.0, staticFriction = 0.5, kineticFriction = 0.4, skipOwnTriangles = true),
             SurfaceCollisionRule(DEBRIS_GROUP, surface, restitution = 0.2, staticFriction = 0.6, kineticFriction = 0.5),
+            SurfaceCollisionRule(DUST_GROUP, surface, restitution = 0.0),
         ))
     }
+
+    /** Debris against the frame's standing members (its nodes are spheres in [nodeHits]). */
+    val memberHits = SegmentCollisionSystem(
+        frame.members.map { it.a to it.b }, MEMBER_RADIUS,
+        listOf(SegmentCollisionRule(DEBRIS_GROUP, restitution = 0.2, friction = 0.5)),
+        active = { !truss.isTorn(it) },
+    )
 
     val rubble = Rubble(SEED)
     private val wasTorn = BooleanArray(frame.members.size)
     private val bayBroken = BooleanArray(frame.bays.size)
     private val nodeCollisions = ParticleCollisionSystem(listOf(
         ParticleCollisionRule(groupA = BUILDING_GROUP, restitution = 0.0, staticFriction = 0.5, kineticFriction = 0.4),
+    ))
+    /** Debris against the frame's nodes. */
+    private val nodeHits = ParticleCollisionSystem(listOf(
+        ParticleCollisionRule(groupA = DEBRIS_GROUP, groupB = BUILDING_GROUP, restitution = 0.2, staticFriction = 0.6, kineticFriction = 0.5),
     ))
 
     /** The members each charge cuts, and when: (time, members). */
@@ -164,8 +178,31 @@ class Demolition(
         val impacts = frameNodes.filter { store.position(it).y < nodeRadius && store.velocity(it).y < -IMPACT_SPEED }
         groundCollisions.resolve(store, groups, now, dt)
         nodeCollisions.resolve(store, groups, constraints)
+        nodeHits.resolve(store, groups, constraints)
         floorCollisions.resolve(store, groups, now, dt)
+        memberHits.resolve(store, groups)
         destruction.resolve(store, groups, forces, now, dt)
+        // A beam whose end was stopped short over the last [JOLT_WINDOW] s (by a collision or the
+        // column under it - anything but gravity): the slab it carries keeps going, and if that
+        // slab's kinetic energy relative to the end is more than the beam can absorb bending, it
+        // breaks (in member order).
+        val slot = joltStep % JOLT_STEPS
+        val warm = joltStep >= JOLT_STEPS
+        for ((k, id) in frameNodes.withIndex()) {
+            val v = store.velocity(id)
+            val i = k * JOLT_STEPS + slot
+            if (warm) {
+                val dx = v.x - pastVx[i]; val dy = v.y - pastVy[i] + STANDARD_GRAVITY * JOLT_STEPS * dt; val dz = v.z - pastVz[i]
+                jolt[k] = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
+            }
+            pastVx[i] = v.x; pastVy[i] = v.y; pastVz[i] = v.z
+        }
+        joltStep++
+        for (m in beams) if (!truss.isTorn(m)) {
+            val a = slotOfNode[members[m].a]; val b = slotOfNode[members[m].b]
+            val worst = maxOf(if (a != null) jolt[a] else 0.0, if (b != null) jolt[b] else 0.0)
+            if (worst > BEAM_BREAK_SPEED) { truss.cut(m); snapped++ }
+        }
         // What tore and broke this step, in member and bay order (the truss tears members on its
         // chunk threads; reading the flags after the step keeps the spawning in one fixed order).
         val torn = ArrayList<Int>()
@@ -178,6 +215,20 @@ class Demolition(
         }
         rubble.spawn(torn, charged.toSet(), broken, impacts, now)
     }
+
+    // Each frame node's velocity over the last JOLT_STEPS steps, a ring buffer.
+    private val pastVx = DoubleArray(frameNodes.size * JOLT_STEPS)
+    private val pastVy = DoubleArray(frameNodes.size * JOLT_STEPS)
+    private val pastVz = DoubleArray(frameNodes.size * JOLT_STEPS)
+    private var joltStep = 0
+    private val slotOfNode: Map<Int, Int> = frameNodes.withIndex().associate { (k, id) -> id to k }
+    /** Each frame node's change of velocity over the last [JOLT_WINDOW] s, gravity's taken out, m/s. */
+    private val jolt = DoubleArray(frameNodes.size)
+    private val beams = members.indices.filter { parts[it] == BracedFrame.Part.BEAM }
+
+    /** How many beams have snapped under the slab they carry. */
+    var snapped = 0
+        private set
 
     /** How many bays of slab are still whole. */
     val baysIntact: Int get() = intactBays
@@ -334,6 +385,35 @@ class Demolition(
 
         /** A buckled member folded this much shorter tears - its end connections shear off. */
         const val CRUSH_STRAIN = 0.2
+        /**
+         * A buckled wall brace tears once it has folded this much shorter: a brace's end connections
+         * fracture after a few percent of buckled shortening (storey drifts of 2-4% in brace tests).
+         * At the columns' 20% a crushed storey's braces, only about 13% shorter, held the pile together.
+         */
+        const val BRACE_CRUSH_STRAIN = 0.05
+        /**
+         * kg: the slab a beam carries - half of each of the two bays it spans between, at the floor
+         * load.
+         */
+        const val BEAM_SLAB_MASS = FLOOR_LOAD * BracedFrame.BAY * BracedFrame.BAY / 2
+        /**
+         * J: what a beam absorbs bending before it breaks - a fixed-ended beam's three plastic
+         * hinges (rotations θ, 2θ, θ) at its plastic moment, through θ = 0.05 rad.
+         */
+        const val BEAM_BREAK_ENERGY = BracedFrame.BEAM_PLASTIC_MOMENT * 4 * 0.05
+        /**
+         * m/s: a beam's end stopped (or flung) by this much within [JOLT_WINDOW] breaks it -
+         * its slab's kinetic energy relative to the end, `½ m Δv²`, is then more than
+         * [BEAM_BREAK_ENERGY]. About 7.7 m/s: a floor dropped one storey (8.4 m/s) and stopped
+         * dead breaks its beams; dropped half a storey, it doesn't.
+         */
+        val BEAM_BREAK_SPEED = kotlin.math.sqrt(2 * BEAM_BREAK_ENERGY / BEAM_SLAB_MASS)
+        /** s: how quickly a beam's end must be stopped for its slab to break it - an impact, not
+         * a floor let down slowly. */
+        const val JOLT_WINDOW = 0.02
+        const val JOLT_STEPS = 40 // JOLT_WINDOW / DT
+        /** m: a member's half-width, for what hits it - about a W-section's. */
+        const val MEMBER_RADIUS = 0.2
         const val SEED = 1L
 
         const val DUST_GROUP = "dust"
