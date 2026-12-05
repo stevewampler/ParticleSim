@@ -7672,6 +7672,30 @@ Bigger projects:
       and `rock`, each restarting, and `speed` (real time / 5x / 20x; a
       time-lapse that runs several colony steps per viewer step). At 81 ×
       81 ground vertices the viewer fell behind. `AntColonySceneTest` (2).
+- [x] **Leaving dead trails, new food** (`ant-foraging`, 2026-12-05): once
+      every pile was eaten nothing more turned up, and about 30 ants milled
+      for ten minutes round an eaten pile's spot, following its food trail
+      to nothing. Now:
+      - an ant that reaches an eaten pile's spot (remembered for 10 min)
+        goes home empty-handed along the home trail, laying a third,
+        repellent pheromone (half-life 120 s). Searching ants follow the
+        food trail minus three times that mark - Pharaoh's ants' "no entry"
+        signal (Robinson et al., Nature 2005). A minute after a pile is
+        eaten, about 1 ant is near its spot instead of 30;
+      - new piles (400-1500 crumbs) turn up 90 s apart on average, up to 4
+        with food at once, at least 0.25 m out and 0.2 m from other piles,
+        from their own random stream. Over 20 minutes about 6 turn up and 6
+        are eaten, and the colony keeps foraging (about 130 carrying).
+      - Scene: no-entry marks tint the ground red; ants coming home
+        empty-handed are drawn reddish; piles are made and destroyed as
+        they turn up and are eaten. A `new food` option (restarting). The
+        readouts are now piles with food, crumbs left, and piles eaten up
+        (the three fixed piles' readouts are gone).
+      - Tested: ants turn home from an eaten pile and crowd its spot less
+        than half as much as without the mark; new piles turn up spaced
+        out, within the limits, get eaten, and every crumb is accounted
+        for; the scene draws exactly the piles with food, and a new one
+        appears.
 - [ ] Gaps: ants don't collide with each other or queue on a trail; no
       recruitment differences by food quality; the trail field isn't
       checkpointed (no scene checkpoints yet).

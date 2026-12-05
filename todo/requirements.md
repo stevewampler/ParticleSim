@@ -654,7 +654,12 @@ sense ahead of themselves, and that evaporates (a half-life) and diffuses
 between steps. Ants foraging are the worked example (`antColony`, §9.6):
 two trail pheromones, one laid while searching (pointing home), one while
 carrying (pointing to food), each agent turning toward the stronger of its
-two antennae when the difference is above what it can smell. The agents
+two antennae when the difference is above what it can smell. A field can
+also repel: ants that find a source exhausted go home laying a "no entry"
+mark that cancels the attractive trail where it lies, so the colony leaves
+a dead trail without waiting for it to fade. The world the agents act in
+can change too - new food sources appear at random, from their own seeded
+stream so the agents' stream is untouched. The agents
 are ordinary particles moved by a steering force (velocity relaxed toward
 the heading at walking speed); headings, sensing and depositing run
 between steps in a fixed order with one seeded random stream, so results

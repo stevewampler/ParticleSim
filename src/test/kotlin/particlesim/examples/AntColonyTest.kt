@@ -29,7 +29,7 @@ class AntColonyTest {
 
     @Test
     fun `ants walk at their walking speed and bring food home, the nearest pile first`() {
-        val colony = AntColony(rock = false)
+        val colony = AntColony(rock = false, newFood = false)
         var t = 0.0
         while (t < 240.0) { colony.step(t); t += AntColony.DT }
         val speeds = colony.ids.map { colony.store.velocity(it).length() }
@@ -45,7 +45,7 @@ class AntColonyTest {
     @Test
     fun `with the rock across its way the nearest pile is worked more slowly`() {
         fun taken(rock: Boolean): Int {
-            val colony = AntColony(rock = rock)
+            val colony = AntColony(rock = rock, newFood = false)
             var t = 0.0
             while (t < 180.0) { colony.step(t); t += AntColony.DT }
             assertTrue(colony.ids.none { kotlin.math.hypot(colony.store.position(it).x - AntColony.ROCK.x, colony.store.position(it).z - AntColony.ROCK.z) < AntColony.ROCK_RADIUS - 1e-9 } || !rock)
@@ -53,6 +53,55 @@ class AntColonyTest {
         }
         val open = taken(false); val blocked = taken(true)
         assertTrue(blocked < 0.7 * open, "nearest pile: $blocked with the rock, $open without")
+    }
+
+    @Test
+    fun `ants that find a pile eaten up go home marking the way, and don't crowd its empty spot`() {
+        fun crowd(withNoEntry: Boolean): Pair<AntColony, Int> {
+            // One small pile: soon eaten up, its trail still strong.
+            val colony = AntColony(rock = false, newFood = false)
+            colony.piles.retainAll { it === colony.piles[0] }
+            colony.piles[0].food = 300
+            var t = 0.0
+            var marked = false
+            while (colony.piles[0].food > 0) { colony.step(t); t += AntColony.DT }
+            val spot = colony.piles[0].position
+            val end = t + 120.0
+            if (!withNoEntry) colony.piles.clear() // nothing remembered: no ant turns back
+            while (t < end) {
+                colony.step(t); t += AntColony.DT
+                if (colony.ids.any { colony.isReturningEmpty(it) }) marked = true
+            }
+            assertEquals(withNoEntry, marked)
+            return colony to colony.ids.count { kotlin.math.hypot(colony.store.position(it).x - spot.x, colony.store.position(it).z - spot.z) < 0.08 }
+        }
+        val (colony, near) = crowd(true)
+        val (_, nearWithout) = crowd(false)
+        assertTrue(colony.noEntry.total() > 0)
+        assertTrue(near < nearWithout / 2, "near the empty spot: $near marked, $nearWithout not")
+    }
+
+    @Test
+    fun `new piles turn up at random places, spaced out and clear of the nest, and get eaten`() {
+        val colony = AntColony()
+        var t = 0.0
+        var most = 0
+        val seen = HashSet<AntColony.Pile>()
+        while (t < 1200.0) {
+            colony.step(t); t += AntColony.DT
+            most = maxOf(most, colony.livePiles().size)
+            seen += colony.piles
+        }
+        assertTrue(colony.pilesAppeared >= 5, "appeared ${colony.pilesAppeared}")
+        assertTrue(most <= AntColony.MAX_PILES)
+        assertTrue(colony.pilesEaten >= 4, "eaten ${colony.pilesEaten}")
+        for (pile in seen) {
+            val r = kotlin.math.hypot(pile.position.x, pile.position.z)
+            assertTrue(r >= AntColony.NEW_PILE_MIN_DISTANCE - 1e-9 && kotlin.math.abs(pile.position.x) < AntColony.ARENA && kotlin.math.abs(pile.position.z) < AntColony.ARENA)
+            assertTrue(pile.size in AntColony.NEW_PILE_MIN..AntColony.PILE_FOOD)
+        }
+        assertTrue(colony.carriers() > 0, "still foraging at 20 minutes")
+        assertEquals(colony.delivered + colony.carriers(), seen.sumOf { it.size - it.food }, "every crumb taken is home or carried")
     }
 
     @Test

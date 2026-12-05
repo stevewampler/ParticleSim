@@ -97,24 +97,44 @@ class PheromoneField(val halfSize: Double, val cell: Double, val halfLife: Doubl
  * laying and picking up run between steps in id order with one seeded random stream, so a run is
  * the same for any thread count. Modelling values in the range reported for small ants (body
  * 5 mm, a few cm/s), not one species; trails fade much faster than real ones so a demo shows it.
+ *
+ * A pile eaten up leaves a food trail to nothing, which would take minutes to fade. An ant that
+ * follows it to the empty spot turns for home empty-handed along the home trail, marking the way
+ * with a third, repellent pheromone ([noEntry]) - the "no entry" signal Pharaoh's ants lay on an
+ * unrewarding branch (Robinson et al., Nature 2005). Searching ants follow the food trail less
+ * where it's marked so, and go back to searching elsewhere. With [newFood] on, new piles turn up
+ * at random places from time to time ([NEW_PILE_INTERVAL] apart on average, up to [MAX_PILES] at
+ * once), each of a random size - drawn from their own random stream, so the ants' don't change.
  */
 class AntColony(
     val ants: Int = DEFAULT_ANTS,
     val seed: Long = 7,
     /** Whether the rock lies across the way to the nearest pile. */
     val rock: Boolean = true,
+    /** Whether new piles of food turn up from time to time. */
+    val newFood: Boolean = true,
     private val integrator: Integrator = Integrator(executor = Integrator.sharedPool),
 ) {
     val store = ParticleStore()
     val groups = Groups()
     private val random = java.util.Random(seed)
 
-    /** Food piles: where, and how much is left (crumbs). */
-    class Pile(val position: Vector3, var food: Int)
-    val piles = PILES.map { Pile(it, PILE_FOOD) }
+    private val foodRandom = java.util.Random(seed * 31 + 17)
+
+    /** A food pile: where, how much it started with and how much is left (crumbs). */
+    class Pile(val position: Vector3, val size: Int, val appeared: Double) {
+        var food = size
+        /** When it was eaten up - its spot is remembered for a while as empty. */
+        var emptiedAt = Double.NaN
+    }
+    /** The piles with food, and those eaten up in the last [EMPTY_MEMORY] seconds. */
+    val piles = ArrayList<Pile>(PILES.map { Pile(it, PILE_FOOD, 0.0) })
+    private var nextPile = if (newFood) nextPileDelay() else Double.POSITIVE_INFINITY
 
     val toHome = PheromoneField(ARENA, CELL, HALF_LIFE, DIFFUSION)
     val toFood = PheromoneField(ARENA, CELL, HALF_LIFE, DIFFUSION)
+    /** The repellent "no entry" mark, laid by ants coming back empty-handed. */
+    val noEntry = PheromoneField(ARENA, CELL, NO_ENTRY_HALF_LIFE, DIFFUSION)
 
     val ids: List<Int> = List(ants) {
         val angle = 2 * PI * random.nextDouble()
@@ -124,6 +144,8 @@ class AntColony(
     }
     private val heading = DoubleArray(ants) { 2 * PI * random.nextDouble() }
     private val carrying = BooleanArray(ants)
+    /** Coming home empty-handed from a pile found eaten up. */
+    private val returningEmpty = BooleanArray(ants)
     /** Seconds since it left the nest (searching) or the food (carrying). */
     private val since = DoubleArray(ants)
     private val desired = Array(ants) { Vector3.ZERO }
@@ -132,6 +154,13 @@ class AntColony(
     /** Crumbs carried home so far. */
     var delivered = 0
         private set
+
+    /** Piles that have turned up since the start, and piles eaten up. */
+    var pilesAppeared = 0
+        private set
+    var pilesEaten = 0
+        private set
+    private var clock = 0.0
 
     /** Steers each ant toward its heading at [WALK]: `m (v_want - v) / τ`, horizontal only. */
     private val steering = object : Force {
@@ -151,27 +180,59 @@ class AntColony(
 
     fun isCarrying(id: Int): Boolean = carrying[indexOf.getValue(id)]
 
+    fun isReturningEmpty(id: Int): Boolean = returningEmpty[indexOf.getValue(id)]
+
     fun step(t: Double) {
         steer()
         integrator.step(store, groups, forces, emptyList(), t, DT)
         handle()
         toHome.advance(DT)
         toFood.advance(DT)
+        noEntry.advance(DT)
+        clock += DT
+        updatePiles()
     }
+
+    /** Piles with food left. */
+    fun livePiles(): List<Pile> = piles.filter { it.food > 0 }
+
+    /** Forgets old empty spots and lets new piles turn up. */
+    private fun updatePiles() {
+        piles.removeAll { it.food == 0 && clock - it.emptiedAt > EMPTY_MEMORY }
+        if (clock < nextPile) return
+        nextPile = clock + nextPileDelay()
+        if (livePiles().size >= MAX_PILES) return
+        // A random spot clear of the nest, the rock, the edge and the other piles; give up after a few tries.
+        repeat(20) {
+            val angle = 2 * PI * foodRandom.nextDouble()
+            val r = NEW_PILE_MIN_DISTANCE + (ARENA - EDGE - 0.08 - NEW_PILE_MIN_DISTANCE) * foodRandom.nextDouble()
+            val p = Vector3(r * cos(angle), 0.0, r * sin(angle))
+            val clear = (!rock || hypot(p.x - ROCK.x, p.z - ROCK.z) > ROCK_RADIUS + 0.05) &&
+                piles.none { hypot(p.x - it.position.x, p.z - it.position.z) < NEW_PILE_SPACING }
+            if (clear) {
+                val size = NEW_PILE_MIN + foodRandom.nextInt(NEW_PILE_MAX - NEW_PILE_MIN + 1)
+                piles += Pile(p, size, clock)
+                pilesAppeared++
+                return
+            }
+        }
+    }
+
+    private fun nextPileDelay(): Double = -NEW_PILE_INTERVAL * ln(1 - foodRandom.nextDouble())
 
     private fun steer() {
         val noise = WANDER * sqrt(DT)
         for (i in ids.indices) {
             val p = store.position(ids[i])
             var h = heading[i]
-            val goal = if (carrying[i]) nestIfSmelled(p) else foodIfSeen(p)
+            val homeward = carrying[i] || returningEmpty[i]
+            val goal = if (homeward) nestIfSmelled(p) else foodIfSeen(p)
             if (goal != null) {
                 h = turnToward(h, kotlin.math.atan2(goal.z - p.z, goal.x - p.x))
             } else {
-                val field = if (carrying[i]) toHome else toFood
-                val left = smell(field, p, h + SENSE_ANGLE)
-                val ahead = smell(field, p, h)
-                val right = smell(field, p, h - SENSE_ANGLE)
+                val left = trail(homeward, p, h + SENSE_ANGLE)
+                val ahead = trail(homeward, p, h)
+                val right = trail(homeward, p, h - SENSE_ANGLE)
                 // Too faint to smell, or no clear difference: no trail to follow.
                 val strongest = maxOf(left, ahead, right)
                 if (strongest > DETECT && (left > ahead || right > ahead) && kotlin.math.abs(left - right) > CONTRAST * strongest) {
@@ -201,8 +262,12 @@ class AntColony(
         return h + d.coerceIn(-TURN_RATE * DT * 2, TURN_RATE * DT * 2)
     }
 
-    private fun smell(field: PheromoneField, p: Vector3, angle: Double) =
-        field.at(p.x + SENSE_DIST * cos(angle), p.z + SENSE_DIST * sin(angle))
+    /** The trail an ant follows, smelled at [angle]: the home trail going home; searching, the
+     * food trail, less where it's marked "no entry". */
+    private fun trail(homeward: Boolean, p: Vector3, angle: Double): Double {
+        val x = p.x + SENSE_DIST * cos(angle); val z = p.z + SENSE_DIST * sin(angle)
+        return if (homeward) toHome.at(x, z) else (toFood.at(x, z) - NO_ENTRY_WEIGHT * noEntry.at(x, z)).coerceAtLeast(0.0)
+    }
 
     private fun nestIfSmelled(p: Vector3): Vector3? = if (hypot(p.x, p.z) < NEST_SMELL) Vector3.ZERO else null
 
@@ -227,10 +292,22 @@ class AntColony(
                 } else {
                     toFood.deposit(p.x, p.z, DEPOSIT * DT * exp(-since[i] / MEMORY))
                 }
+            } else if (returningEmpty[i]) {
+                if (hypot(p.x, p.z) < NEST_RADIUS) {
+                    returningEmpty[i] = false; since[i] = 0.0
+                    heading[i] += PI
+                } else {
+                    noEntry.deposit(p.x, p.z, NO_ENTRY_DEPOSIT * DT * exp(-since[i] / MEMORY))
+                }
             } else {
                 val pile = piles.firstOrNull { it.food > 0 && hypot(p.x - it.position.x, p.z - it.position.z) < PILE_RADIUS }
                 if (pile != null) {
                     pile.food--; carrying[i] = true; since[i] = 0.0
+                    heading[i] += PI
+                    if (pile.food == 0) { pile.emptiedAt = clock; pilesEaten++ }
+                } else if (piles.any { it.food == 0 && hypot(p.x - it.position.x, p.z - it.position.z) < PILE_RADIUS }) {
+                    // Nothing left where the trail led: home empty-handed, marking the way.
+                    returningEmpty[i] = true; since[i] = 0.0
                     heading[i] += PI
                 } else {
                     toHome.deposit(p.x, p.z, DEPOSIT * DT * exp(-since[i] / MEMORY))
@@ -272,6 +349,21 @@ class AntColony(
         const val MEMORY = 30.0
         const val HALF_LIFE = 60.0
         const val DIFFUSION = 2e-6
+        /** The repellent mark: how much an ant coming back empty-handed lays, how long it lasts,
+         * and how much of the food trail a unit of it cancels. */
+        const val NO_ENTRY_DEPOSIT = 1.0
+        const val NO_ENTRY_HALF_LIFE = 120.0
+        const val NO_ENTRY_WEIGHT = 3.0
+        /** s: an empty pile's spot is remembered this long. */
+        const val EMPTY_MEMORY = 600.0
+        /** New piles: mean seconds apart, at most this many with food at once, their size range,
+         * how far out from the nest and apart from each other. */
+        const val NEW_PILE_INTERVAL = 90.0
+        const val MAX_PILES = 4
+        const val NEW_PILE_MIN = 400
+        const val NEW_PILE_MAX = 1500
+        const val NEW_PILE_MIN_DISTANCE = 0.25
+        const val NEW_PILE_SPACING = 0.2
         val PILES = listOf(Vector3(0.42, 0.0, 0.1), Vector3(-0.3, 0.0, 0.5), Vector3(-0.2, 0.0, -0.62))
         /** The rock, across the way to the nearest pile. */
         val ROCK = Vector3(0.22, 0.0, 0.05)
