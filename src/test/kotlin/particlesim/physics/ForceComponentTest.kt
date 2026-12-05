@@ -143,6 +143,23 @@ class ForceComponentTest {
     }
 
     @Test
+    fun `field drag pulls each particle toward the air where it is`() {
+        val store = ParticleStore()
+        val groups = Groups()
+        val west = store.create(position = Vector3(-1.0, 0.0, 0.0), velocity = Vector3(1.0, 0.0, 0.0))
+        val east = store.create(position = Vector3(1.0, 2.0, 0.0), velocity = Vector3(1.0, 0.0, 0.0))
+        groups.add("g", west); groups.add("g", east)
+        // Air blowing +x at 3 m/s west of the origin, still to the east of it.
+        val drag = FieldDrag("g", coefficient = 2.0, air = { p, _ -> if (p.x < 0.0) Vector3(3.0, 0.0, 0.0) else Vector3.ZERO })
+        assertEquals(Vector3(4.0, 0.0, 0.0), netForceOn(west, store, groups, drag))
+        assertEquals(Vector3(-2.0, 0.0, 0.0), netForceOn(east, store, groups, drag))
+        assertTrue(drag.setField("coefficient", FieldValue.Scalar(1.0)))
+        assertEquals(Vector3(2.0, 0.0, 0.0), netForceOn(west, store, groups, drag))
+        groups.setEnabled("g", false)
+        assertEquals(Vector3.ZERO, netForceOn(west, store, groups, drag))
+    }
+
+    @Test
     fun `uniform gravity's sampleAt returns the constant acceleration everywhere, for the arrow renderer`() {
         val gravity = UniformGravity("g", Vector3(0.0, -9.8, 0.0))
         assertEquals(Vector3(0.0, -9.8, 0.0), gravity.sampleAt(Vector3(50.0, 50.0, 50.0), t = 123.0))

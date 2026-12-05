@@ -380,7 +380,10 @@ targeted for visualization.
   (§10.4). It may be given an air velocity, in which case it opposes velocity
   *relative to that air*, so light particles end up drifting with it (the
   `fireworks` scene's smoke, §14); that air velocity is then live-editable
-  too, as `wind`.
+  too, as `wind`. The air velocity may instead be a field of position and
+  time (linear drag only, new requirement 2026-12-04) - e.g. a wind that
+  slackens in the lee of a house, so blown snow drifts there (the
+  `snowfall` scene, §9.6).
 - **Buoyancy**: an upward push of `mass × acceleration × e^(-age/decay)`,
   age counted from spawn - hot gas rising, then hanging once it has cooled.
   With a drag it becomes a rise speed (the fireworks' smoke, §14).

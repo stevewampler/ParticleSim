@@ -7040,8 +7040,8 @@ Mostly existing parts:
 - [x] **Waterfall** (§14.1/§10.2): built 2026-12-04, see "Waterfall"
       below. (A fountain is the `sparks` scene's emitter pointed up with
       water's numbers; not built separately.)
-- [ ] **Snowfall with drifting**: emitters, `CurlNoiseTurbulence` and wind
-      (§5.2), flakes settling and sleeping on surfaces (§12.7).
+- [x] **Snowfall with drifting** (§5.2/§12.5): built 2026-12-04, see
+      "Snowfall" below. Without sleeping (§12.7, still deferred).
 - [ ] **Hanging chain / rope bridge**: springs, fixed points (§6) and break
       limits (§5.4), swaying under wind or a walker's load until it snaps.
 - [x] **Galaxy collision** (§5.2): built 2026-12-03, see "Galaxy
@@ -7327,6 +7327,39 @@ Bigger projects:
       (icy/wet/rough), both restarting. Readouts: countdown or time since
       release, run-out past the foot, mean rock speed, rocks still on the
       slope. The fence is drawn until release.
+
+## Snowfall (`snowfall`, §5.2/§12.5/§14.1/§9.6, 2026-12-04)
+- [x] **`FieldDrag`** (§5.2): linear drag toward an air velocity that varies
+      with position and time, `-c (v - air(p, t))` - `Drag` with a field in
+      place of one wind. The field must be a pure function (called from every
+      chunk). `coefficient` editable.
+      - Tested: each particle pulled toward the air where it is; editing the
+        coefficient; nothing while the group is disabled.
+- [x] **The model** (`Snowfall`): an `Emitter` 8 m up, upwind of a yard,
+      releases snow parcels (12 cm, 20 g) at 250 a second. Drag set for a
+      1 m/s fall speed, `c = m g / v`, toward a wind field: +x at 3 m/s above
+      2 m, a quarter-power profile below, slackened in a wake behind each
+      obstacle (from 10% just behind back to full over 6 heights, under a lid
+      that thins downwind) and to 30% in a bow zone two heights in front.
+      Curl-noise eddies on top. Landed snow isn't stuck: it moves wherever the
+      ground wind beats friction (0.7, i.e. where `u > 0.7 m/s`), so blown
+      snow stops in the slack air and drifts build there; parcels collide
+      with each other (two passes), the ground and the house, so drifts gain
+      depth. The fence is a snow fence (about half gaps): it slows the wind
+      but has no collider, so snow passes through and drops behind it. Snow
+      leaving the yard is destroyed; the cover is capped at 12000 (emission
+      `STOP`s there - never evicting, which would eat the drifts). The wind
+      field is a modelling choice, not a flow calculation. Cost rises with
+      the snow lying: about 80% of real time by 50 s.
+      - Tested: in still air (no eddies) snow falls at 1 m/s, and in the
+        open it rides the wind at its speed; the wind field's lee, recovery,
+        bow, sides and lid; after 50 s cover behind the fence and the house
+        over twice the open ground's and in front of the house over four
+        times; no snow inside the house; the same with and without the pool.
+- [x] **The scene**: snow as white dots drawn a little larger than they
+      collide; the fence drawn as posts and slats. Options, both live: `wind`
+      (calm, breeze 3, gale 6 m/s) and `snow` (light, steady, heavy).
+      Readouts: parcels (noting the cap), lying, deepest drift, blown out.
 
 ## Docs (ongoing, not a phase)
 - [ ] Keep `todo/requirements.md` current as design decisions change

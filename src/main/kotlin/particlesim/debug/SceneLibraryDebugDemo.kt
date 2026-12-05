@@ -72,6 +72,7 @@ fun main(args: Array<String>) {
         "fishSchool" to { FishSchoolScene() },
         "waterfall" to { WaterfallScene() },
         "avalanche" to { AvalancheScene() },
+        "snowfall" to { SnowfallScene() },
     )
     val requestedScene = args.getOrNull(0)
     if (requestedScene != null && requestedScene !in factories) {
