@@ -1,6 +1,7 @@
 package particlesim.debug
 
 import particlesim.collision.Collider
+import particlesim.collision.RevolvedWallCollider
 import particlesim.core.ParticleStore
 import particlesim.core.Vector3
 import particlesim.render.ArrowSampling
@@ -95,7 +96,7 @@ class DebugRenderer(
         wsServer.broadcastFrame(
             BinaryFrame.encode(
                 t, step, store, ids, connections, camera, lineColors, connectionNames, sphereRadii, particleColors, allMeshes,
-                allArrowGroups, visibleIds, registry, colliders.filter { it.active }, events, availableScenes, activeScene, lights,
+                allArrowGroups, visibleIds, registry, colliders.filter { it.active && it !is RevolvedWallCollider }, events, availableScenes, activeScene, lights,
                 hiddenByDefaultGroups, connectionStyles, shownByDefaultArrows, skyColor, solidParticleColors,
                 accelerations, trailSeconds, options, lineLegend, restPositions, deformationScale, controls,
                 puffs, skyHorizonColor, readouts, birdGlyphs, fishGlyphs,

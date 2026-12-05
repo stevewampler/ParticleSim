@@ -1694,6 +1694,13 @@ displace it, not that it can't be authored to move (§12.5):
 - **Plane** (e.g. ground, walls): point + normal.
 - **Box**: axis-aligned or oriented, min/max extents.
 - **Sphere**: center + radius.
+- **Wall of revolution** (new requirement, 2026-12-05): a thin wall
+  spun about a vertical axis from a profile of (radius, height) points,
+  holding particles *inside* it - a glass hourglass, a silo and its
+  hopper, a funnel. Open at both ends (a closed vessel adds a plane for a
+  floor or lid); a particle just through the wall is pushed back in, one
+  well outside is left alone. Drawn by its scene as a mesh, not as a
+  collider wireframe (§10.2).
 
 Colliders don't have simulated mass or inertia — nothing pushes back on
 one — but the point/center fields are **expression-capable**, so a moving
@@ -1821,7 +1828,28 @@ main lever for performance.
   several - each pass carries support one more layer down - or it stays
   soft and spreads flat whatever its friction; with enough passes it
   stands at an angle of repose that rises with friction (e.g. the
-  avalanche scene, §9.6).
+  avalanche scene, §9.6). Over the passes, Coulomb's limit on a contact's
+  friction is against its whole normal impulse that step, not the
+  current pass's alone (which after the first is nearly nothing).
+- **Support sweep for deep piles** (new requirement, 2026-12-05):
+  however many passes, a pile tens of particles deep carries a standing
+  downward velocity - a few steps' worth of gravity that the passes
+  never cancel and the penetration correction keeps undoing. It never
+  comes to rest (§12.7), and it presses on an opening like a liquid's
+  head, so grain drains from a hopper like water. An opt-in final sweep
+  over the step's contacts, bottom up, with each pair's lower particle
+  treated as immovable ("shock propagation", Guendelman, Bridson &
+  Fedkiw 2003), carries the support all the way up in one sweep. It
+  gives up momentum conservation and stops the push of what's above from
+  reaching what's below, which right over a hopper's outlet throttles
+  the flow, so the caller picks which particles carry it (e.g. the
+  hourglass scene, §9.6, leaves out the grain just over the neck).
+- **Coulomb's limit on static friction** (new requirement, 2026-12-05):
+  `staticFriction` stops a resting contact's sliding however lightly
+  it's pressed, so a particle can hold on any slope - and grain piles in
+  towers. An opt-in `staticLimit` caps it at that times the contact's
+  normal impulse, so a particle holds only on slopes gentler than
+  `atan(staticLimit)`: an angle of repose. Unlimited by default.
 
 ### 12.6 Worked example: a ball bouncing on the ground
 

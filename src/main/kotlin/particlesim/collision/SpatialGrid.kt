@@ -53,11 +53,11 @@ class SpatialGrid(private val cellSize: Double) {
     private var slotX = LongArray(64)
     private var slotY = LongArray(64)
     private var slotZ = LongArray(64)
-    private var slotHead = IntArray(64) { -1 } // -1 = empty slot
+    @PublishedApi internal var slotHead = IntArray(64) { -1 } // -1 = empty slot
     private var slotTail = IntArray(64)
     private var occupied = 0
-    private var itemId = IntArray(64)
-    private var itemNext = IntArray(64)
+    @PublishedApi internal var itemId = IntArray(64)
+    @PublishedApi internal var itemNext = IntArray(64)
     private var items = 0
 
     private fun hash(x: Long, y: Long, z: Long): Int {
@@ -67,7 +67,7 @@ class SpatialGrid(private val cellSize: Double) {
     }
 
     /** The slot holding cell (x, y, z), or -1 if it has no ids. */
-    private fun find(x: Long, y: Long, z: Long): Int {
+    @PublishedApi internal fun find(x: Long, y: Long, z: Long): Int {
         val mask = slotHead.size - 1
         var i = hash(x, y, z) and mask
         while (true) {
@@ -91,7 +91,7 @@ class SpatialGrid(private val cellSize: Double) {
         }
     }
 
-    private fun cell(v: Double): Long = floor(v / cellSize).toLong()
+    @PublishedApi internal fun cell(v: Double): Long = floor(v / cellSize).toLong()
 
     fun insert(id: Int, position: Vector3) {
         if (items == itemId.size) {
@@ -122,7 +122,7 @@ class SpatialGrid(private val cellSize: Double) {
     }
 
     /** Calls [action] with each id in cell (x, y, z), in the order they were inserted. */
-    private inline fun forEachIn(x: Long, y: Long, z: Long, action: (Int) -> Unit) {
+    @PublishedApi internal inline fun forEachIn(x: Long, y: Long, z: Long, action: (Int) -> Unit) {
         val slot = find(x, y, z)
         if (slot == -1) return
         var item = slotHead[slot]
@@ -138,6 +138,12 @@ class SpatialGrid(private val cellSize: Double) {
      * Order is unspecified (bucket insertion order); a caller needing deterministic pair
      * ordering (§11) must impose it itself, the same way [ParticleCollisionSystem] does.
      */
+    /** [neighbors] without the list: [action] gets each id, in the same order. */
+    inline fun forEachNeighbor(position: Vector3, action: (Int) -> Unit) {
+        val cx = cell(position.x); val cy = cell(position.y); val cz = cell(position.z)
+        for (dx in -1L..1L) for (dy in -1L..1L) for (dz in -1L..1L) forEachIn(cx + dx, cy + dy, cz + dz, action)
+    }
+
     fun neighbors(position: Vector3): List<Int> {
         val cx = cell(position.x); val cy = cell(position.y); val cz = cell(position.z)
         val result = ArrayList<Int>()

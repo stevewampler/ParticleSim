@@ -7057,8 +7057,9 @@ Moderate new physics:
       flocking (§5.6).
 
 Bigger projects:
-- [ ] **Granular hourglass / silo flow**: many particles in a tight space;
-      pushes particle-collision performance (§12.4).
+- [x] **Granular hourglass / silo flow**: many particles in a tight space;
+      pushes particle-collision performance (§12.4). Built 2026-12-05, see
+      "Hourglass and silo" below.
 - [ ] **Bubbles / foam**: soft bodies with surface tension that merge and
       pop.
 - [x] **Earthquake on a building** (§5.1/§6): built 2026-12-03, see
@@ -7442,6 +7443,56 @@ Bigger projects:
       (a bar when breakable), and segments snapped.
       - Tested: defaults and options rebuild the bridge; a snapped segment
         drops out of the connections and is counted.
+
+## Hourglass and silo (`hourglass`, §12.2/§12.4/§12.5/§12.7/§9.6, 2026-12-05)
+- [x] **`RevolvedWallCollider`** (§12.2): a thin wall of revolution from a
+      (radius, height) profile, holding particles inside; open ends; a
+      particle just through it pushed back, one well outside left alone.
+      Not drawn as a collider wireframe (the frame encoder skips it); the
+      scene draws a mesh. `RevolvedWallColliderTest` (4).
+- [x] **`Hourglass`** (`examples/Hourglass.kt`): 2000 glass beads 2 cm
+      across, in an hourglass (two 60° cones and cylinders, a neck 3-5
+      grains across) or a silo whose hopper empties onto the floor. A plug
+      holds the neck while the grain settles (1.5 s); an hourglass is
+      turned over (the grain mirrored top to bottom) 1.5 s after the flow
+      stops. Beverloo's law for comparison. Through the medium neck about
+      135 grains/s, steady until the last fifth (Beverloo 145); the wide
+      about 275 (337). The heap below stands as a cone and partly sleeps.
+- [x] **Four contact changes** it took for grain to drain like grain
+      rather than a liquid (first try: rate falling as the level dropped,
+      grains sinking half through the glass, nothing sleeping):
+      - the support sweep, `ParticleCollisionSystem.propagateSupport`
+        (§12.5): the deep pile carried a standing 0.1 m/s fall, a head of
+        pressure on the neck. Opt-in, with a per-particle choice of which
+        carry it; the hourglass leaves out the grain within 1.5 neck
+        widths over the neck (with it there, the flow fell to a fifth of
+        Beverloo's). `SupportPropagationTest`;
+      - Coulomb's limit on static friction, `staticLimit` on both contact
+        rules (§12.5): unlimited, a resting contact held at any slope and
+        the heap stood in a tower up to the neck, choking it. Opt-in,
+        unlimited by default. `StaticLimitTest` (2);
+      - over several passes, kinetic friction is limited by the contact's
+        whole normal impulse that step, not the current pass's. Same as
+        before with one pass; changes the avalanche and snowfall slightly
+        (their tests pass unchanged). In `SupportPropagationTest`;
+      - in the scene only: stiff grain contacts (6 passes at 80%) and the
+        glass pushing grains fully out after the grain contacts.
+- [x] **Contact speed-ups** (all particle scenes): candidate pairs too far
+      apart to touch in the step are dropped when they're found; the pairs
+      are kept as primitive arrays of ids and storage slots; the response
+      runs on raw doubles in the same order as before. Bit-identical
+      results (the hourglass probe matched to the grain); the hourglass's
+      grain contacts went from 7.2 to 2.0 ms a step before the sweep.
+- [x] **`HourglassScene`**: options `vessel` (hourglass / silo) and `neck`
+      (wide / medium / narrow), each restarting; see-through glass, wooden
+      base and cap. Readouts: grains through, flow against Beverloo's,
+      depth above the neck, asleep, times turned over.
+      `HourglassSceneTest` (2), `HourglassTest` (5).
+- [ ] Gaps: a neck under four grains across doesn't jam - arches over the
+      opening don't hold, even at two grains; the flow is somewhat under
+      Beverloo's (0.8-0.9 of it); runs about 2.3 times slower than real
+      time in the viewer (4 ms a step at 600 steps a second); the heap's
+      slope is steeper than sand's (the grains can't roll).
 
 ## Docs (ongoing, not a phase)
 - [ ] Keep `todo/requirements.md` current as design decisions change

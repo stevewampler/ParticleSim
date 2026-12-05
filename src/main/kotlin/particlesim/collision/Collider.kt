@@ -127,3 +127,81 @@ class BoxCollider(
         return Contact(normal, faceDistances[axis] + sphereRadius)
     }
 }
+
+/**
+ * A thin wall of revolution about the vertical axis through [position], holding particles
+ * *inside* it - a glass hourglass, a silo with its hopper, a funnel. Its shape is [profile], the
+ * wall's (radius, height above [position]) at points running upward (heights never decreasing;
+ * two points at one height make a flat ring, e.g. a shelf). Inside means nearer the axis than the
+ * wall at that height.
+ *
+ * The ends are open: a particle above the top or below the bottom point feels nothing, so a silo's
+ * outlet lets grain fall out, and a closed vessel needs its own floor or lid (e.g. a
+ * [PlaneCollider]). A particle that has got through the wall (outside it, within [thickness]) is
+ * pushed back in; one farther outside is left alone - it isn't in this vessel.
+ *
+ * Not drawn by the viewer's collider wireframes (a scene draws its own mesh of the wall).
+ */
+class RevolvedWallCollider(
+    positionExpr: VectorExpr,
+    profile: List<Pair<Double, Double>>,
+    val thickness: Double = 0.02,
+    name: String? = null,
+) : Collider(positionExpr, name) {
+    val radii = DoubleArray(profile.size) { profile[it].first }
+    val heights = DoubleArray(profile.size) { profile[it].second }
+
+    init {
+        require(profile.size >= 2) { "a wall needs at least two profile points" }
+        for (i in 1 until profile.size) require(heights[i] >= heights[i - 1]) { "profile heights must not decrease" }
+        require(radii.all { it >= 0.0 }) { "radii must not be negative" }
+    }
+
+    /** The wall's radius at height [h] above [position], or null above or below it. */
+    fun radiusAt(h: Double): Double? {
+        if (h < heights.first() || h > heights.last()) return null
+        for (i in 1 until heights.size) {
+            if (h <= heights[i] && heights[i] > heights[i - 1]) {
+                val s = (h - heights[i - 1]) / (heights[i] - heights[i - 1])
+                return radii[i - 1] + s * (radii[i] - radii[i - 1])
+            }
+        }
+        return radii.last()
+    }
+
+    override fun computeContact(sphereCenter: Vector3, sphereRadius: Double): Contact? {
+        val local = sphereCenter - position
+        val h = local.y
+        val wallR = radiusAt(h) ?: return null
+        val rho = kotlin.math.sqrt(local.x * local.x + local.z * local.z)
+        // The nearest point of the wall in this half-plane (rho, h).
+        var best = Double.MAX_VALUE
+        var bestR = 0.0
+        var bestH = 0.0
+        for (i in 1 until radii.size) {
+            val ar = radii[i - 1]; val ah = heights[i - 1]
+            val dr = radii[i] - ar; val dh = heights[i] - ah
+            val len2 = dr * dr + dh * dh
+            val s = if (len2 > 0.0) (((rho - ar) * dr + (h - ah) * dh) / len2).coerceIn(0.0, 1.0) else 0.0
+            val cr = ar + s * dr; val ch = ah + s * dh
+            val d2 = (rho - cr) * (rho - cr) + (h - ch) * (h - ch)
+            if (d2 < best) { best = d2; bestR = cr; bestH = ch }
+        }
+        val d = kotlin.math.sqrt(best)
+        val inside = rho < wallR
+        if (!inside && d > thickness) return null
+        val penetration = if (inside) sphereRadius - d else sphereRadius + d
+        if (penetration <= 0.0) return null
+        // Away from the wall toward the inside, in the half-plane, then back into 3D.
+        var nr: Double
+        var nh: Double
+        if (d > 1e-12) {
+            nr = (rho - bestR) / d; nh = (h - bestH) / d
+            if (!inside) { nr = -nr; nh = -nh }
+        } else {
+            nr = -1.0; nh = 0.0
+        }
+        val radial = if (rho > 1e-12) Vector3(local.x / rho, 0.0, local.z / rho) else Vector3(1.0, 0.0, 0.0)
+        return Contact(radial * nr + Vector3(0.0, nh, 0.0), penetration)
+    }
+}

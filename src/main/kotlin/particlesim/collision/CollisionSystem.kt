@@ -56,6 +56,12 @@ data class ParticleColliderRule(
      * matching every rule/demo built before this. */
     val staticFriction: Double = 0.0,
     val kineticFriction: Double = 0.0,
+    /** Coulomb's limit on [staticFriction]: a resting contact takes off at most this times its
+     * normal impulse of sliding, so a particle holds only on a slope gentler than
+     * `atan(staticLimit)` and slides off a steeper one. Infinite (the default) is no limit - the
+     * resting contact stops the sliding however lightly it's pressed, so a particle can hold on
+     * any slope (fine for most scenes; grain piled on that stands in towers). */
+    val staticLimit: Double = Double.POSITIVE_INFINITY,
 )
 
 /**
@@ -122,7 +128,14 @@ class CollisionSystem(
         val tangentialSpeed = tangentialDelta.length()
         val frictionDelta = if (tangentialSpeed > 1e-9) {
             if (isResting) {
-                if (rule.staticFriction > 0.0) tangentialDelta * -rule.staticFriction.coerceIn(0.0, 1.0) else Vector3.ZERO
+                if (rule.staticFriction > 0.0) {
+                    val stop = tangentialSpeed * rule.staticFriction.coerceIn(0.0, 1.0)
+                    val limit = if (rule.staticLimit == Double.POSITIVE_INFINITY) Double.POSITIVE_INFINITY else rule.staticLimit * abs(deltaRelVel)
+                    if (stop <= limit) tangentialDelta * -rule.staticFriction.coerceIn(0.0, 1.0)
+                    else tangentialDelta * (-limit / tangentialSpeed)
+                } else {
+                    Vector3.ZERO
+                }
             } else if (rule.kineticFriction > 0.0) {
                 val tangentDir = tangentialDelta * (1.0 / tangentialSpeed)
                 val stopSpeed = min(rule.kineticFriction * abs(deltaRelVel), tangentialSpeed)

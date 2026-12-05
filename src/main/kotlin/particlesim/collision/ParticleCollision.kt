@@ -36,6 +36,9 @@ data class ParticleCollisionRule(
      * than a hard stop. Both default to `0.0` (frictionless). */
     val staticFriction: Double = 0.0,
     val kineticFriction: Double = 0.0,
+    /** Coulomb's limit on [staticFriction] - see [ParticleColliderRule.staticLimit]. Against the
+     * contact's whole normal impulse over the step's passes so far. */
+    val staticLimit: Double = Double.POSITIVE_INFINITY,
 )
 
 /**
@@ -85,30 +88,102 @@ class ParticleCollisionSystem(
 
         // Each rule's pairs are found just before its first pass, after the rules before it have
         // responded - exactly as a single sweep always did - and kept for the later passes.
-        val pairsByRule = arrayOfNulls<List<Pair<Int, Int>>>(rules.size)
+        val pairsByRule = arrayOfNulls<PairList>(rules.size)
         repeat(iterations) {
             for ((r, rule) in rules.withIndex()) {
                 val pairs = pairsByRule[r] ?: candidatePairs(store, groups, rule).also { pairsByRule[r] = it }
                 resolvePairs(store, pairs, rule, pinnedIds)
             }
         }
+        lastPairs = pairsByRule
+        lastPinned = pinnedIds
     }
 
-    private fun resolvePairs(store: ParticleStore, pairs: List<Pair<Int, Int>>, rule: ParticleCollisionRule, pinnedIds: Set<Int>) {
-        for ((a, b) in pairs) {
-            val radiusA = store.radius(a) ?: continue
-            val radiusB = store.radius(b) ?: continue
-            val posA = store.position(a)
-            val posB = store.position(b)
-            val delta = posA - posB
-            val dist = delta.length()
+    private var lastPairs: Array<PairList?> = emptyArray()
+    private var lastPinned: Set<Int> = emptySet()
+
+    /**
+     * Shock propagation (Guendelman, Bridson & Fedkiw 2003), for deep piles: one more sweep over
+     * the last [resolve]'s contacts, from the bottom up ([up] the way out of the pile, against
+     * gravity), each pair's lower particle treated as immovable - the upper one's approach on it is
+     * stopped and nothing else changes. Call it after the colliders the pile stands on have
+     * stopped its bottom layer.
+     *
+     * Why: each pass of [resolve] carries support down only one layer, so in a pile many particles
+     * deep a few passes never cancel what gravity adds each step - every particle carries a
+     * standing downward velocity (a few steps' worth of gravity) that the overlap correction
+     * keeps undoing. The pile looks still but isn't: it never sleeps (§12.7), and it presses on
+     * any opening like a liquid's head, so grain drains from a hopper like water instead of at
+     * the steady rate real grain does. Bottom up, one sweep carries the support all the way.
+     *
+     * It gives up momentum conservation for that (the lower particle isn't pushed back), which is
+     * the method's known trade; a falling particle landing on a pile is stopped no harder than the
+     * passes already stop it, and particles moving apart are untouched. It also stops the push
+     * of what's above from reaching what's below, which in a dense *flowing* mass (grain in a
+     * hopper, pressing toward the outlet) throttles the flow - so [supports] picks which lower
+     * particles carry support (e.g. only a heap's, not a draining hopper's).
+     */
+    fun propagateSupport(store: ParticleStore, up: Vector3, supports: (lowerId: Int) -> Boolean = { true }) {
+        for (pairs in lastPairs) {
+            if (pairs == null || pairs.size == 0) continue
+            // Each pair at the height of its lower end, lowest first; ties in pair order (§11).
+            val height = DoubleArray(pairs.size) { k ->
+                val ha = store.xAt(pairs.sa[k]) * up.x + store.yAt(pairs.sa[k]) * up.y + store.zAt(pairs.sa[k]) * up.z
+                val hb = store.xAt(pairs.sb[k]) * up.x + store.yAt(pairs.sb[k]) * up.y + store.zAt(pairs.sb[k]) * up.z
+                min(ha, hb)
+            }
+            val order = (0 until pairs.size).sortedWith(compareBy<Int> { height[it] }.thenBy { it })
+            for (k in order) {
+                var upper = pairs.sa[k]; var lower = pairs.sb[k]
+                var upperId = pairs.a[k]
+                var lowerId = pairs.b[k]
+                val hUpper = store.xAt(upper) * up.x + store.yAt(upper) * up.y + store.zAt(upper) * up.z
+                val hLower = store.xAt(lower) * up.x + store.yAt(lower) * up.y + store.zAt(lower) * up.z
+                if (hUpper < hLower) { val s = upper; upper = lower; lower = s; upperId = pairs.b[k]; lowerId = pairs.a[k] }
+                if (store.isAsleepAt(upper) || upperId in lastPinned) continue
+                if (!supports(lowerId)) continue
+                val rU = store.radiusAt(upper); val rL = store.radiusAt(lower)
+                if (rU.isNaN() || rL.isNaN()) continue
+                val dx = store.xAt(upper) - store.xAt(lower)
+                val dy = store.yAt(upper) - store.yAt(lower)
+                val dz = store.zAt(upper) - store.zAt(lower)
+                val dist = sqrt(dx * dx + dy * dy + dz * dz)
+                if (dist <= 1e-12 || dist >= rU + rL) continue
+                val nx = dx / dist; val ny = dy / dist; val nz = dz / dist
+                val rel = (store.vxAt(upper) - store.vxAt(lower)) * nx + (store.vyAt(upper) - store.vyAt(lower)) * ny +
+                    (store.vzAt(upper) - store.vzAt(lower)) * nz
+                if (rel >= 0.0) continue
+                store.setVelocityAt(upper, store.vxAt(upper) - rel * nx, store.vyAt(upper) - rel * ny, store.vzAt(upper) - rel * nz)
+            }
+        }
+    }
+
+    private fun resolvePairs(store: ParticleStore, pairs: PairList, rule: ParticleCollisionRule, pinnedIds: Set<Int>) {
+        // Storage slots, not ids, in the loop: no particle is made or destroyed during a
+        // resolve, so each pair's slots hold for the whole step.
+        for (k in 0 until pairs.size) {
+            val a = pairs.a[k]
+            val b = pairs.b[k]
+            val sa = pairs.sa[k]
+            val sb = pairs.sb[k]
+            val radiusA = store.radiusAt(sa)
+            val radiusB = store.radiusAt(sb)
+            if (radiusA.isNaN() || radiusB.isNaN()) continue
+            val dx = store.xAt(sa) - store.xAt(sb)
+            val dy = store.yAt(sa) - store.yAt(sb)
+            val dz = store.zAt(sa) - store.zAt(sb)
+            val dist = sqrt(dx * dx + dy * dy + dz * dz)
             val penetration = (radiusA + radiusB) - dist
             if (penetration > -SleepSystem.WAKE_GAP * (radiusA + radiusB)) wakeIfDisturbed(store, a, b)
             if (penetration <= 0.0) continue
             // Degenerate only when the two centers coincide exactly; an arbitrary normal
             // here is no worse than SphereCollider's own coincident-centers fallback.
-            val normal = if (dist > 1e-12) delta * (1.0 / dist) else Vector3(0.0, 1.0, 0.0)
-            respond(store, a, b, normal, penetration, rule, pinnedIds)
+            if (dist > 1e-12) {
+                val inv = 1.0 / dist
+                respond(store, pairs, k, dx * inv, dy * inv, dz * inv, penetration, rule, pinnedIds)
+            } else {
+                respond(store, pairs, k, 0.0, 1.0, 0.0, penetration, rule, pinnedIds)
+            }
         }
     }
 
@@ -139,10 +214,10 @@ class ParticleCollisionSystem(
      * cross-group emits `(a, b)` with `b`'s membersB-index ascending for each `a` in turn, exactly
      * like the old `for a; for b` did.
      */
-    private fun candidatePairs(store: ParticleStore, groups: Groups, rule: ParticleCollisionRule): List<Pair<Int, Int>> {
+    private fun candidatePairs(store: ParticleStore, groups: Groups, rule: ParticleCollisionRule): PairList {
         // §10.4 group disable: either side disabled means nothing to collide on that side, so
         // the whole rule contributes no pairs this step.
-        if (!groups.isEnabled(rule.groupA) || !groups.isEnabled(rule.groupB)) return emptyList()
+        if (!groups.isEnabled(rule.groupA) || !groups.isEnabled(rule.groupB)) return PairList()
         val membersA = groups.membersOf(rule.groupA).toList()
         if (rule.groupA == rule.groupB) return sameGroupCandidates(store, membersA)
         val membersB = groups.membersOf(rule.groupB).toList()
@@ -152,27 +227,34 @@ class ParticleCollisionSystem(
     private fun maxRadius(store: ParticleStore, ids: List<Int>): Double =
         ids.maxOfOrNull { store.radius(it) ?: 0.0 } ?: 0.0
 
-    private fun sameGroupCandidates(store: ParticleStore, members: List<Int>): List<Pair<Int, Int>> {
+    private fun sameGroupCandidates(store: ParticleStore, members: List<Int>): PairList {
         // Twice the largest radius in play: two spheres can only overlap if their centers are
         // within radiusA + radiusB of each other, and that sum is never more than 2 * the max.
-        val cellSize = 2.0 * maxRadius(store, members)
-        if (cellSize <= 0.0) return emptyList() // no member has a radius - nothing can ever overlap
+        val maxR = maxRadius(store, members)
+        val cellSize = 2.0 * maxR
+        if (cellSize <= 0.0) return PairList() // no member has a radius - nothing can ever overlap
 
         // The grid holds each member's index in [members], not its id, so a neighbour query
         // gives indices straight back - no id-to-index lookups.
         val grid = SpatialGrid(cellSize)
         val positions = arrayOfNulls<Vector3>(members.size)
+        val radii = DoubleArray(members.size)
         val asleep = BooleanArray(members.size)
+        val slots = IntArray(members.size)
         for ((i, id) in members.withIndex()) {
-            asleep[i] = store.isAsleep(id)
-            if ((store.radius(id) ?: 0.0) > 0.0) {
+            slots[i] = store.slotOf(id)
+            asleep[i] = store.isAsleepAt(slots[i])
+            val r = store.radius(id) ?: 0.0
+            if (r > 0.0) {
                 val p = store.position(id)
                 positions[i] = p
+                radii[i] = r
                 grid.insert(i, p)
             }
         }
 
-        val pairs = ArrayList<Pair<Int, Int>>()
+        val pairs = PairList()
+        val margin = PAIR_MARGIN * maxR
         var js = IntArray(64)
         for (i in members.indices) {
             val p = positions[i] ?: continue
@@ -181,22 +263,28 @@ class ParticleCollisionSystem(
             // and every awake-asleep pair once. With nothing asleep this is the plain j > i.
             if (asleep[i]) continue
             var n = 0
-            for (j in grid.neighbors(p)) {
+            grid.forEachNeighbor(p) { j ->
                 if (j > i || (j < i && asleep[j])) {
-                    if (n == js.size) js = js.copyOf(2 * n)
-                    js[n++] = j
+                    // Too far apart to touch (or come near enough to wake) this step.
+                    val q = positions[j]!!
+                    val reach = (radii[i] + radii[j]) * (1 + SleepSystem.WAKE_GAP) + margin
+                    val dx = p.x - q.x; val dy = p.y - q.y; val dz = p.z - q.z
+                    if (dx * dx + dy * dy + dz * dz <= reach * reach) {
+                        if (n == js.size) js = js.copyOf(2 * n)
+                        js[n++] = j
+                    }
                 }
             }
             java.util.Arrays.sort(js, 0, n)
             val a = members[i]
-            for (k in 0 until n) pairs += a to members[js[k]]
+            for (k in 0 until n) pairs.add(a, members[js[k]], slots[i], slots[js[k]])
         }
         return pairs
     }
 
-    private fun crossGroupCandidates(store: ParticleStore, membersA: List<Int>, membersB: List<Int>): List<Pair<Int, Int>> {
+    private fun crossGroupCandidates(store: ParticleStore, membersA: List<Int>, membersB: List<Int>): PairList {
         val cellSize = 2.0 * maxOf(maxRadius(store, membersA), maxRadius(store, membersB))
-        if (cellSize <= 0.0) return emptyList()
+        if (cellSize <= 0.0) return PairList()
 
         val grid = SpatialGrid(cellSize)
         val indexOfB = HashMap<Int, Int>(membersB.size)
@@ -205,40 +293,44 @@ class ParticleCollisionSystem(
             if ((store.radius(id) ?: 0.0) > 0.0) grid.insert(id, store.position(id))
         }
 
-        val pairs = ArrayList<Pair<Int, Int>>()
+        val pairs = PairList()
         for (a in membersA) {
             if ((store.radius(a) ?: 0.0) <= 0.0) continue
             val aAsleep = store.isAsleep(a)
             val js = grid.neighbors(store.position(a)).mapNotNull { indexOfB[it] }
                 .filter { membersB[it] != a && !(aAsleep && store.isAsleep(membersB[it])) }.sorted()
-            for (j in js) pairs += a to membersB[j]
+            for (j in js) pairs.add(a, membersB[j], store.slotOf(a), store.slotOf(membersB[j]))
         }
         return pairs
     }
 
     private fun respond(
         store: ParticleStore,
-        a: Int,
-        b: Int,
-        normal: Vector3,
+        pairs: PairList,
+        k0: Int,
+        nx: Double,
+        ny: Double,
+        nz: Double,
         penetration: Double,
         rule: ParticleCollisionRule,
         pinnedIds: Set<Int>,
     ) {
+        val a = pairs.a[k0]; val b = pairs.b[k0]
+        val sa = pairs.sa[k0]; val sb = pairs.sb[k0]
         // A sleeper still asleep here wasn't disturbed: it holds like a pinned particle.
-        val invMassA = if (a in pinnedIds || store.isAsleep(a)) 0.0 else 1.0 / store.mass(a)
-        val invMassB = if (b in pinnedIds || store.isAsleep(b)) 0.0 else 1.0 / store.mass(b)
+        val invMassA = if ((pinnedIds.isNotEmpty() && a in pinnedIds) || store.isAsleepAt(sa)) 0.0 else 1.0 / store.massAt(sa)
+        val invMassB = if ((pinnedIds.isNotEmpty() && b in pinnedIds) || store.isAsleepAt(sb)) 0.0 else 1.0 / store.massAt(sb)
         val invMassSum = invMassA + invMassB
         if (invMassSum <= 0.0) return // both sides pinned - an immovable object meeting one
 
-        val velA = store.velocity(a)
-        val velB = store.velocity(b)
-        // normal points from b toward a, matching Contact's "away from the collider, toward
+        val vax = store.vxAt(sa); val vay = store.vyAt(sa); val vaz = store.vzAt(sa)
+        val vbx = store.vxAt(sb); val vby = store.vyAt(sb); val vbz = store.vzAt(sb)
+        // The normal points from b toward a, matching Contact's "away from the collider, toward
         // the particle" convention with b standing in for the collider side: relVel < 0 means
         // a is closing on b, exactly the sign convention ParticleColliderRule/
         // SurfaceCollisionSystem already use.
-        val relVelVector = velA - velB
-        val relVel = relVelVector.dot(normal)
+        val rx = vax - vbx; val ry = vay - vby; val rz = vaz - vbz
+        val relVel = rx * nx + ry * ny + rz * nz
         val isResting = abs(relVel) < restVelocity && penetration < restPenetration
 
         val newRelVel = when {
@@ -248,35 +340,69 @@ class ParticleCollisionSystem(
         }
         val deltaRelVel = newRelVel - relVel
         val impulse = deltaRelVel / invMassSum
+        pairs.normalImpulse[k0] += abs(impulse)
 
         // Same invMassSum scalar applies to any direction (no rotational inertia anywhere in
         // this engine), so friction reuses it exactly like the normal impulse above.
-        val tangentialDelta = relVelVector - normal * relVel
-        val tangentialSpeed = tangentialDelta.length()
-        val frictionImpulse = if (tangentialSpeed > 1e-9) {
+        val tx = rx - nx * relVel; val ty = ry - ny * relVel; val tz = rz - nz * relVel
+        val tangentialSpeed = sqrt(tx * tx + ty * ty + tz * tz)
+        var fx = 0.0; var fy = 0.0; var fz = 0.0
+        if (tangentialSpeed > 1e-9) {
             if (isResting) {
                 if (rule.staticFriction > 0.0) {
-                    tangentialDelta * (-rule.staticFriction.coerceIn(0.0, 1.0) / invMassSum)
-                } else {
-                    Vector3.ZERO
+                    var k = -rule.staticFriction.coerceIn(0.0, 1.0) / invMassSum
+                    if (rule.staticLimit != Double.POSITIVE_INFINITY) {
+                        val budget = (rule.staticLimit * pairs.normalImpulse[k0] - pairs.frictionImpulse[k0]).coerceAtLeast(0.0)
+                        if (-k * tangentialSpeed > budget) k = -budget / tangentialSpeed
+                        pairs.frictionImpulse[k0] += -k * tangentialSpeed
+                    }
+                    fx = tx * k; fy = ty * k; fz = tz * k
                 }
             } else if (rule.kineticFriction > 0.0) {
-                val tangentDir = tangentialDelta * (1.0 / tangentialSpeed)
+                val inv = 1.0 / tangentialSpeed
                 val maxStopImpulse = tangentialSpeed / invMassSum
-                val frictionMag = min(rule.kineticFriction * abs(impulse), maxStopImpulse)
-                tangentDir * -frictionMag
-            } else {
-                Vector3.ZERO
+                // Coulomb's limit is on the contact's whole normal impulse this step, over all
+                // the passes - not just this pass's, which after the first is nearly nothing
+                // (the first pass has already stopped the approach), leaving a deep pile next
+                // to no friction in its later passes. With one pass it's the same thing.
+                val budget = (rule.kineticFriction * pairs.normalImpulse[k0] - pairs.frictionImpulse[k0]).coerceAtLeast(0.0)
+                val frictionMag = min(budget, maxStopImpulse)
+                pairs.frictionImpulse[k0] += frictionMag
+                fx = (tx * inv) * -frictionMag; fy = (ty * inv) * -frictionMag; fz = (tz * inv) * -frictionMag
             }
-        } else {
-            Vector3.ZERO
         }
-        val totalImpulse = normal * impulse + frictionImpulse
-        store.setVelocity(a, velA + totalImpulse * invMassA)
-        store.setVelocity(b, velB - totalImpulse * invMassB)
+        val jx = nx * impulse + fx; val jy = ny * impulse + fy; val jz = nz * impulse + fz
+        store.setVelocityAt(sa, vax + jx * invMassA, vay + jy * invMassA, vaz + jz * invMassA)
+        store.setVelocityAt(sb, vbx - jx * invMassB, vby - jy * invMassB, vbz - jz * invMassB)
 
         val correction = penetration * rule.correctionFactor
-        store.setPosition(a, store.position(a) + normal * (correction * (invMassA / invMassSum)))
-        store.setPosition(b, store.position(b) - normal * (correction * (invMassB / invMassSum)))
+        val ca = correction * (invMassA / invMassSum)
+        val cb = correction * (invMassB / invMassSum)
+        store.setPositionAt(sa, store.xAt(sa) + nx * ca, store.yAt(sa) + ny * ca, store.zAt(sa) + nz * ca)
+        store.setPositionAt(sb, store.xAt(sb) - nx * cb, store.yAt(sb) - ny * cb, store.zAt(sb) - nz * cb)
     }
 }
+
+/** Candidate contact pairs, in order, as parallel arrays of their ids and storage slots - no
+ * boxing, and no id lookups in the passes. */
+private class PairList {
+    var a = IntArray(64)
+    var b = IntArray(64)
+    var sa = IntArray(64)
+    var sb = IntArray(64)
+    /** Each contact's normal impulse, and the friction impulse it has used, over the step's
+     * passes so far (by mass-free magnitude, as [respond] computes them). */
+    var normalImpulse = DoubleArray(64)
+    var frictionImpulse = DoubleArray(64)
+    var size = 0
+
+    fun add(x: Int, y: Int, slotX: Int, slotY: Int) {
+        if (size == a.size) { a = a.copyOf(2 * size); b = b.copyOf(2 * size); sa = sa.copyOf(2 * size); sb = sb.copyOf(2 * size); normalImpulse = normalImpulse.copyOf(2 * size); frictionImpulse = frictionImpulse.copyOf(2 * size) }
+        a[size] = x; b[size] = y; sa[size] = slotX; sb[size] = slotY; size++
+    }
+}
+
+/** Slack, as a fraction of the largest radius, beyond touching (and [SleepSystem.WAKE_GAP])
+ * within which a same-group pair stays a candidate for the step's passes: the passes only nudge
+ * positions by fractions of an overlap, never this far. */
+private const val PAIR_MARGIN = 0.5

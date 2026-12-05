@@ -155,6 +155,11 @@ class ParticleStore(private val onWarning: (String) -> Unit = { System.err.print
     internal fun vxAt(slot: Int): Double = velX[slot]
     internal fun vyAt(slot: Int): Double = velY[slot]
     internal fun vzAt(slot: Int): Double = velZ[slot]
+    internal fun setPositionAt(slot: Int, x: Double, y: Double, z: Double) { posX[slot] = x; posY[slot] = y; posZ[slot] = z }
+    internal fun setVelocityAt(slot: Int, x: Double, y: Double, z: Double) { velX[slot] = x; velY[slot] = y; velZ[slot] = z }
+    internal fun massAt(slot: Int): Double = massArr[slot]
+    /** NaN when the particle has no radius. */
+    internal fun radiusAt(slot: Int): Double = radiusArr[slot]
 
     fun velocity(id: Int): Vector3 = slotOf(id).let { Vector3(velX[it], velY[it], velZ[it]) }
     fun setVelocity(id: Int, value: Vector3) {

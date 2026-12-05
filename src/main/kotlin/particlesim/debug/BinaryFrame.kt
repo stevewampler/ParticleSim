@@ -1,6 +1,7 @@
 package particlesim.debug
 
 import particlesim.collision.BoxCollider
+import particlesim.collision.RevolvedWallCollider
 import particlesim.collision.Collider
 import particlesim.collision.PlaneCollider
 import particlesim.collision.SphereCollider
@@ -426,6 +427,8 @@ object BinaryFrame {
         birdGlyphs: Map<Int, Double> = emptyMap(),
         fishGlyphs: Map<Int, Double> = emptyMap(),
     ): ByteBuffer {
+        // A wall of revolution has no wireframe kind; its scene draws it as a mesh.
+        @Suppress("NAME_SHADOWING") val colliders = colliders.filter { it !is RevolvedWallCollider }
         val coloredArrowGroups = arrowGroups.withIndex().filter { (_, g) -> g.samples.any { it.color != null } }
         val styleTable = connectionStyles.values.distinct()
         val styleIndex = styleTable.withIndex().associate { (i, style) -> style to i }
@@ -616,6 +619,7 @@ object BinaryFrame {
                 is PlaneCollider -> buffer.put(PLANE_KIND)
                 is SphereCollider -> buffer.put(SPHERE_KIND)
                 is BoxCollider -> buffer.put(BOX_KIND)
+                is RevolvedWallCollider -> error("filtered out above")
             }
             putString(buffer, collider.name ?: "")
             putVector(buffer, collider.position)
@@ -623,6 +627,7 @@ object BinaryFrame {
                 is PlaneCollider -> { putVector(buffer, collider.unitNormal); buffer.putDouble(PLANE_RENDER_HALF_SIZE) }
                 is SphereCollider -> buffer.putDouble(collider.radius)
                 is BoxCollider -> putVector(buffer, collider.halfExtents)
+                is RevolvedWallCollider -> error("filtered out above")
             }
         }
         buffer.putInt(events.size)
@@ -1157,6 +1162,7 @@ object BinaryFrame {
             is PlaneCollider -> 24 + 8
             is SphereCollider -> 8
             is BoxCollider -> 24
+            is RevolvedWallCollider -> error("not drawn")
         }
         return COLLIDER_ENTRY_HEADER_SIZE + stringSize(collider.name ?: "") + shapeSize
     }
