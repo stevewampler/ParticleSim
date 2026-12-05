@@ -50,6 +50,22 @@ class SceneLibraryDragTest {
     }
 
     @Test
+    fun `dragging a sleeping particle wakes it, so its throw isn't lost (§12-7)`() {
+        val id = scene.freeId
+        scene.store.sleep(id)
+        queue.offer(DragMessage.Start(id, 0L, Vector3(1.0, 2.0, 0.0)))
+        library.advanceOneStep()
+        assertTrue(!scene.store.isAsleep(id))
+        queue.offer(DragMessage.Move(1L, Vector3(1.0, 2.1, 0.0)))
+        library.advanceOneStep()
+        scene.store.sleep(id) // as if the scene's sleep pass had caught it held still
+        queue.offer(DragMessage.End(2L))
+        library.advanceOneStep()
+        assertTrue(!scene.store.isAsleep(id))
+        assertTrue(scene.store.velocity(id).y > 9.0, "release velocity ${scene.store.velocity(id)} lost the throw")
+    }
+
+    @Test
     fun `a particle the scene pins can be dragged and snaps back to its pin on release`() {
         val id = scene.pinnedId
         val pin = scene.store.position(id)

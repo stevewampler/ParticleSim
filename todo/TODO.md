@@ -7347,7 +7347,8 @@ Bigger projects:
       leaving the yard is destroyed; the cover is capped at 12000 (emission
       `STOP`s there - never evicting, which would eat the drifts). The wind
       field is a modelling choice, not a flow calculation. Cost rises with
-      the snow lying: about 80% of real time by 50 s.
+      the snow lying: real time until about 50 s, about 11 ms a step at the
+      12000 cap (since sleeping and the grid rewrite, see "Sleeping").
       - Tested: in still air (no eddies) snow falls at 1 m/s, and in the
         open it rides the wind at its speed; the wind field's lee, recovery,
         bow, sides and lid; after 50 s cover behind the fence and the house
@@ -7367,7 +7368,9 @@ Bigger projects:
       0.1, maySleep)`**, run once a step after collisions, single-threaded:
       a member slower than `restSpeed` for `restDuration` sleeps. It wakes
       what a constraint pins (a drag, §9.4) and the asleep end of a
-      `PairwiseForce` whose other end moves faster than `wakeSpeed`.
+      `PairwiseForce` whose other end moves faster than `wakeSpeed`
+      (`MeshSprings` edges don't wake their ends yet - no scene sleeps a
+      mesh).
       `wakeAll` for a scene's edits and option changes. `maySleep` lets a
       scene keep particles awake where a time-varying field force could
       move them.
@@ -7388,8 +7391,15 @@ Bigger projects:
 - [x] **Used by** the avalanche (settled rock sleeps; release wakes all;
       about 1.3 ms a step once settled, down from 5) and the snowfall
       (snow sleeps only in the lee and bow of an obstacle, where a gust
-      couldn't move it; edits and option changes wake all; 10.9 ms a step
-      at the cap, down from 14.8). Both scenes show how many are asleep.
+      couldn't move it; edits and option changes wake all). The snowfall's
+      gain is mostly the grid: 10.9 ms a step at the cap, down from 14.8
+      (measured with sleeping already on, before the grid change) - still
+      over the 8.3 ms a real-time step allows, but under it until about
+      50 s. Both scenes show how many are asleep. The two models now
+      default to the shared thread pool (same results, §9.3).
+- [x] **Dragging** (§9.4) wakes the dragged particle every step it's held
+      and on release, in `DragConstraint` and the scene library's generic
+      drag, so a thrown sleeper isn't left hanging.
 - Tested: a resting ball sleeps after the rest duration and not before,
   then stays exactly put; a thrown ball doesn't sleep at the top of its
   arc; field forces and the integrator skip a sleeper; a ball dropped on a
@@ -7397,7 +7407,8 @@ Bigger projects:
   support is knocked away; springs, pinning constraints and a moving
   collider wake sleepers; a checkpoint round-trips the state and the run
   continues identically; the avalanche settles mostly asleep, its sleepers
-  don't move, and it's the same with and without the thread pool.
+  don't move, and it's the same with and without the thread pool;
+  dragging a sleeper wakes it and its throw survives release.
 
 ## Rope bridge: a walker and breakable ropes (`suspensionBridge`, §5.2/§5.4, 2026-12-04)
 - [x] **`Walker`** (§5.2): pushes each member toward a walking speed along a

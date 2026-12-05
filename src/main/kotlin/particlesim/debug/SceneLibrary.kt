@@ -141,7 +141,12 @@ class SceneLibrary(
                     activeDrag = if (scene.store.contains(message.particleId)) DragConstraint(message.particleId, message.target) else null
                 is DragMessage.Move -> activeDrag?.updateTarget(message.target, scene.dt)
                 is DragMessage.End -> {
-                    activeDrag?.let { if (scene.store.contains(it.particleId)) scene.store.setVelocity(it.particleId, it.releaseVelocity()) }
+                    activeDrag?.let {
+                        if (scene.store.contains(it.particleId)) {
+                            scene.store.wake(it.particleId) // thrown, not at rest (§12.7)
+                            scene.store.setVelocity(it.particleId, it.releaseVelocity())
+                        }
+                    }
                     activeDrag = null
                 }
             }

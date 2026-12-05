@@ -181,6 +181,9 @@ class DragConstraint(val particleId: Int, initialTarget: Vector3) : Constraint {
      * drag outside an [particlesim.physics.Integrator] step (the scene library's generic drag,
      * which runs it right after a scene's own step, where the integrator would have). */
     fun applyTo(store: ParticleStore) {
+        // A dragged particle isn't at rest, whatever its velocity says (§12.7): wake it, or its
+        // throw on release would be lost on a particle the integrator skips.
+        store.wake(particleId)
         store.setPosition(particleId, currentTarget)
         store.setVelocity(particleId, Vector3.ZERO)
     }
