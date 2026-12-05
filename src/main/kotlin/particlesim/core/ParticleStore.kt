@@ -49,6 +49,9 @@ class ParticleStore(private val onWarning: (String) -> Unit = { System.err.print
     private val radiusArr = GrowableDoubleArray() // NaN = unset
     private val spawnTimeArr = GrowableDoubleArray()
     private val lifetimeArr = GrowableDoubleArray() // NaN = unset
+    // §12.7 sleeping: which slots are asleep, and how long each awake particle has been at rest.
+    private val asleepSlots = java.util.BitSet()
+    private val restTimeArr = GrowableDoubleArray()
 
     private val massExprs = HashMap<Int, ScalarExpr.OfTime>()
     private val radiusExprs = HashMap<Int, ScalarExpr.OfTime>()
@@ -99,6 +102,8 @@ class ParticleStore(private val onWarning: (String) -> Unit = { System.err.print
 
         lifetimeArr[slot] = lifetime?.evaluate(spawnTime) ?: Double.NaN
         setOrClearExpr(lifetimeExprs, id, lifetime)
+        asleepSlots.clear(slot)
+        restTimeArr[slot] = 0.0
 
         return id
     }
@@ -106,6 +111,7 @@ class ParticleStore(private val onWarning: (String) -> Unit = { System.err.print
     fun destroy(id: Int) {
         val slot = idToSlot.remove(id) ?: throw IllegalArgumentException("no such particle: $id")
         slotToId[slot] = -1
+        asleepSlots.clear(slot)
         freeSlots.addLast(slot)
         massExprs.remove(id)
         radiusExprs.remove(id)
@@ -205,6 +211,40 @@ class ParticleStore(private val onWarning: (String) -> Unit = { System.err.print
         setOrClearSource(radiusSourceById, id, expr)
         return true
     }
+    // --- §12.7 sleeping -------------------------------------------------------------------
+
+    /** Whether [id] is asleep (§12.7): frozen where it is, skipped by integration and by the
+     * per-particle field forces, until something wakes it. Not a constraint (§6) - the engine
+     * puts it to sleep and wakes it, see [particlesim.collision.SleepSystem]. */
+    fun isAsleep(id: Int): Boolean = asleepSlots.get(slotOf(id))
+
+    internal fun isAsleepAt(slot: Int): Boolean = asleepSlots.get(slot)
+
+    /** Puts [id] to sleep, stopping it dead. */
+    fun sleep(id: Int) {
+        val slot = slotOf(id)
+        asleepSlots.set(slot)
+        velX[slot] = 0.0; velY[slot] = 0.0; velZ[slot] = 0.0
+    }
+
+    /** Wakes [id] (if asleep), and starts its time at rest again from zero, so it has to be
+     * at rest a full rest duration before it sleeps again. */
+    fun wake(id: Int) {
+        val slot = slotOf(id)
+        asleepSlots.clear(slot)
+        restTimeArr[slot] = 0.0
+    }
+
+    /** How many particles are asleep. */
+    val asleepCount: Int get() = asleepSlots.cardinality()
+
+    /** How long [id] has been continuously at rest while awake, s. */
+    fun restTime(id: Int): Double = restTimeArr[slotOf(id)]
+
+    fun setRestTime(id: Int, seconds: Double) {
+        restTimeArr[slotOf(id)] = seconds
+    }
+
     fun lifetime(id: Int): Double? = slotOf(id).let { lifetimeArr[it] }.let { if (it.isNaN()) null else it }
     fun spawnTime(id: Int): Double = spawnTimeArr[slotOf(id)]
 
@@ -256,6 +296,8 @@ class ParticleStore(private val onWarning: (String) -> Unit = { System.err.print
         radiusArr[slot] = radius ?: Double.NaN
         spawnTimeArr[slot] = spawnTime
         lifetimeArr[slot] = lifetime ?: Double.NaN
+        asleepSlots.clear(slot)
+        restTimeArr[slot] = 0.0
         // No expr map entries: a restored particle's mass/radius/lifetime are always treated
         // as constants (see this method's own doc comment above).
     }
@@ -316,6 +358,7 @@ class ParticleStore(private val onWarning: (String) -> Unit = { System.err.print
         radiusArr.add(Double.NaN)
         spawnTimeArr.add(0.0)
         lifetimeArr.add(Double.NaN)
+        restTimeArr.add(0.0)
         return slot
     }
 }

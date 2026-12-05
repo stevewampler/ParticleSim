@@ -320,14 +320,8 @@ items below for exactly what's deferred and why.
       `CollisionSystem`; when both are below threshold the normal velocity
       component is clamped straight to zero instead of having
       restitution/damping applied, so numerical noise can't "re-bounce" an
-      already-resting particle. Sleeping (temporal hysteresis via
-      `restDuration`, wake propagation through collision/springs/drag) is
-      the other half of §12.7 and is **not** built — it's an optimization
-      with three separate wake paths to get right, touches force
-      accumulation and the integrator's particle iteration, and nothing in
-      this phase's worked example needs it (velocity clamping alone is
-      enough for the ball to actually come to rest). Deferred until a
-      scenario has enough resting particles to need the optimization.
+      already-resting particle. Sleeping, the other half of §12.7, came
+      later (2026-12-04, see "Sleeping" under "More particle systems").
 - [x] Penetration correction is gradual, not instantaneous (§13.4) —
       `ParticleColliderRule.correctionFactor` (default 0.2), applied as a
       fraction of the detected penetration per step rather than snapping
@@ -7036,12 +7030,12 @@ needs.
 
 Mostly existing parts:
 - [x] **Avalanche / rockfall** (§12.5/§14.1): built 2026-12-04, see
-      "Avalanche" below. Without sleeping (§12.7, still deferred).
+      "Avalanche" below. Settled rock sleeps (§12.7, see "Sleeping").
 - [x] **Waterfall** (§14.1/§10.2): built 2026-12-04, see "Waterfall"
       below. (A fountain is the `sparks` scene's emitter pointed up with
       water's numbers; not built separately.)
 - [x] **Snowfall with drifting** (§5.2/§12.5): built 2026-12-04, see
-      "Snowfall" below. Without sleeping (§12.7, still deferred).
+      "Snowfall" below. Sheltered snow sleeps (§12.7, see "Sleeping").
 - [ ] **Hanging chain / rope bridge**: springs, fixed points (§6) and break
       limits (§5.4), swaying under wind or a walker's load until it snaps.
 - [x] **Galaxy collision** (§5.2): built 2026-12-03, see "Galaxy
@@ -7320,9 +7314,10 @@ Bigger projects:
         than rough; no rock ends inside a house or below the ground; the
         rockfall starts at release, at its rate, with mass from size; the
         same with and without the thread pool.
-      - Not done: sleeping (§12.7), so settled rock still costs its share of
-        each step; resting rocks creep a few cm/s, as the impulse contacts
-        never fully converge.
+      - Settled rock sleeps (§12.7, 2026-12-04): once most of it is asleep
+        a step costs about 1.3 ms instead of 5. Rock still at rest but
+        awake creeps a few cm/s, as the impulse contacts never fully
+        converge; asleep, it stops.
 - [x] **The scene**: options `release` (avalanche/rockfall) and `friction`
       (icy/wet/rough), both restarting. Readouts: countdown or time since
       release, run-out past the foot, mean rock speed, rocks still on the
@@ -7360,6 +7355,47 @@ Bigger projects:
       collide; the fence drawn as posts and slats. Options, both live: `wind`
       (calm, breeze 3, gale 6 m/s) and `snow` (light, steady, heavy).
       Readouts: parcels (noting the cap), lying, deepest drift, blown out.
+
+## Sleeping (§12.7, 2026-12-04)
+- [x] **Sleep state** on `ParticleStore`: an asleep flag and a time at rest
+      for each slot, cleared on create, restore and slot reuse. `sleep(id)`
+      stops a particle dead; `wake(id)` restarts its time at rest. Not a
+      constraint (§6).
+- [x] **`SleepSystem(groups, restSpeed 0.05, restDuration 0.5, wakeSpeed
+      0.1, maySleep)`**, run once a step after collisions, single-threaded:
+      a member slower than `restSpeed` for `restDuration` sleeps. It wakes
+      what a constraint pins (a drag, §9.4) and the asleep end of a
+      `PairwiseForce` whose other end moves faster than `wakeSpeed`.
+      `wakeAll` for a scene's edits and option changes. `maySleep` lets a
+      scene keep particles awake where a time-varying field force could
+      move them.
+- [x] **What a sleeper skips**: the integrator's velocity and position
+      updates; gravity, drag, field drag, curl-noise turbulence (and the
+      other per-member field forces). `ParticleCollisionSystem` skips pairs
+      of sleepers, wakes a sleeper that a neighbour faster than `wakeSpeed`
+      touches (or comes within 10% of the radii of touching - landing on
+      it or leaving from under it), and otherwise treats it as pinned.
+      `CollisionSystem` skips a sleeper against a still collider and wakes
+      it against a moving one.
+- [x] **Checkpoints** (§9.5) carry who is asleep and the times at rest
+      (sidecar key `sleep`).
+- [x] **`SpatialGrid`** stores its cells in an open-addressing table of
+      primitive arrays instead of a `HashMap` of boxed keys and lists, and
+      the same-group candidate search uses indices: particle contacts in
+      the snowfall went from 7.7 to 5.1 ms, the results unchanged.
+- [x] **Used by** the avalanche (settled rock sleeps; release wakes all;
+      about 1.3 ms a step once settled, down from 5) and the snowfall
+      (snow sleeps only in the lee and bow of an obstacle, where a gust
+      couldn't move it; edits and option changes wake all; 10.9 ms a step
+      at the cap, down from 14.8). Both scenes show how many are asleep.
+- Tested: a resting ball sleeps after the rest duration and not before,
+  then stays exactly put; a thrown ball doesn't sleep at the top of its
+  arc; field forces and the integrator skip a sleeper; a ball dropped on a
+  sleeper wakes it, one resting on it doesn't; a sleeper falls when its
+  support is knocked away; springs, pinning constraints and a moving
+  collider wake sleepers; a checkpoint round-trips the state and the run
+  continues identically; the avalanche settles mostly asleep, its sleepers
+  don't move, and it's the same with and without the thread pool.
 
 ## Docs (ongoing, not a phase)
 - [ ] Keep `todo/requirements.md` current as design decisions change

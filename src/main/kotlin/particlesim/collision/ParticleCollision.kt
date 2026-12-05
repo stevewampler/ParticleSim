@@ -70,6 +70,10 @@ class ParticleCollisionSystem(
      * found once a step and every pass re-reads the live positions; pass one is exactly the
      * single sweep. */
     private val iterations: Int = 1,
+    /** §12.7: a sleeping particle is woken by a neighbour moving faster than this that touches
+     * it (or comes within [SleepSystem.WAKE_GAP] of touching); otherwise it holds still as if
+     * pinned, so a particle resting on a sleeping heap rests on it as on solid ground. */
+    private val wakeSpeed: Double = SleepSystem.WAKE_SPEED,
 ) {
     init {
         require(iterations >= 1) { "iterations must be at least 1, was $iterations" }
@@ -99,12 +103,22 @@ class ParticleCollisionSystem(
             val delta = posA - posB
             val dist = delta.length()
             val penetration = (radiusA + radiusB) - dist
+            if (penetration > -SleepSystem.WAKE_GAP * (radiusA + radiusB)) wakeIfDisturbed(store, a, b)
             if (penetration <= 0.0) continue
             // Degenerate only when the two centers coincide exactly; an arbitrary normal
             // here is no worse than SphereCollider's own coincident-centers fallback.
             val normal = if (dist > 1e-12) delta * (1.0 / dist) else Vector3(0.0, 1.0, 0.0)
             respond(store, a, b, normal, penetration, rule, pinnedIds)
         }
+    }
+
+    /** §12.7: if one of [a] and [b] is asleep and the other is moving faster than [wakeSpeed]
+     * (closing on it, or pulling away from under it), the sleeper wakes. */
+    private fun wakeIfDisturbed(store: ParticleStore, a: Int, b: Int) {
+        val aAsleep = store.isAsleep(a)
+        if (aAsleep == store.isAsleep(b)) return
+        val (sleeper, mover) = if (aAsleep) a to b else b to a
+        if (store.velocity(mover).length() > wakeSpeed) store.wake(sleeper)
     }
 
     /**
@@ -144,19 +158,38 @@ class ParticleCollisionSystem(
         val cellSize = 2.0 * maxRadius(store, members)
         if (cellSize <= 0.0) return emptyList() // no member has a radius - nothing can ever overlap
 
+        // The grid holds each member's index in [members], not its id, so a neighbour query
+        // gives indices straight back - no id-to-index lookups.
         val grid = SpatialGrid(cellSize)
-        val indexOf = HashMap<Int, Int>(members.size)
+        val positions = arrayOfNulls<Vector3>(members.size)
+        val asleep = BooleanArray(members.size)
         for ((i, id) in members.withIndex()) {
-            indexOf[id] = i
-            if ((store.radius(id) ?: 0.0) > 0.0) grid.insert(id, store.position(id))
+            asleep[i] = store.isAsleep(id)
+            if ((store.radius(id) ?: 0.0) > 0.0) {
+                val p = store.position(id)
+                positions[i] = p
+                grid.insert(i, p)
+            }
         }
 
         val pairs = ArrayList<Pair<Int, Int>>()
+        var js = IntArray(64)
         for (i in members.indices) {
+            val p = positions[i] ?: continue
+            // Two sleepers can't disturb each other (§12.7), so a sleeper looks for nothing; its
+            // pairs with awake neighbours come from their side - every awake pair once (j > i)
+            // and every awake-asleep pair once. With nothing asleep this is the plain j > i.
+            if (asleep[i]) continue
+            var n = 0
+            for (j in grid.neighbors(p)) {
+                if (j > i || (j < i && asleep[j])) {
+                    if (n == js.size) js = js.copyOf(2 * n)
+                    js[n++] = j
+                }
+            }
+            java.util.Arrays.sort(js, 0, n)
             val a = members[i]
-            if ((store.radius(a) ?: 0.0) <= 0.0) continue
-            val js = grid.neighbors(store.position(a)).mapNotNull { indexOf[it] }.filter { it > i }.sorted()
-            for (j in js) pairs += a to members[j]
+            for (k in 0 until n) pairs += a to members[js[k]]
         }
         return pairs
     }
@@ -175,7 +208,9 @@ class ParticleCollisionSystem(
         val pairs = ArrayList<Pair<Int, Int>>()
         for (a in membersA) {
             if ((store.radius(a) ?: 0.0) <= 0.0) continue
-            val js = grid.neighbors(store.position(a)).mapNotNull { indexOfB[it] }.filter { membersB[it] != a }.sorted()
+            val aAsleep = store.isAsleep(a)
+            val js = grid.neighbors(store.position(a)).mapNotNull { indexOfB[it] }
+                .filter { membersB[it] != a && !(aAsleep && store.isAsleep(membersB[it])) }.sorted()
             for (j in js) pairs += a to membersB[j]
         }
         return pairs
@@ -190,8 +225,9 @@ class ParticleCollisionSystem(
         rule: ParticleCollisionRule,
         pinnedIds: Set<Int>,
     ) {
-        val invMassA = if (a in pinnedIds) 0.0 else 1.0 / store.mass(a)
-        val invMassB = if (b in pinnedIds) 0.0 else 1.0 / store.mass(b)
+        // A sleeper still asleep here wasn't disturbed: it holds like a pinned particle.
+        val invMassA = if (a in pinnedIds || store.isAsleep(a)) 0.0 else 1.0 / store.mass(a)
+        val invMassB = if (b in pinnedIds || store.isAsleep(b)) 0.0 else 1.0 / store.mass(b)
         val invMassSum = invMassA + invMassB
         if (invMassSum <= 0.0) return // both sides pinned - an immovable object meeting one
 

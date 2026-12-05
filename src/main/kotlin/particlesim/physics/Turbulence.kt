@@ -47,6 +47,7 @@ class Buoyancy(
         var i = chunkIndex
         while (i < members.size) {
             val id = members[i]
+            if (store.isAsleep(id)) { i += chunkCount; continue } // §12.7: frozen, no force
             val age = (t - store.spawnTime(id)).coerceAtLeast(0.0)
             chunk.add(store.slotOf(id), 0.0, store.mass(id) * acceleration * exp(-age / decaySeconds), 0.0)
             i += chunkCount
@@ -152,6 +153,7 @@ class CurlNoiseTurbulence(
         var i = chunkIndex
         while (i < members.size) {
             val id = members[i]
+            if (store.isAsleep(id)) { i += chunkCount; continue } // §12.7: frozen, no force
             chunk.add(store.slotOf(id), velocityAt(store.position(id), t) * coefficient)
             i += chunkCount
         }

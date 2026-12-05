@@ -7,6 +7,7 @@ import particlesim.collision.ParticleColliderRule
 import particlesim.collision.ParticleCollisionRule
 import particlesim.collision.ParticleCollisionSystem
 import particlesim.collision.PlaneCollider
+import particlesim.collision.SleepSystem
 import particlesim.core.Groups
 import particlesim.core.ParticleStore
 import particlesim.core.ScalarExpr
@@ -51,8 +52,9 @@ import kotlin.random.Random
  *
  * The slope is a tilted [PlaneCollider] and the valley floor a level one (each holds rock on
  * its own side, so together they make the bend at the foot); the fence and houses are
- * [BoxCollider]s. Sleeping (§12.7) isn't used - it isn't built yet - so settled rock still costs
- * its share of every step.
+ * [BoxCollider]s. Rock that has come to rest sleeps (§12.7, [sleep]) - frozen, and left out of
+ * the integration, gravity and its contacts with other sleepers - until rock landing on it or
+ * sliding out from under it wakes it; the release wakes everything.
  */
 class Avalanche(
     val release: Release = Release.AVALANCHE,
@@ -60,7 +62,8 @@ class Avalanche(
     val rockCount: Int = DEFAULT_ROCKS,
     val releaseTime: Double = RELEASE_TIME,
     seed: Long = 1L,
-    private val integrator: Integrator = Integrator(),
+    /** The shared thread pool by default: the result is the same with or without it (§9.3). */
+    private val integrator: Integrator = Integrator(executor = Integrator.sharedPool),
 ) {
     enum class Release { AVALANCHE, ROCKFALL }
 
@@ -95,6 +98,8 @@ class Avalanche(
     val emitter: Emitter?
     private val collisions: CollisionSystem
     private val rockCollisions: ParticleCollisionSystem
+    /** Puts rock that has come to rest to sleep (§12.7). */
+    val sleep = SleepSystem(listOf(ROCK_GROUP))
 
     init {
         // The slab: rocks packed in a block on the slope between FENCE_DISTANCE and the top,
@@ -164,11 +169,13 @@ class Avalanche(
         if (!released && t >= releaseTime) {
             released = true
             fence.active = false
+            sleep.wakeAll(store)
         }
         integrator.step(store, groups, forces, emptyList(), t, DT)
         val now = t + DT
         collisions.resolve(store, groups, now, DT)
         rockCollisions.resolve(store, groups, emptyList())
+        sleep.update(store, groups, forces, emptyList(), DT)
         val spawned = emitter?.update(store, groups, now, DT)?.spawnedIds ?: return emptyList()
         // An emitter draws one mass for all; a rock's mass goes with its size.
         for (id in spawned) store.setMass(id, ScalarExpr.of(massOf(store.radius(id)!!)), now)

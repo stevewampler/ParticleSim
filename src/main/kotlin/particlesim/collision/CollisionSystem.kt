@@ -83,9 +83,13 @@ class CollisionSystem(
 
         for (rule in particleColliderRules) {
             if (!groups.isEnabled(rule.group)) continue
+            val colliderStill = rule.collider.velocity == Vector3.ZERO
             for (id in groups.membersOf(rule.group)) {
                 val radius = store.radius(id) ?: continue
+                // §12.7: a sleeper resting on a still collider stays put; a moving one wakes it.
+                if (store.isAsleep(id) && colliderStill) continue
                 val contact = rule.collider.contact(store.position(id), radius) ?: continue
+                if (store.isAsleep(id)) store.wake(id)
                 respond(store, id, rule.collider, contact, rule)
             }
         }

@@ -37,6 +37,7 @@ class FieldDrag(
         var i = chunkIndex
         while (i < members.size) {
             val id = members[i]
+            if (store.isAsleep(id)) { i += chunkCount; continue } // §12.7: frozen, no force
             val relative = store.velocity(id) - air(store.position(id), t)
             chunk.add(store.slotOf(id), relative * -coefficient)
             i += chunkCount

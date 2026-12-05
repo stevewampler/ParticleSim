@@ -62,14 +62,18 @@ class Integrator(
         // on evaluation order, and "multiple breaks in one step" are inherently simultaneous.
         val broken = forces.filter { it is Breakable && it.shouldBreak(store) }
 
-        for (id in store.liveIds()) {
+        // A sleeping particle (§12.7) is frozen: neither its velocity nor its position moves.
+        val live = store.liveIds()
+        for (id in live) {
             val slot = store.slotOf(id)
+            if (store.isAsleepAt(slot)) continue
             val accel = net.at(slot) * (1.0 / store.mass(id))
             store.setVelocity(id, store.velocity(id) + accel * dt)
         }
         for (c in constraints) c.applyVelocity(store, groups, t)
 
-        for (id in store.liveIds()) {
+        for (id in live) {
+            if (store.isAsleepAt(store.slotOf(id))) continue
             store.setPosition(id, store.position(id) + store.velocity(id) * dt)
         }
         for (c in constraints) c.applyPosition(store, groups, t)

@@ -69,8 +69,25 @@ class AvalancheTest {
     fun `the same with and without the thread pool`() {
         val a = Avalanche(rockCount = 300, integrator = Integrator(chunkCount = 4))
         val b = Avalanche(rockCount = 300, integrator = Integrator(chunkCount = 4, executor = Integrator.sharedPool))
-        run(a, 5.0)
-        run(b, 5.0)
-        for (id in a.rocks()) assertEquals(a.store.position(id), b.store.position(id))
+        // Long enough for rock to settle and sleep (§12.7) - who sleeps is the same too.
+        run(a, 12.0)
+        run(b, 12.0)
+        assertTrue(a.store.asleepCount > 0)
+        for (id in a.rocks()) {
+            assertEquals(a.store.position(id), b.store.position(id))
+            assertEquals(a.store.isAsleep(id), b.store.isAsleep(id))
+        }
+    }
+
+    @Test
+    fun `once the avalanche has stopped most of it is asleep, and asleep it stays put`() {
+        val a = Avalanche(rockCount = 600)
+        run(a, 20.0)
+        val rocks = a.rocks()
+        assertTrue(a.store.asleepCount > rocks.size / 2, "${a.store.asleepCount} of ${rocks.size} asleep")
+        val asleep = rocks.filter { a.store.isAsleep(it) }.associateWith { a.store.position(it) }
+        run(a, 21.0, from = 20.0)
+        val moved = asleep.count { (id, p) -> a.store.contains(id) && a.store.isAsleep(id) && a.store.position(id) != p }
+        assertEquals(0, moved)
     }
 }

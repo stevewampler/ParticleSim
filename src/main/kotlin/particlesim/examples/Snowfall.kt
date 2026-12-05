@@ -6,6 +6,7 @@ import particlesim.collision.ParticleColliderRule
 import particlesim.collision.ParticleCollisionRule
 import particlesim.collision.ParticleCollisionSystem
 import particlesim.collision.PlaneCollider
+import particlesim.collision.SleepSystem
 import particlesim.core.Groups
 import particlesim.core.ParticleStore
 import particlesim.core.ScalarExpr
@@ -51,7 +52,8 @@ import kotlin.math.abs
  *
  * The wind field is a modelling choice, not a flow calculation: a log-like profile, slower near
  * the ground ([windSpeed] at 2 m and above), and simple wakes and bow zones around each
- * obstacle. Sleeping (§12.7) isn't built, so settled snow costs its share of every step; the
+ * obstacle. Snow lying still sleeps (§12.7, [sleep]) - out of the integration and the wind and
+ * its contacts with other sleepers - until blown snow lands on it or the wind changes; the
  * snow cover is capped at [MAX_PARCELS] (emission stops there - it never deletes the oldest,
  * which would eat the drifts).
  */
@@ -59,7 +61,8 @@ class Snowfall(
     rate: Double = DEFAULT_RATE,
     windSpeed: Double = DEFAULT_WIND,
     seed: Long = 1L,
-    private val integrator: Integrator = Integrator(),
+    /** The shared thread pool by default: the result is the same with or without it (§9.3). */
+    private val integrator: Integrator = Integrator(executor = Integrator.sharedPool),
 ) {
     val store = ParticleStore()
     val groups = Groups()
@@ -70,7 +73,16 @@ class Snowfall(
 
     fun setWindSpeed(speed: Double) {
         windSpeed = speed.coerceAtLeast(0.0)
+        sleep.wakeAll(store) // a new wind may move snow that was lying still
     }
+
+    /** Puts snow that has come to rest to sleep (§12.7): saltating snow landing on it wakes it.
+     * Only where a gust (the wind there plus the eddies' RMS) couldn't push it past friction -
+     * the slack air in the lee and the bow of an obstacle, where drifts build. Out in the open it
+     * lies still only in a lull, and the next gust moves it on, so it stays awake there. */
+    val sleep = SleepSystem(listOf(SNOW_GROUP), maySleep = { s, id ->
+        windAt(s.position(id)).x + EDDY_INTENSITY < SNOW_FRICTION * FALL_SPEED
+    })
 
     /** An obstacle standing in the wind: an axis-aligned box from [min] to [max]. A [porous]
      * one (a snow fence - about half gaps) slows the wind but lets snow through, so it has no
@@ -156,6 +168,7 @@ class Snowfall(
         val now = t + DT
         collisions.resolve(store, groups, now, DT)
         snowCollisions.resolve(store, groups, emptyList())
+        sleep.update(store, groups, forces, emptyList(), DT)
         blownAway += destruction.resolve(store, groups, forces, now, DT).destroyedIds.size
         emitter.update(store, groups, now, DT)
     }

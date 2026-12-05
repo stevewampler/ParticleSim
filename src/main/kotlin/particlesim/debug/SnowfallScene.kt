@@ -21,9 +21,9 @@ import particlesim.surface.Triangle
  *
  * Options, both live: `wind` (calm, breeze 3 m/s, gale 6 m/s) - in calm air the snow just lies
  * where it falls, evenly; and `snow` (light, steady, heavy). Readouts: snow parcels in the scene,
- * how many are lying, the deepest drift, and how many have blown out of the yard. The snow cover
- * is capped (sleeping isn't built, so lying snow still costs every step); at the cap the snow
- * stops falling until some blows away.
+ * how many are lying (and how many of those are asleep - §12.7: still, frozen and skipped until
+ * blown snow lands on them), the deepest drift, and how many have blown out of the yard. The snow
+ * cover is capped; at the cap the snow stops falling until some blows away.
  */
 class SnowfallScene : DemoScene {
     private val snow = Snowfall()
@@ -53,7 +53,11 @@ class SnowfallScene : DemoScene {
     override fun ids(): List<Int> = snow.store.liveIds()
 
     override fun handleControl(message: SceneControlMessage, t: Double) {
-        if (applyEditableFieldMessage(message, snow.forces, emptyList(), snow.store, t)) return
+        // Anything edited could disturb snow that's asleep (§12.7).
+        if (applyEditableFieldMessage(message, snow.forces, emptyList(), snow.store, t)) {
+            snow.sleep.wakeAll(snow.store)
+            return
+        }
         if (applyEmitterMessage(message, listOf(snow.emitter))) return
         if (message is SceneControlMessage.SetSceneOption) when (message.name) {
             WIND_OPTION -> WINDS[message.choice]?.let { windName = message.choice; snow.setWindSpeed(it) }
@@ -82,7 +86,7 @@ class SnowfallScene : DemoScene {
             ),
             readouts = listOf(
                 SceneReadout(PARCELS_READOUT, "", parcels.size.toDouble(), note = if (atCap) "at the cap - snow paused" else ""),
-                SceneReadout(LYING_READOUT, "", snow.lying().size.toDouble()),
+                SceneReadout(LYING_READOUT, "", snow.lying().size.toDouble(), note = "${snow.store.asleepCount} asleep"),
                 SceneReadout(DEEPEST_READOUT, "m", snow.deepest()),
                 SceneReadout(BLOWN_READOUT, "", snow.blownAway.toDouble()),
             ),

@@ -1,5 +1,7 @@
 package particlesim.record
 
+import particlesim.collision.SleepSystem
+
 import particlesim.core.Groups
 import particlesim.core.ParticleStore
 import particlesim.core.Vector3
@@ -52,6 +54,9 @@ data class Checkpoint(
     val customEmitters: Map<String, Map<String, Any?>> = emptyMap(),
     /** Each [StatefulForce]'s own state ([StatefulForce.captureState]), by force name. */
     val forceStates: Map<String, Map<String, Any?>> = emptyMap(),
+    /** Which particles are asleep and how long the rest have been at rest (§12.7,
+     * [SleepSystem.captureState]); empty when the scene doesn't sleep. */
+    val sleep: Map<String, Any?> = emptyMap(),
 )
 
 /** Assembles a [Checkpoint] from live simulation state. [groupNames] and [emitters] are
@@ -68,6 +73,8 @@ fun captureCheckpoint(
     customEmitters: List<CustomEmitter> = emptyList(),
     /** Forces to save state from: the [StatefulForce]s among them, which must be named. */
     forces: List<Force> = emptyList(),
+    /** The scene's sleep system, if it has one (§12.7). */
+    sleep: SleepSystem? = null,
 ): Checkpoint {
     val particles = store.liveIds().map { id ->
         CheckpointParticle(
@@ -93,6 +100,7 @@ fun captureCheckpoint(
         forceStates = forces.filterIsInstance<StatefulForce>().associate {
             requireNotNull(it.name) { "a stateful force needs a name to be checkpointed" } to it.captureState()
         },
+        sleep = sleep?.captureState(store).orEmpty(),
     )
 }
 
@@ -111,6 +119,8 @@ fun applyCheckpoint(
     customEmittersByName: Map<String, CustomEmitter> = emptyMap(),
     /** The freshly built forces, to restore [Checkpoint.forceStates] into (matched by name). */
     forces: List<Force> = emptyList(),
+    /** The freshly built sleep system, to restore [Checkpoint.sleep] through (§12.7). */
+    sleep: SleepSystem? = null,
 ) {
     for (p in checkpoint.particles) {
         store.restoreParticle(p.id, p.position, p.velocity, p.mass, p.radius, p.spawnTime, p.lifetime)
@@ -130,6 +140,7 @@ fun applyCheckpoint(
     for ((name, state) in checkpoint.forceStates) {
         requireNotNull(stateful[name]) { "no stateful force named $name to restore" }.restoreState(state)
     }
+    if (checkpoint.sleep.isNotEmpty()) requireNotNull(sleep) { "the checkpoint has sleep state but no sleep system to restore it" }.restoreState(store, checkpoint.sleep)
 }
 
 /** Drops every [PairwiseForce] in [forces] whose (particleA, particleB) pair is in

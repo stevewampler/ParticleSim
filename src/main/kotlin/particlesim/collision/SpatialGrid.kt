@@ -47,15 +47,89 @@ class SpatialGrid(private val cellSize: Double) {
         require(cellSize > 0.0) { "cellSize must be positive, was $cellSize" }
     }
 
-    private data class Cell(val x: Long, val y: Long, val z: Long)
+    // The cells, in an open-addressing hash table of primitive arrays (a HashMap of boxed cell
+    // keys and lists made a neighbour query allocate on every lookup): each occupied slot holds a
+    // cell's exact coordinates and the first and last of its ids, chained in insertion order.
+    private var slotX = LongArray(64)
+    private var slotY = LongArray(64)
+    private var slotZ = LongArray(64)
+    private var slotHead = IntArray(64) { -1 } // -1 = empty slot
+    private var slotTail = IntArray(64)
+    private var occupied = 0
+    private var itemId = IntArray(64)
+    private var itemNext = IntArray(64)
+    private var items = 0
 
-    private val buckets = HashMap<Cell, MutableList<Int>>()
+    private fun hash(x: Long, y: Long, z: Long): Int {
+        var h = x * -0x61c8864680b583ebL + y * 0x5851f42d4c957f2dL + z * 0x14057b7ef767814fL
+        h = h xor (h ushr 29)
+        return (h xor (h ushr 32)).toInt()
+    }
 
-    private fun cellOf(position: Vector3): Cell =
-        Cell(floor(position.x / cellSize).toLong(), floor(position.y / cellSize).toLong(), floor(position.z / cellSize).toLong())
+    /** The slot holding cell (x, y, z), or -1 if it has no ids. */
+    private fun find(x: Long, y: Long, z: Long): Int {
+        val mask = slotHead.size - 1
+        var i = hash(x, y, z) and mask
+        while (true) {
+            if (slotHead[i] == -1) return -1
+            if (slotX[i] == x && slotY[i] == y && slotZ[i] == z) return i
+            i = (i + 1) and mask
+        }
+    }
+
+    private fun grow() {
+        val oldX = slotX; val oldY = slotY; val oldZ = slotZ; val oldHead = slotHead; val oldTail = slotTail
+        val size = oldHead.size * 2
+        slotX = LongArray(size); slotY = LongArray(size); slotZ = LongArray(size)
+        slotHead = IntArray(size) { -1 }; slotTail = IntArray(size)
+        val mask = size - 1
+        for (k in oldHead.indices) {
+            if (oldHead[k] == -1) continue
+            var i = hash(oldX[k], oldY[k], oldZ[k]) and mask
+            while (slotHead[i] != -1) i = (i + 1) and mask
+            slotX[i] = oldX[k]; slotY[i] = oldY[k]; slotZ[i] = oldZ[k]; slotHead[i] = oldHead[k]; slotTail[i] = oldTail[k]
+        }
+    }
+
+    private fun cell(v: Double): Long = floor(v / cellSize).toLong()
 
     fun insert(id: Int, position: Vector3) {
-        buckets.getOrPut(cellOf(position)) { ArrayList() }.add(id)
+        if (items == itemId.size) {
+            itemId = itemId.copyOf(2 * items)
+            itemNext = itemNext.copyOf(2 * items)
+        }
+        val item = items++
+        itemId[item] = id
+        itemNext[item] = -1
+        val x = cell(position.x); val y = cell(position.y); val z = cell(position.z)
+        if (2 * (occupied + 1) > slotHead.size) grow()
+        val mask = slotHead.size - 1
+        var i = hash(x, y, z) and mask
+        while (true) {
+            if (slotHead[i] == -1) {
+                slotX[i] = x; slotY[i] = y; slotZ[i] = z
+                slotHead[i] = item; slotTail[i] = item
+                occupied++
+                return
+            }
+            if (slotX[i] == x && slotY[i] == y && slotZ[i] == z) {
+                itemNext[slotTail[i]] = item
+                slotTail[i] = item
+                return
+            }
+            i = (i + 1) and mask
+        }
+    }
+
+    /** Calls [action] with each id in cell (x, y, z), in the order they were inserted. */
+    private inline fun forEachIn(x: Long, y: Long, z: Long, action: (Int) -> Unit) {
+        val slot = find(x, y, z)
+        if (slot == -1) return
+        var item = slotHead[slot]
+        while (item != -1) {
+            action(itemId[item])
+            item = itemNext[item]
+        }
     }
 
     /**
@@ -65,10 +139,10 @@ class SpatialGrid(private val cellSize: Double) {
      * ordering (§11) must impose it itself, the same way [ParticleCollisionSystem] does.
      */
     fun neighbors(position: Vector3): List<Int> {
-        val center = cellOf(position)
+        val cx = cell(position.x); val cy = cell(position.y); val cz = cell(position.z)
         val result = ArrayList<Int>()
         for (dx in -1L..1L) for (dy in -1L..1L) for (dz in -1L..1L) {
-            buckets[Cell(center.x + dx, center.y + dy, center.z + dz)]?.let { result.addAll(it) }
+            forEachIn(cx + dx, cy + dy, cz + dz) { result.add(it) }
         }
         return result
     }
@@ -79,11 +153,11 @@ class SpatialGrid(private val cellSize: Double) {
      * whose result depends on order must impose one itself (§11).
      */
     fun within(position: Vector3, radius: Double): List<Int> {
-        val center = cellOf(position)
+        val cx = cell(position.x); val cy = cell(position.y); val cz = cell(position.z)
         val reach = ceil(radius / cellSize).toLong()
         val result = ArrayList<Int>()
         for (dx in -reach..reach) for (dy in -reach..reach) for (dz in -reach..reach) {
-            buckets[Cell(center.x + dx, center.y + dy, center.z + dz)]?.let { result.addAll(it) }
+            forEachIn(cx + dx, cy + dy, cz + dz) { result.add(it) }
         }
         return result
     }
@@ -113,7 +187,7 @@ class SpatialGrid(private val cellSize: Double) {
         accept: ((Int, Vector3) -> Boolean)? = null, positionOf: (Int) -> Vector3,
     ): List<Int> {
         if (k <= 0) return emptyList()
-        val center = cellOf(position)
+        val cx = cell(position.x); val cy = cell(position.y); val cz = cell(position.z)
         val maxSq = maxDistance * maxDistance
         val ids = IntArray(k)
         val distSq = DoubleArray(k)
@@ -128,16 +202,15 @@ class SpatialGrid(private val cellSize: Double) {
                 val dzStep = if (onSide) 1L else 2 * ring
                 var dz = -ring
                 while (dz <= ring) {
-                    val bucket = buckets[Cell(center.x + dx, center.y + dy, center.z + dz)]
+                    val z = cz + dz
                     dz += dzStep
-                    if (bucket == null) continue
-                    for (id in bucket) {
-                        if (id == exclude) continue
+                    forEachIn(cx + dx, cy + dy, z) { id ->
+                        if (id == exclude) return@forEachIn
                         val p = positionOf(id)
                         val d = (p - position).lengthSquared()
-                        if (d > maxSq) continue
-                        if (count == k && (d > distSq[k - 1] || (d == distSq[k - 1] && id > ids[k - 1]))) continue
-                        if (accept != null && !accept(id, p)) continue
+                        if (d > maxSq) return@forEachIn
+                        if (count == k && (d > distSq[k - 1] || (d == distSq[k - 1] && id > ids[k - 1]))) return@forEachIn
+                        if (accept != null && !accept(id, p)) return@forEachIn
                         // Insertion into the sorted (distance, id) list, dropping the farthest if full.
                         var i = if (count < k) count++ else k - 1
                         while (i > 0 && (distSq[i - 1] > d || (distSq[i - 1] == d && ids[i - 1] > id))) {

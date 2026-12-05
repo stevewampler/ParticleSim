@@ -93,6 +93,7 @@ object CheckpointWriter {
             },
             "custom_emitters" to checkpoint.customEmitters,
             "force_states" to checkpoint.forceStates,
+            "sleep" to checkpoint.sleep,
         )
         file.writeText(Yaml().dump(unshared(data)))
     }

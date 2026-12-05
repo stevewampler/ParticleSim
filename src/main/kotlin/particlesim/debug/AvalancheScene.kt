@@ -22,7 +22,8 @@ import particlesim.surface.Triangle
  * Options, each starting again: `release` (avalanche / rockfall) and `friction` (icy 0.2, wet
  * 0.4, rough 0.6) - watch how much farther the icy one runs out, and how the rough one stops in a
  * steep heap at the foot. Readouts: the countdown (or time since release), how far out the
- * farthest rock has run, the rocks' mean speed, and how many are still on the slope.
+ * farthest rock has run, the rocks' mean speed, how many are still on the slope, and how many
+ * are asleep (§12.7: at rest, frozen and skipped until something disturbs them).
  *
  * Rocks are drawn at their own size in a few greys and browns; the fence stands until release.
  */
@@ -55,7 +56,11 @@ class AvalancheScene : DemoScene {
     override fun ids(): List<Int> = built.avalanche.store.liveIds()
 
     override fun handleControl(message: SceneControlMessage, t: Double) {
-        if (applyEditableFieldMessage(message, built.avalanche.forces, emptyList(), built.avalanche.store, t)) return
+        // Anything edited could disturb rock that's asleep (§12.7).
+        if (applyEditableFieldMessage(message, built.avalanche.forces, emptyList(), built.avalanche.store, t)) {
+            built.avalanche.sleep.wakeAll(built.avalanche.store)
+            return
+        }
         if (message is SceneControlMessage.SetSceneOption) when (message.name) {
             RELEASE_OPTION -> RELEASES[message.choice]?.let { built = Built(it, built.friction); startT = t }
             FRICTION_OPTION -> FRICTIONS[message.choice]?.let { built = Built(built.release, it); startT = t }
@@ -89,6 +94,7 @@ class AvalancheScene : DemoScene {
                 SceneReadout(RUN_OUT_READOUT, "m", a.runOut()),
                 SceneReadout(SPEED_READOUT, "m/s", a.meanSpeed()),
                 SceneReadout(ON_SLOPE_READOUT, "", a.onSlope().toDouble(), note = "of ${rocks.size}"),
+                SceneReadout(ASLEEP_READOUT, "", a.store.asleepCount.toDouble(), note = "at rest, skipped until disturbed"),
             ),
             registry = SceneRegistry.build(forces = a.forces, groups = a.groups, emitters = listOfNotNull(a.emitter), lights = LIGHTS),
         )
@@ -104,6 +110,7 @@ class AvalancheScene : DemoScene {
         const val RUN_OUT_READOUT = "run-out past the foot"
         const val SPEED_READOUT = "mean rock speed"
         const val ON_SLOPE_READOUT = "rocks still on the slope"
+        const val ASLEEP_READOUT = "rocks asleep"
 
         /** Half the width of the drawn mountainside, m. */
         const val SIDE = 40.0

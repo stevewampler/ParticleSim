@@ -1848,27 +1848,43 @@ applied to it — there's no physically meaningful bounce to compute for a
 velocity already indistinguishable from rest. This alone stops the jitter
 from growing, but the particle still does full physics work every step.
 
-**Sleeping**, temporal hysteresis: a particle that has satisfied the
-velocity-clamping condition continuously for `restDuration` is marked
+**Sleeping**, temporal hysteresis: a particle that has stayed slower than
+`restSpeed` continuously for `restDuration` is marked
 **asleep** — excluded from force accumulation and integration entirely,
 effectively frozen at its current position, until something wakes it.
 This is *not* the same as a fixed-position constraint (§6): it's a
 temporary, engine-managed optimization rather than an authored guarantee,
 and it reverses on its own the moment the particle is disturbed.
-- **Waking propagates**: an awake particle colliding with a sleeping one
-  wakes it (checked during the normal broad-phase pass, §12.4, which still
-  runs for sleeping particles even though force accumulation doesn't); a
+- **The rest test is speed alone**, not contact: `restDuration` below
+  `restSpeed` already excludes a particle merely passing slowly through the
+  top of a throw, and one hanging still with balanced forces is at rest
+  too. A scene whose field forces vary in time (gusting wind) can narrow
+  where particles may sleep (a `maySleep` test), since a sleeper feels no
+  field forces and a gust could have moved it again.
+- **Waking propagates**: an awake particle moving faster than `wakeSpeed`
+  that touches a sleeping one, or comes within a small gap of touching,
+  wakes it (checked during the normal broad-phase pass, §12.4; pairs of two
+  sleepers are skipped there, since they can't disturb each other). This
+  covers both landing on a sleeper and sliding out from under one, so a
+  heap whose support goes falls in a cascade. A slower neighbour, one at
+  rest on the sleeper, doesn't wake it: the sleeper holds it as if pinned
+  (infinite mass in the contact response), like solid ground. A moving
+  collider touching a sleeper wakes it; a still one doesn't. A
   spring/damper connecting an awake particle to a sleeping one wakes the
   sleeping end, since the awake end pulling on it means it isn't actually
   at equilibrium; and an interactive drag (§9.4) or any runtime change to
   a particle's forces/constraints wakes it immediately.
-- `restVelocity`, `restPenetration`, and `restDuration` are global
-  defaults, not per-collision-pair — this is a stability/performance
+- `restVelocity`, `restPenetration`, `restSpeed`, `restDuration` and
+  `wakeSpeed` are per-system defaults (0.05 m/s, 0.5 s, 0.1 m/s for the
+  sleep ones), not per-collision-pair — this is a stability/performance
   mechanism, not another creative dial, so simple beats configurable here.
 - **Determinism** (§11) still holds: a particle's sleep/wake state each
   step is decided from the same fixed-chunk-reduced state (§9.3), not a
   separate racy check, so which particles are asleep at a given step is
-  exactly reproducible like everything else.
+  exactly reproducible like everything else. The sleep pass runs
+  single-threaded once a step, after collisions, in a fixed order; a
+  checkpoint (§9.5) carries who is asleep and how long the others have been
+  at rest, so a resumed run sleeps exactly as the original.
 - Sleeping particles skip the force/integration hot loop entirely, which
   is also a genuine performance win at scale (§9.3) beyond just fixing the
   jitter — a large pile of settled particles costs almost nothing once

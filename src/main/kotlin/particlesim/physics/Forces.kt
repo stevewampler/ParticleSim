@@ -28,6 +28,7 @@ class UniformGravity(
         var i = chunkIndex
         while (i < members.size) {
             val id = members[i]
+            if (store.isAsleep(id)) { i += chunkCount; continue } // §12.7: frozen, no force
             chunk.add(store.slotOf(id), acceleration * store.mass(id))
             i += chunkCount
         }
@@ -77,6 +78,7 @@ class Drag(
         var i = chunkIndex
         while (i < members.size) {
             val id = members[i]
+            if (store.isAsleep(id)) { i += chunkCount; continue } // §12.7: frozen, no force
             val v = store.velocity(id) - still
             val speed = v.length()
             if (speed > 0.0) {
