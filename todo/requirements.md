@@ -671,10 +671,27 @@ colours (§10.2).
 only along it, each reacting to the one ahead: cars on a ring road, each
 driven by a car-following rule (the Intelligent Driver Model), the force
 being that rule's acceleration along the road plus what holds the car to
-its lane. The worked example is the `traffic` scene (§9.6), Sugiyama's
-experiment, where a jam forms with no bottleneck because evenly spaced
-traffic at that density is unstable; one car under a smoothing rule can
-keep it from forming.
+its lane. The first worked example is the `ringRoad` scene (§9.6),
+Sugiyama's experiment, where a jam forms with no bottleneck because evenly
+spaced traffic at that density is unstable; one car under a smoothing rule
+can keep it from forming.
+
+The same holds on a network of one-way roads (the `traffic` scene, §9.6): a
+road is a stretch of a path (lines, arcs, Béziers - curvature taken from
+each piece's own formula, so the centripetal force is smooth) with lanes at
+offsets, each lane linking at its end to a lane of the next road, directly
+or through a junction connector built from one lane's end to the other's
+start. Drivers follow the car ahead in their lane - or a red light, or the
+end of a lane that doesn't go their way - and change lanes by MOBIL (gain
+in acceleration net of the cost to the drivers behind, and safe for the one
+cut in front of). Each picks its next road by weights as it comes onto a
+road, so it has that road to get into lane, and gives up and goes another
+way if it can't; a driver stuck at a lane's end is let in. Signals are fixed
+time with amber and all-red; amber is decided once; nobody enters a
+junction without room beyond it. Lane changes glide over: the lane spring's
+target moves smoothly to the new lane. All decisions are made between steps
+in a fixed order (lane changes applied one by one), so results don't depend
+on the thread count (§11).
 
 ## 6. Constraints
 

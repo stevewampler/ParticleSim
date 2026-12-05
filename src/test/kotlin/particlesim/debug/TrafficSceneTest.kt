@@ -1,40 +1,47 @@
 package particlesim.debug
 
+import particlesim.examples.RoadNetwork
+import particlesim.examples.Signal
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotSame
 import kotlin.test.assertTrue
 
-/** [TrafficScene]: cars drawn as speed-coloured bodies, readouts, options starting it again. */
+/** [TrafficScene]: cars as speed-coloured bodies, signals showing their light, options, cameras. */
 class TrafficSceneTest {
     @Test
-    fun `cars are drawn as speed-coloured bodies a car's length long`() {
+    fun `cars and lorries are drawn as bodies coloured by speed, signals show their light`() {
         val scene = TrafficScene()
-        var t = 0.0
-        repeat(50) { scene.step(t); t += scene.dt }
-        val frame = scene.frame(t)
-        assertEquals(22, frame.connections.size)
-        assertEquals(22, frame.lineColors.size)
-        for ((front, back) in frame.connections) {
-            val length = (scene.store.position(front) - scene.store.position(back)).length()
-            assertEquals(particlesim.examples.Traffic.CAR_LENGTH - 2 * TrafficScene.CAR_RADIUS, length, 1e-6)
-        }
-        assertEquals(listOf("time", "average speed", "slowest car", "cars stopped"), frame.readouts.map { it.name })
-        assertTrue(frame.meshes.any { it.surface.name == "road" })
+        repeat(500) { scene.step(it * scene.dt) }
+        val frame = scene.frame(10.0)
+        val bodies = frame.connectionStyles.filterValues { it.name == "car" || it.name == "lorry" }
+        assertEquals(250, bodies.size)
+        assertTrue(bodies.keys.all { it in frame.lineColors })
+        assertTrue(frame.connectionStyles.values.any { it.name == "lane marking" })
+        val lights = frame.visibleIds!!
+        assertEquals(6, lights.size, "a light at each signalled road's end")
+        val shown = lights.map { frame.particleColors.getValue(it) }.toSet()
+        assertTrue(shown.all { it in setOf(TrafficScene.GREEN_LIGHT, TrafficScene.AMBER_LIGHT, TrafficScene.RED_LIGHT) })
+        assertEquals(TrafficScene.RED_LIGHT, scene.lightColor(Signal.Light.RED))
+        assertEquals(listOf("time", "average speed", "on the highway", "stopped", "lane changes", "missed turns", "cars on the highway"), frame.readouts.map { it.name })
+        assertEquals(10.0, frame.readouts.first().value, 1e-6)
+        assertEquals(RoadNetwork.DT, scene.dt)
     }
 
     @Test
-    fun `options start it again, and the smart car carries a light`() {
+    fun `cars restarts it, lane changes and camera don't, and the camera can follow a car`() {
         val scene = TrafficScene()
-        assertEquals(listOf("22", "human", "off"), scene.frame(0.0).options.map { it.selected })
+        assertEquals(listOf("250", "on", "map"), scene.frame(0.0).options.map { it.selected })
         val store = scene.store
-        scene.handleControl(SceneControlMessage.SetSceneOption("smart car", "on"), 0.0)
+        scene.handleControl(SceneControlMessage.SetSceneOption("lane changes", "off"), 0.0)
+        scene.handleControl(SceneControlMessage.SetSceneOption("camera", "follow a car"), 0.0)
+        assertTrue(store === scene.store)
+        val first = scene.store.position(scene.store.liveIds().first())
+        val pose = scene.frame(0.0).camera!!
+        assertTrue((pose.lookAt - first).length() < 40.0 && pose.position.y > first.y + 5)
+        scene.handleControl(SceneControlMessage.SetSceneOption("cars", "150"), 0.0)
         assertNotSame(store, scene.store)
-        scene.handleControl(SceneControlMessage.SetSceneOption("cars", "30"), 0.0)
-        scene.handleControl(SceneControlMessage.SetSceneOption("drivers", "attentive"), 0.0)
-        val frame = scene.frame(0.0)
-        assertEquals(listOf("30", "attentive", "on"), frame.options.map { it.selected })
-        assertEquals(30, frame.connections.size)
-        assertEquals(1, frame.visibleIds!!.size)
+        assertEquals(listOf("150", "off", "follow a car"), scene.frame(0.0).options.map { it.selected })
+        assertEquals(150, scene.frame(0.0).connectionStyles.values.count { it.name == "car" || it.name == "lorry" })
     }
 }

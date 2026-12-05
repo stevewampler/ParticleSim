@@ -2,7 +2,11 @@ package particlesim.debug
 
 import particlesim.core.ParticleStore
 import particlesim.core.Vector3
-import particlesim.examples.Traffic
+import particlesim.examples.PathPoint
+import particlesim.examples.Road
+import particlesim.examples.RoadNetwork
+import particlesim.examples.Signal
+import particlesim.examples.TrafficCity
 import particlesim.render.CameraPose
 import particlesim.render.Color
 import particlesim.render.ColorLegend
@@ -18,99 +22,138 @@ import particlesim.render.SurfaceRenderer
 import particlesim.render.srgbToLinear
 import particlesim.surface.Surface
 import particlesim.surface.Triangle
-import kotlin.math.cos
-import kotlin.math.sin
+import kotlin.math.abs
+import kotlin.math.atan2
 
 /**
- * §9.6 scene-library demo of [Traffic]: Sugiyama's ring road - 22 cars on a 230 m circle, no
- * junction, no lights, no obstacle - where a jam forms anyway within a few minutes and rolls
- * backward round the ring. Cars are drawn coloured by their speed, red stopped to green at
- * 45 km/h.
+ * §9.6 scene-library demo of [TrafficCity]: a town of one-way streets inside a highway loop,
+ * joined by an off-ramp and an on-ramp, with signals at the crossroads and where traffic joins
+ * the town's loop. Cars and lorries drive by the Intelligent Driver Model and change lanes by
+ * MOBIL - overtaking on the highway, getting into lane for a turn or the exit, merging from the
+ * acceleration lane - queue at red lights, and back up from the off-ramp in the rush. Each is
+ * coloured by its speed, red stopped to green at 80 km/h; each signal shows its light.
  *
- * Options, each starting it again: `cars` (16 flow freely; 22 is the experiment; 30 jam hard),
- * `drivers` (human, or attentive - quicker to respond - with which 22 cars hold steady) and
- * `smart car` (one car, marked with a blue light, that cruises at the ring's average speed with a
- * long gap; it keeps 22 human drivers from jamming). Readouts: time, average speed, slowest car,
- * cars stopped.
+ * Options: `cars` (150 / 250 / 350 - rush hour; restarting), `lane changes` (on, or off - nobody overtakes,
+ * though drivers still get into lane for their turn; live) and `camera` (the whole map, the town
+ * close up, or following one car). Readouts: time, average speed, average on the highway, cars
+ * stopped, lane changes in the last minute, missed turns, cars on the highway.
  */
 class TrafficScene : DemoScene {
-    private inner class Built(val carsName: String, val driversName: String, val smart: Boolean) {
-        val traffic = Traffic(CARS.getValue(carsName), DRIVERS.getValue(driversName), smart)
-        val store get() = traffic.store
-        val tails = traffic.ids.map { traffic.store.create(position = traffic.store.position(it)) }
-        val beacon = if (smart) traffic.store.create(position = traffic.store.position(traffic.ids[0])) else null
-        val road = annulus(traffic.store, traffic.radius - ROAD_HALF_WIDTH, traffic.radius + ROAD_HALF_WIDTH)
-        val grass = FixedBox(traffic.store, Vector3(-120.0, -CAR_RADIUS - 1.0, -120.0), Vector3(120.0, -CAR_RADIUS - 0.4, 120.0), "grass")
-        val grassMesh = craneMesh(grass.surface, GRASS, 1.0)
-        val registry = SceneRegistry.build(forces = traffic.forces, groups = traffic.groups, lights = LIGHTS)
+    private inner class Built(val carsName: String) {
+        val city = TrafficCity(CARS.getValue(carsName))
+        val net get() = city.network
+        val store get() = city.network.store
+        val tails = net.ids.map { net.store.create(position = net.store.position(it)) }
+        val roads = roadSurface(store, city.layout.roads)
+        val markings = laneMarkings(store, city.layout.roads)
+        val lights: List<Pair<Road, Int>> = city.signalled.map { r ->
+            val rightmost = r.lanes - 1
+            val p = r.lanePoint(rightmost, r.length)
+            val dir = Vector3(kotlin.math.cos(r.heading(r.length)), 0.0, kotlin.math.sin(r.heading(r.length)))
+            val right = Vector3(-dir.z, 0.0, dir.x)
+            r to store.create(position = p + right * 2.8 + Vector3(0.0, LIGHT_HEIGHT, 0.0))
+        }
+        val grass = FixedBox(store, Vector3(-330.0, -1.0, -190.0), Vector3(330.0, GROUND_Y, 190.0), "grass")
+        val buildings = BUILDINGS.map { (min, max) -> FixedBox(store, min, max, "building") }
+        val registry = SceneRegistry.build(forces = net.forces, groups = net.groups, lights = LIGHTS)
         var clock = 0.0
 
         init { placeTails() }
 
-        /** Each car's tail particle a car's length behind its front, and the smart car's light on its roof. */
         fun placeTails() {
-            for ((i, id) in traffic.ids.withIndex()) {
-                val p = traffic.store.position(id)
-                val a = traffic.angleOf(id)
-                val back = Vector3(sin(a), 0.0, -cos(a)) * (Traffic.CAR_LENGTH - 2 * CAR_RADIUS)
-                traffic.store.setPosition(tails[i], p + back)
-                if (i == 0 && beacon != null) traffic.store.setPosition(beacon, p + back * 0.5 + Vector3(0.0, CAR_RADIUS + 0.3, 0.0))
+            for ((i, id) in net.ids.withIndex()) {
+                val p = net.store.position(id)
+                net.store.setPosition(tails[i], p - net.direction(i) * (net.length[i] - 2 * radius(i)))
             }
         }
+
+        fun radius(i: Int) = if (net.isLorry[i]) LORRY_RADIUS else CAR_RADIUS
     }
 
-    private var built = Built(DEFAULT_CARS, DEFAULT_DRIVERS, smart = false)
+    private var built = Built(DEFAULT_CARS)
+    private var camera = DEFAULT_CAMERA
+    private var laneChanges = true
 
-    override val dt = Traffic.DT
+    override val dt = RoadNetwork.DT
     override val store: ParticleStore get() = built.store
 
     override fun ids(): List<Int> = built.store.liveIds()
 
     override fun handleControl(message: SceneControlMessage, t: Double) {
-        if (applyEditableFieldMessage(message, built.traffic.forces, emptyList(), built.store, t)) return
+        if (applyEditableFieldMessage(message, built.net.forces, emptyList(), built.store, t)) return
         if (message is SceneControlMessage.SetSceneOption) when (message.name) {
-            CARS_OPTION -> if (message.choice in CARS) built = Built(message.choice, built.driversName, built.smart)
-            DRIVERS_OPTION -> if (message.choice in DRIVERS) built = Built(built.carsName, message.choice, built.smart)
-            SMART_OPTION -> if (message.choice in SceneOption.ON_OFF) built = Built(built.carsName, built.driversName, message.choice == "on")
+            CARS_OPTION -> if (message.choice in CARS) { built = Built(message.choice); built.net.laneChanging = laneChanges }
+            LANE_CHANGES_OPTION -> if (message.choice in SceneOption.ON_OFF) { laneChanges = message.choice == "on"; built.net.laneChanging = laneChanges }
+            CAMERA_OPTION -> if (message.choice in CAMERAS) camera = message.choice
         }
     }
 
     override fun step(t: Double) {
-        built.traffic.step(built.clock)
-        built.clock += Traffic.DT
+        built.net.step(built.clock)
+        built.clock += RoadNetwork.DT
         built.placeTails()
+    }
+
+    internal fun lightColor(light: Signal.Light): Color = when (light) {
+        Signal.Light.GREEN -> GREEN_LIGHT
+        Signal.Light.AMBER -> AMBER_LIGHT
+        Signal.Light.RED -> RED_LIGHT
+    }
+
+    private fun cameraPose(): CameraPose = when (camera) {
+        "town" -> TOWN_CAMERA
+        "follow a car" -> {
+            val net = built.net
+            val p = net.store.position(net.ids[0])
+            val d = net.direction(0)
+            CameraPose(position = p - d * 28.0 + Vector3(0.0, 13.0, 0.0), lookAt = p + d * 20.0)
+        }
+        else -> MAP_CAMERA
     }
 
     override fun frame(t: Double): SceneFrame {
         val b = built
-        val traffic = b.traffic
-        val cars = traffic.ids.zip(b.tails)
-        val colors = cars.withIndex().associate { (i, car) ->
-            car to ColorRamp.along(SPEED_STOPS, traffic.speed(i) / FULL_SPEED).srgbToLinear()
+        val net = b.net
+        val cars = net.ids.zip(b.tails)
+        val colors = HashMap<Pair<Int, Int>, Color>()
+        val styles = HashMap<Pair<Int, Int>, ConnectionStyle>()
+        for ((i, car) in cars.withIndex()) {
+            colors[car] = ColorRamp.along(SPEED_STOPS, net.speed(i) / FULL_SPEED).srgbToLinear()
+            styles[car] = if (net.isLorry[i]) LORRY_STYLE else CAR_STYLE
         }
+        for (m in b.markings) styles[m] = MARKING_STYLE
+        val lightIds = b.lights.map { it.second }
+        val lightColors = b.lights.associate { (r, id) -> id to lightColor(r.signal!!.light(r.phase, b.clock)) }
+        val onHighway = (0 until net.cars).filter { b.city.onHighway(it) }
         return SceneFrame(
-            camera = CAMERA,
-            connections = cars,
-            connectionStyles = cars.associateWith { CAR_STYLE },
+            camera = cameraPose(),
+            connections = cars + b.markings,
+            connectionStyles = styles,
             lineColors = colors,
             lineLegend = ColorLegend("speed", "km/h", 0.0, FULL_SPEED * 3.6, SPEED_STOPS),
-            meshes = listOf(SurfaceRenderer(b.road, material = Material(color = ASPHALT, roughness = 0.9), pickable = false), b.grassMesh),
-            visibleIds = setOfNotNull(b.beacon),
-            sphereRadii = b.beacon?.let { mapOf(it to 0.35) } ?: emptyMap(),
-            particleColors = b.beacon?.let { mapOf(it to BEACON) } ?: emptyMap(),
+            meshes = listOf(
+                SurfaceRenderer(b.roads, material = Material(color = ASPHALT, roughness = 0.9), pickable = false),
+                craneMesh(b.grass.surface, GRASS, 1.0),
+            ) + b.buildings.mapIndexed { k, box -> craneMesh(box.surface, BUILDING_COLORS[k % BUILDING_COLORS.size], 0.7) },
+            visibleIds = lightIds.toSet(),
+            sphereRadii = lightIds.associateWith { LIGHT_RADIUS },
+            particleColors = lightColors,
             solidParticleColors = true,
             lights = LIGHTS,
             skyColor = SKY,
             options = listOf(
                 SceneOption(CARS_OPTION, CARS.keys.toList(), b.carsName),
-                SceneOption(DRIVERS_OPTION, DRIVERS.keys.toList(), b.driversName),
-                SceneOption.toggle(SMART_OPTION, b.smart),
+                SceneOption.toggle(LANE_CHANGES_OPTION, laneChanges),
+                SceneOption(CAMERA_OPTION, CAMERAS, camera),
             ),
             readouts = listOf(
                 SceneReadout(TIME_READOUT, "s", b.clock),
-                SceneReadout(MEAN_READOUT, "km/h", traffic.meanSpeed() * 3.6),
-                SceneReadout(SLOWEST_READOUT, "km/h", maxOf(traffic.slowest(), 0.0) * 3.6),
-                SceneReadout(STOPPED_READOUT, "", traffic.stopped().toDouble(), note = "of ${traffic.cars}, under ${(Traffic.STOPPED * 3.6).toInt()} km/h"),
+                SceneReadout(MEAN_READOUT, "km/h", net.meanSpeed() * 3.6),
+                SceneReadout(HIGHWAY_SPEED_READOUT, "km/h", if (onHighway.isEmpty()) 0.0 else onHighway.sumOf { maxOf(net.speed(it), 0.0) } / onHighway.size * 3.6),
+                SceneReadout(STOPPED_READOUT, "", net.stopped().toDouble(), note = "of ${net.cars}"),
+                SceneReadout(CHANGES_READOUT, "", net.changesLastMinute().toDouble(), note = "lane changes, last minute"),
+                SceneReadout(MISSED_READOUT, "", net.missedTurns.toDouble(), note = "drivers who couldn't get into lane"),
+                SceneReadout(ON_HIGHWAY_READOUT, "", onHighway.size.toDouble()),
             ),
             registry = b.registry,
         )
@@ -118,44 +161,116 @@ class TrafficScene : DemoScene {
 
     companion object {
         const val CARS_OPTION = "cars"
-        val CARS = linkedMapOf("16" to 16, "22" to Traffic.SUGIYAMA_CARS, "30" to 30)
-        const val DEFAULT_CARS = "22"
-        const val DRIVERS_OPTION = "drivers"
-        val DRIVERS = linkedMapOf("human" to Traffic.HUMAN, "attentive" to Traffic.ATTENTIVE)
-        const val DEFAULT_DRIVERS = "human"
-        const val SMART_OPTION = "smart car"
+        val CARS = linkedMapOf("150" to 150, "250" to TrafficCity.DEFAULT_CARS, "350" to 350)
+        const val DEFAULT_CARS = "250"
+        const val LANE_CHANGES_OPTION = "lane changes"
+        const val CAMERA_OPTION = "camera"
+        val CAMERAS = listOf("map", "town", "follow a car")
+        const val DEFAULT_CAMERA = "map"
         const val TIME_READOUT = "time"
         const val MEAN_READOUT = "average speed"
-        const val SLOWEST_READOUT = "slowest car"
-        const val STOPPED_READOUT = "cars stopped"
+        const val HIGHWAY_SPEED_READOUT = "on the highway"
+        const val STOPPED_READOUT = "stopped"
+        const val CHANGES_READOUT = "lane changes"
+        const val MISSED_READOUT = "missed turns"
+        const val ON_HIGHWAY_READOUT = "cars on the highway"
 
-        const val CAR_RADIUS = 0.8
-        const val ROAD_HALF_WIDTH = 3.0
-        val FULL_SPEED = Traffic.HUMAN.desiredSpeed
-        /** Red (stopped), amber, green (full speed) - display values. */
+        const val CAR_RADIUS = 0.9
+        const val LORRY_RADIUS = 1.3
+        const val ROAD_Y = -CAR_RADIUS
+        const val GROUND_Y = ROAD_Y - 0.8
+        const val LIGHT_HEIGHT = 3.0
+        const val LIGHT_RADIUS = 0.9
+        val FULL_SPEED = TrafficCity.HIGHWAY_SPEED
+        /** Red (stopped), amber, green (80 km/h) - display values. */
         val SPEED_STOPS = listOf(Color(0.85, 0.12, 0.1), Color(0.95, 0.75, 0.1), Color(0.2, 0.75, 0.25))
         private val CAR_STYLE = ConnectionStyle("car", ConnectionShape.CYLINDER, radius = CAR_RADIUS, material = Material(color = Color(0.8, 0.8, 0.8), roughness = 0.4))
-        val ASPHALT = Color(0.22, 0.22, 0.24)
+        private val LORRY_STYLE = ConnectionStyle("lorry", ConnectionShape.CYLINDER, radius = LORRY_RADIUS, material = Material(color = Color(0.8, 0.8, 0.8), roughness = 0.5))
+        private val MARKING_STYLE = ConnectionStyle("lane marking", ConnectionShape.LINE, material = Material(color = Color(0.92, 0.92, 0.88)))
+        val GREEN_LIGHT = Color(0.1, 0.95, 0.3)
+        val AMBER_LIGHT = Color(1.0, 0.7, 0.05)
+        val RED_LIGHT = Color(1.0, 0.1, 0.08)
+        val ASPHALT = Color(0.2, 0.2, 0.22)
         val GRASS = Color(0.32, 0.45, 0.22)
-        val BEACON = Color(0.2, 0.45, 1.0)
+        val BUILDING_COLORS = listOf(Color(0.72, 0.68, 0.6), Color(0.6, 0.62, 0.66), Color(0.75, 0.55, 0.45), Color(0.55, 0.6, 0.55))
         val SKY = Color(0.55, 0.65, 0.8)
         val LIGHTS = listOf(
-            Light.Ambient(color = Color(0.9, 0.93, 1.0), intensity = 0.55, name = "sky light"),
-            Light.Directional(position = Vector3(40.0, 80.0, 50.0), color = Color(1.0, 0.97, 0.9), intensity = 1.0, name = "sun"),
+            Light.Ambient(color = Color(0.9, 0.93, 1.0), intensity = 0.6, name = "sky light"),
+            Light.Directional(position = Vector3(150.0, 300.0, 200.0), color = Color(1.0, 0.97, 0.9), intensity = 1.0, name = "sun"),
         )
-        val CAMERA = CameraPose(position = Vector3(0.0, 55.0, 70.0), lookAt = Vector3(0.0, -5.0, 0.0))
+        val MAP_CAMERA = CameraPose(position = Vector3(0.0, 300.0, 330.0), lookAt = Vector3(0.0, 0.0, 15.0))
+        val TOWN_CAMERA = CameraPose(position = Vector3(0.0, 130.0, 170.0), lookAt = Vector3(0.0, 0.0, 10.0))
 
-        /** A flat ring of road between [inner] and [outer] radius, just under the cars. */
-        private fun annulus(store: ParticleStore, inner: Double, outer: Double): Surface {
-            val n = 96
-            val y = -CAR_RADIUS
-            val ins = (0 until n).map { k -> val a = 2 * Math.PI * k / n; store.create(position = Vector3(inner * cos(a), y, inner * sin(a))) }
-            val outs = (0 until n).map { k -> val a = 2 * Math.PI * k / n; store.create(position = Vector3(outer * cos(a), y, outer * sin(a))) }
-            val triangles = (0 until n).flatMap { k ->
-                val k1 = (k + 1) % n
-                listOf(Triangle(ins[k], ins[k1], outs[k]), Triangle(outs[k], ins[k1], outs[k1]))
+        /** Blocks of the town: two buildings in each of the four between its streets. */
+        private val BUILDINGS: List<Pair<Vector3, Vector3>> = run {
+            val list = ArrayList<Pair<Vector3, Vector3>>()
+            val heights = listOf(18.0, 9.0, 12.0, 24.0, 8.0, 15.0, 21.0, 10.0)
+            var k = 0
+            for (sx in listOf(-1.0, 1.0)) for (sz in listOf(-1.0, 1.0)) for (part in 0..1) {
+                val x0 = sx * (14.0 + part * 55.0); val x1 = sx * (14.0 + part * 55.0 + 42.0)
+                val z0 = sz * 14.0; val z1 = sz * 58.0
+                list += Vector3(minOf(x0, x1), GROUND_Y, minOf(z0, z1)) to Vector3(maxOf(x0, x1), heights[k++], maxOf(z0, z1))
             }
-            return Surface(triangles, name = "road")
+            list
         }
+
+        /** Where to put vertices along [road]: at both ends, and wherever it has turned [TURN_STEP]
+         * or run [STRAIGHT_STEP] since the last. */
+        private fun stations(road: Road): List<Double> {
+            val out = arrayListOf(0.0)
+            val p = PathPoint()
+            road.eval(0.0, p)
+            var last = atan2(p.tz, p.tx); var lastS = 0.0
+            var s = 1.0
+            while (s < road.length) {
+                road.eval(s, p)
+                val h = atan2(p.tz, p.tx)
+                var d = abs(h - last); if (d > Math.PI) d = 2 * Math.PI - d
+                if (d > TURN_STEP || s - lastS > STRAIGHT_STEP) { out += s; last = h; lastS = s }
+                s += 1.0
+            }
+            out += road.length
+            return out
+        }
+
+        private fun edgePoint(road: Road, s: Double, offset: Double, y: Double): Vector3 {
+            val p = PathPoint(); road.eval(s, p)
+            return Vector3(p.x + p.rightX * offset, y, p.z + p.rightZ * offset)
+        }
+
+        /** Every road as a strip of asphalt, all in one surface. */
+        internal fun roadSurface(store: ParticleStore, roads: List<Road>): Surface {
+            val triangles = ArrayList<Triangle>()
+            for (r in roads) {
+                val left = r.laneOffsets.min() - TrafficCity.LANE / 2
+                val right = r.laneOffsets.max() + TrafficCity.LANE / 2
+                var prev: Pair<Int, Int>? = null
+                for (s in stations(r)) {
+                    val a = store.create(position = edgePoint(r, s, left, ROAD_Y))
+                    val b = store.create(position = edgePoint(r, s, right, ROAD_Y))
+                    prev?.let { (pa, pb) -> triangles += Triangle(pa, b, a); triangles += Triangle(pa, pb, b) }
+                    prev = a to b
+                }
+            }
+            return Surface(triangles, name = "roads")
+        }
+
+        /** Lines between the lanes of every road of more than one lane. */
+        internal fun laneMarkings(store: ParticleStore, roads: List<Road>): List<Pair<Int, Int>> {
+            val lines = ArrayList<Pair<Int, Int>>()
+            for (r in roads) for (l in 0 until r.lanes - 1) {
+                val offset = (r.laneOffsets[l] + r.laneOffsets[l + 1]) / 2
+                var prev = -1
+                for (s in stations(r)) {
+                    val id = store.create(position = edgePoint(r, s, offset, ROAD_Y + 0.05))
+                    if (prev >= 0) lines += prev to id
+                    prev = id
+                }
+            }
+            return lines
+        }
+
+        private const val TURN_STEP = 0.08
+        private const val STRAIGHT_STEP = 80.0
     }
 }

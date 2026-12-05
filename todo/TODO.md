@@ -7728,8 +7728,78 @@ Bigger projects:
       blue roof light. Options: `cars` (16/22/30), `drivers`
       (human/attentive), `smart car`, each restarting. Readouts: time,
       average speed, slowest car, cars stopped. `TrafficSceneTest` (2).
-- [ ] Gaps: one lane, no overtaking or lane changes (MOBIL); no
-      junctions or lights; cars are drawn as capsules, not car bodies.
+- [x] **A road network** (`traffic-network`, 2026-12-05): the ring moved to
+      its own scene, `ringRoad` (`RingRoadScene`, its tests unchanged), and
+      `traffic` is now a town inside a highway loop.
+      - **`RoadNetwork`** (`examples/RoadNetwork.kt`):
+        - `Path`/`PathBuilder`: lines, arcs and Béziers, sampled every
+          0.5 m with exact tangents and curvature.
+        - `Road`: a stretch of a path, with lanes at offsets, links from
+          each lane's end, route weights, and an optional signal.
+        - `RoadLayout.connect` builds a junction connector, a Bézier from
+          one lane's end to another's start, limited to 2 m/s² cornering.
+        - `Signal`: fixed time, with 3 s amber and 2 s all-red.
+        - Drivers use the IDM (cars and 8% lorries, keenness ±7%) and
+          MOBIL (politeness 0.3, threshold 0.2, keep right 0.1, safe
+          braking 4 m/s²).
+        - Drivers in a lane that doesn't go their way must change; one
+          stuck at the end is let in, and accepts 7 m/s² after 3 s
+          stopped. A driver who can't get over gives up within 12 m of
+          the end or after 8 s stopped, and takes a different route.
+        - Amber is decided once. Nobody enters a junction without room
+          past it, counting cars already on every connector into that
+          lane.
+        - Drivers slow ahead of a slower road. Lane changes glide over
+          3 s, and each driver reconsiders every 0.5 s.
+        - All decisions are serial, between steps.
+      - **`TrafficCity`**:
+        - A 3-lane, 80 km/h highway loop (300 m straights, 135 m radius
+          ends) round a 260 × 150 m town of one-way, two-lane, 50 km/h
+          streets: a loop and two cross streets, with signals at the
+          crossroads and where each cross street rejoins the loop.
+        - Highway to town: an exit lane and off-ramp into an added lane on
+          the town loop.
+        - Town to highway: an on-ramp into an acceleration lane.
+        - Route shares: exit 15%, on-ramp 40%, cross streets 30%,
+          crossroads turns 30%.
+        - The off-ramp first ended at a signal. It let in about 12 cars a
+          minute, less than the demand, so the exit queue backed onto the
+          highway and stopped it; an added lane fixed it.
+        - With 2 lanes the highway ran at about 22 km/h; 3 lanes fixed it.
+        - Cars start more thinly spread on the highway (20 m).
+        - Results: at 250 cars the highway runs about 60 km/h, with about
+          250 lane changes a minute and town queues at the lights. At 350
+          (rush hour) the highway runs about 40 km/h, still moving, with
+          the longest stop under about 2.5 minutes.
+        - 0.12-0.16 ms a step.
+      - `RoadNetworkTest` (9):
+        - an arc's end and curvature, and a Bézier meeting its end
+          headings;
+        - the signal cycle;
+        - overtaking a slow car;
+        - not cutting in front of a fast car, then pulling out behind it,
+          with no overlap;
+        - stopping short of red, then going on green;
+        - every town join seamless (under 1 cm, heading continuous), and
+          connectors slow enough for their bends;
+        - rush hour: moving, no overlap, everyone headed for the off-ramp
+          gets there or gives up, ramps used, under 4 min stopped;
+        - lane changes off: only changes to get into lane;
+        - thread pool.
+      - **`TrafficScene`**:
+        - cars and lorries are speed-coloured capsules;
+        - asphalt and lane lines;
+        - a light at each signalled road's end;
+        - buildings in the blocks.
+        - Options: `cars` (150/250/350, restarting), `lane changes` (live),
+          `camera` (map / town / follow a car).
+        - Readouts: time, average speed, highway speed, stopped, lane
+          changes in the last minute, missed turns, cars on the highway.
+        - `TrafficSceneTest` (2).
+- [ ] Gaps: no two-way streets or turns across oncoming traffic; signals
+      are fixed time (no actuation or ramp metering); routes are random at
+      each fork, not origin to destination; cars are drawn as capsules,
+      not car bodies.
 
 ## Foam (`foam`, §5.1/§14/§9.6, 2026-12-05)
 - [x] **`Foam`** (`examples/Foam.kt`): a straw blows 25 bubbles a second

@@ -76,6 +76,7 @@ fun main(args: Array<String>) {
         "hourglass" to { HourglassScene() },
         "clothTearing" to { ClothTearingScene() },
         "antColony" to { AntColonyScene() },
+        "ringRoad" to { RingRoadScene() },
         "traffic" to { TrafficScene() },
         "foam" to { FoamScene() },
         "plasma" to { MagneticMirrorScene() },
