@@ -1871,7 +1871,9 @@ and it reverses on its own the moment the particle is disturbed.
   (infinite mass in the contact response), like solid ground. A moving
   collider touching a sleeper wakes it; a still one doesn't. A
   spring/damper connecting an awake particle to a sleeping one wakes the
-  sleeping end, since the awake end pulling on it means it isn't actually
+  sleeping end (as built, a single `PairwiseForce` connection - a
+  `MeshSprings` mesh's edges don't yet, so a mesh shouldn't be put in a
+  sleep group until they do), since the awake end pulling on it means it isn't actually
   at equilibrium; and an interactive drag (§9.4) or any runtime change to
   a particle's forces/constraints wakes it immediately.
 - `restVelocity`, `restPenetration`, `restSpeed`, `restDuration` and
