@@ -27,7 +27,17 @@ class Wind(
     private var velocity: VectorExpr,
     private var density: Double = 1.0,
     override val name: String? = null,
-) : Force, UniformFieldForce, EditableFields {
+    /** Drag along the surface, as a fraction of [density]: each triangle also feels
+     * `skinFriction · density · area · |w| w`, `w` the relative wind's part along it. A flag
+     * streams edge-on to the wind, so the pressure alone hardly pulls on it; this - its skin
+     * friction and flutter drag together - is what loads it from the hoist, growing as the
+     * wind's square. 0 (the default) leaves it out. */
+    private val skinFriction: Double = 0.0,
+    /** How the wind's speed varies with height: the wind at height `y` is [velocity] times
+     * `heightProfile(y)` (each triangle at its centroid) - e.g. [logProfile]'s slowing toward the
+     * ground. null (the default) is the same everywhere. */
+    private val heightProfile: ((Double) -> Double)? = null,
+) : Force, UniformFieldForce, EditableFields, ParticleReferences {
     // Per-triangle multipliers on [density], parallel to [triangles]; null = all 1. Lets one wind
     // (one velocity, one editable density) push on surfaces that catch it differently - e.g. an
     // open truss presenting only a fraction of its face.
@@ -40,6 +50,9 @@ class Wind(
         weights = DoubleArray(old.size + added.size) { if (it < old.size) old[it] else weight }
         triangles = triangles + added
     }
+
+    /** Drops every triangle with a corner among [ids] (§14.3). */
+    override fun forgetParticles(ids: Set<Int>) = removeTriangles(triangles.filter { it.a in ids || it.b in ids || it.c in ids }.toSet())
 
     override fun editableFields(): Map<String, FieldValue> = mapOf("density" to FieldValue.Scalar(density))
 
@@ -77,7 +90,8 @@ class Wind(
      * wind is spatially uniform today (§5.2 marks position-dependence optional, and Phase 2
      * confirmed the flag example never needed it) — spatially-varying gusts remain a
      * documented, unbuilt gap. */
-    override fun sampleAt(position: Vector3, t: Double): Vector3 = currentVelocity(t)
+    override fun sampleAt(position: Vector3, t: Double): Vector3 =
+        heightProfile?.let { currentVelocity(t) * it(position.y) } ?: currentVelocity(t)
 
     /** Stops pushing on [removed] for good - e.g. the panels of a torn-apart section, whose
      * corners are no longer held together and would otherwise stretch into ever-larger
@@ -102,9 +116,16 @@ class Wind(
             val area = cross.length() * 0.5
             if (area > 0.0) {
                 val normal = cross * (1.0 / cross.length())
-                val relativeWind = wind - triangle.averageVelocity(store)
-                val pressure = normal * ((if (w == null) density else density * w[i]) * area * relativeWind.dot(normal))
-                val perVertex = pressure * (1.0 / 3.0)
+                val here = heightProfile?.let { wind * it(triangle.centroid(store).y) } ?: wind
+                val relativeWind = here - triangle.averageVelocity(store)
+                val rho = if (w == null) density else density * w[i]
+                val along = relativeWind.dot(normal)
+                var push = normal * (rho * area * along)
+                if (skinFriction != 0.0) {
+                    val tangential = relativeWind - normal * along
+                    push += tangential * (skinFriction * rho * area * tangential.length())
+                }
+                val perVertex = push * (1.0 / 3.0)
                 chunk.add(store.slotOf(triangle.a), perVertex)
                 chunk.add(store.slotOf(triangle.b), perVertex)
                 chunk.add(store.slotOf(triangle.c), perVertex)
@@ -116,4 +137,14 @@ class Wind(
     private fun crossProduct(store: ParticleStore, triangle: Triangle) =
         (store.position(triangle.b) - store.position(triangle.a))
             .cross(store.position(triangle.c) - store.position(triangle.a))
+
+    companion object {
+        /** The wind's logarithmic slowing toward the ground over terrain of roughness length
+         * [roughness] (m: about 0.03 for grass), normalised to 1 at [referenceHeight]: the factor
+         * `ln(y / roughness) / ln(referenceHeight / roughness)`, and none at or below [roughness]. */
+        fun logProfile(roughness: Double, referenceHeight: Double): (Double) -> Double {
+            val norm = kotlin.math.ln(referenceHeight / roughness)
+            return { y -> if (y <= roughness) 0.0 else kotlin.math.ln(y / roughness) / norm }
+        }
+    }
 }

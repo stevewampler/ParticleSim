@@ -41,12 +41,11 @@ data class DestructionResult(
  * the ordering, the caller's loop does (mirrors how collision resolution is a separate call
  * after `Integrator.step`, not a stage inside it — see Phase 5's `CollisionSystem`).
  *
- * Scoped to free (non-surface) particles per §14.3 — nothing here checks whether a particle
- * is a surface-mesh vertex, so a [DestroyCondition]/[CollisionDestroyRule] whose group
- * includes surface vertices (e.g. a flag's cloth) would destroy them and leave `MeshSprings`/
- * `Wind` holding a dangling id, which throws on the next `accumulate`. Surface-vertex removal
- * needs its own mesh-repair design (§14.3 marks it `[stretch]`); this phase's worked example
- * doesn't touch surfaces, so the gap is documented rather than guarded against here.
+ * Surface vertices can be destroyed too (§14.3): before anything is destroyed, every force that
+ * holds particles by the many ([particlesim.physics.ParticleReferences] - a mesh's springs, wind
+ * on its triangles, a truss) is told, and drops whatever reaches one. A [particlesim.surface.Surface]
+ * itself is a scene's to repair ([particlesim.surface.Surface.repaired]). Constraints that hold
+ * particles by id aren't told: don't destroy a pinned particle.
  */
 class DestructionSystem(
     private val destroyConditions: List<DestroyCondition> = emptyList(),
@@ -92,6 +91,9 @@ class DestructionSystem(
             it is PairwiseForce && (it.particleA in toDestroy || it.particleB in toDestroy)
         }
 
+        if (toDestroy.isNotEmpty()) {
+            for (f in forces) if (f is particlesim.physics.ParticleReferences) f.forgetParticles(toDestroy)
+        }
         for (id in toDestroy) {
             store.destroy(id)
             groups.removeParticle(id)

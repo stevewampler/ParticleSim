@@ -54,7 +54,7 @@ class Truss(
     private val stiffnessDamping: Double = 0.0,
     override val name: String? = null,
     val reevings: List<Reeving> = emptyList(),
-) : Force {
+) : Force, ParticleReferences {
     /** One wire rope reeved over sheaves: [members] in order along it, [falls] parts of rope in
      * each, [restLength] its unstretched length (null: as built). Every member must be
      * [Member.tensionOnly], with an area of its falls' steel - the same steel a fall throughout. */
@@ -225,6 +225,11 @@ class Truss(
     fun cut(member: Int) {
         torn[member] = true
         hasTorn = true
+    }
+
+    /** Tears every member reaching one of [ids] - they're being destroyed (§14.3). */
+    override fun forgetParticles(ids: Set<Int>) {
+        for (m in members.indices) if (members[m].a in ids || members[m].b in ids) cut(m)
     }
 
     /** Whether any member has torn. */

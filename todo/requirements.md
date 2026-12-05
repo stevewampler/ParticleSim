@@ -688,6 +688,15 @@ normal points the same logical way (e.g. outward) — inconsistent winding
 would make neighboring triangles compute wind force in opposite directions
 for what's supposed to be one continuous sheet.
 
+Two optional refinements. **Skin friction**: a drag along the triangle,
+proportional to the square of the relative wind's part along it — a flag
+streams edge-on to the wind, so the pressure alone hardly pulls on it, and
+this (its skin friction and flutter drag together) is what loads it from
+the hoist as the wind's square. **A height profile**: the wind velocity
+scaled by a function of height at each triangle — e.g. the logarithmic
+slowing toward the ground over terrain of a given roughness length, so
+cloth lying on the grass isn't blown as hard as a flag on a pole.
+
 This pressure model is quasi-steady: it can't produce a moment that grows
 with how fast a section twists, so it can't reproduce aeroelastic
 **flutter** (the Tacoma Narrows mechanism). That is a separate,
@@ -1951,9 +1960,8 @@ and it reverses on its own the moment the particle is disturbed.
   (infinite mass in the contact response), like solid ground. A moving
   collider touching a sleeper wakes it; a still one doesn't. A
   spring/damper connecting an awake particle to a sleeping one wakes the
-  sleeping end (as built, a single `PairwiseForce` connection - a
-  `MeshSprings` mesh's edges don't yet, so a mesh shouldn't be put in a
-  sleep group until they do), since the awake end pulling on it means it isn't actually
+  sleeping end (a single connection, or any unbroken edge of a mesh's
+  springs, §7.1), since the awake end pulling on it means it isn't actually
   at equilibrium; and an interactive drag (§9.4) or any runtime change to
   a particle's forces/constraints wakes it immediately.
 - `restVelocity`, `restPenetration`, `restSpeed`, `restDuration` and
@@ -2177,12 +2185,17 @@ A particle can be destroyed by:
 - Particle IDs (§4.2) are never reused while any live reference could still
   point to them, to avoid a stale reference silently resolving to a
   different particle later.
-- A particle that's also a surface vertex (§7) can't be safely removed
-  without invalidating its triangles. Scope destruction to free
-  (non-surface) particles for now; destroying surface vertices stays a
-  documented `[stretch]` goal — e.g. a chunk of debris tearing off a flag —
-  rather than being dropped from the roadmap, since it needs its own
-  mesh-repair design that isn't worth blocking v1 on.
+- A particle that's also a surface vertex (§7) can be destroyed too (built
+  with cloth tearing, once a `[stretch]` goal). Forces that hold particles
+  by the many rather than as one pair — a mesh's springs, wind on its
+  triangles, a truss, moment joints — are told first and drop whatever
+  reaches a destroyed particle, as if it had broken. The surface itself is
+  then **repaired**: every triangle with a destroyed corner, or with an edge
+  whose spring has torn, is taken out, so what remains names live particles
+  only and can still be drawn, collided with and blown on (§7.2). The same
+  repair is what opens a tear in a cloth whose springs break (§5.4).
+  Constraints that pin particles by id aren't covered: a scene shouldn't
+  destroy a pinned particle.
 
 ### 14.4 Architectural ripple
 

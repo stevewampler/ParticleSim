@@ -46,7 +46,7 @@ class MeshSprings(
      * material limit applies correctly to edges of different lengths. */
     private val breakThresholdsAreStrains: Boolean = false,
     override val name: String? = null,
-) : Force, EditableFields {
+) : Force, EditableFields, ParticleReferences, ConnectionSet {
     /** Same rationale as [Spring.editableFields]: exposes the six fields [accumulate]/
      * [activeConnectionsWithBreakProximity] actually read, not the base [stiffness]/[damping]/
      * [breakThreshold] constructor defaults - the break-threshold pair is §10.4's new
@@ -114,6 +114,21 @@ class MeshSprings(
      * bridge bay whose girders have both buckled). Not safe to call during [accumulate]. */
     fun breakEdge(edge: Int) {
         active[edge] = false
+    }
+
+    /** Breaks every edge reaching one of [ids] - they're being destroyed (§14.3). */
+    override fun forgetParticles(ids: Set<Int>) {
+        for (i in idA.indices) if (idA[i] in ids || idB[i] in ids) active[i] = false
+    }
+
+    override fun forEachActiveConnection(action: (a: Int, b: Int) -> Unit) {
+        for (i in idA.indices) if (active[i]) action(idA[i], idB[i])
+    }
+
+    /** Whether there's an edge between [a] and [b] (either order) that has broken. */
+    fun isBroken(a: Int, b: Int): Boolean {
+        val i = edgeIndexOf(a, b)
+        return i >= 0 && !active[i]
     }
 
     private fun thresholdFor(edge: Int, displacement: Double): Double {

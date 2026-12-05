@@ -26,3 +26,16 @@ data class UV(val u: Double, val v: Double)
  * regardless of whether this field happens to be populated — see that class's own doc comment.
  */
 data class Surface(val triangles: List<Triangle>, val name: String? = null, val uvs: Map<Int, UV>? = null)
+
+/**
+ * This surface with its torn and destroyed parts taken out (§14.3's mesh repair): every triangle
+ * with a corner no longer in [store], or with an edge [isEdgeIntact] says has torn, dropped.
+ * What's left still names live particles only, so it can be drawn, collided with and blown on.
+ */
+fun Surface.repaired(store: particlesim.core.ParticleStore, isEdgeIntact: (a: Int, b: Int) -> Boolean = { _, _ -> true }): Surface {
+    val kept = triangles.filter { t ->
+        store.contains(t.a) && store.contains(t.b) && store.contains(t.c) &&
+            isEdgeIntact(t.a, t.b) && isEdgeIntact(t.b, t.c) && isEdgeIntact(t.c, t.a)
+    }
+    return if (kept.size == triangles.size) this else copy(triangles = kept)
+}

@@ -158,4 +158,44 @@ class WindTest {
         assertVectorEquals(full * 4.0, netForceOn(third.a, store, groups, wind))
         assertVectorEquals(full * 2.0, netForceOn(first.a, store, groups, wind))
     }
+
+    @Test
+    fun `skin friction drags along the surface as the square of the wind along it`() {
+        val store = ParticleStore()
+        val groups = Groups()
+        // A unit right triangle in the x-y plane (area 0.5), normal along z.
+        val t = Triangle(
+            store.create(position = Vector3(0.0, 0.0, 0.0)),
+            store.create(position = Vector3(1.0, 0.0, 0.0)),
+            store.create(position = Vector3(0.0, 1.0, 0.0)),
+        )
+        val v = Vector3(6.0, 0.0, 2.0) // 6 m/s along it, 2 m/s through it
+        val plain = Wind(listOf(t), VectorExpr.of(v), density = 1.2)
+        val rough = Wind(listOf(t), VectorExpr.of(v), density = 1.2, skinFriction = 0.1)
+        val pressure = netForceOn(t.a, store, groups, plain)
+        assertVectorEquals(Vector3(0.0, 0.0, 1.2 * 0.5 * 2.0 / 3), pressure)
+        val friction = netForceOn(t.a, store, groups, rough) - pressure
+        assertVectorEquals(Vector3(0.1 * 1.2 * 0.5 * 6.0 * 6.0 / 3, 0.0, 0.0), friction)
+    }
+
+    @Test
+    fun `a height profile scales the wind at each triangle's height, and the log profile dies away at the ground`() {
+        val profile = Wind.logProfile(roughness = 0.03, referenceHeight = 6.0)
+        assertEquals(1.0, profile(6.0), 1e-12)
+        assertEquals(0.0, profile(0.03))
+        assertEquals(0.0, profile(-1.0))
+        assertEquals(kotlin.math.ln(1.0 / 0.03) / kotlin.math.ln(6.0 / 0.03), profile(1.0), 1e-12)
+        val store = ParticleStore()
+        val groups = Groups()
+        fun triangleAt(y: Double) = Triangle(
+            store.create(position = Vector3(0.0, y, 0.0)), store.create(position = Vector3(1.0, y, 0.0)), store.create(position = Vector3(0.0, y, 1.0)),
+        )
+        // Horizontal triangles, normal along y: an upward wind pushes each by the profile at its height.
+        val low = triangleAt(1.0); val high = triangleAt(6.0)
+        val wind = Wind(listOf(low, high), VectorExpr.of(Vector3(0.0, 4.0, 0.0)), heightProfile = { y -> y / 6.0 })
+        val atHigh = netForceOn(high.a, store, groups, wind)
+        val atLow = netForceOn(low.a, store, groups, wind)
+        assertEquals(atHigh.y / 6.0, atLow.y, 1e-12)
+        assertVectorEquals(Vector3(0.0, 2.0, 0.0), wind.sampleAt(Vector3(0.0, 3.0, 0.0), 0.0))
+    }
 }

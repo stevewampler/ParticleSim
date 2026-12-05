@@ -7047,9 +7047,7 @@ Mostly existing parts:
 
 Moderate new physics:
 - [x] **Dam break** (§5.5): built 2026-12-03, see "Dam break" below.
-- [ ] **Cloth tearing**: a flag ripping in a gale - the "Surface-vertex
-      destruction / mesh repair (§14.3)" item under Deferred `[stretch]`;
-      not duplicated here.
+- [x] **Cloth tearing** (§14.3): built 2026-12-05, see "Cloth tearing" below.
 - [x] **Building demolition** (§5.1/§5.4): built 2026-12-03, see "Building demolition" below.
 - [ ] **Ant colony foraging**: agents laying and following pheromone trails
       - a field that fades over time.
@@ -7474,9 +7472,9 @@ Bigger projects:
       0.1, maySleep)`**, run once a step after collisions, single-threaded:
       a member slower than `restSpeed` for `restDuration` sleeps. It wakes
       what a constraint pins (a drag, §9.4) and the asleep end of a
-      `PairwiseForce` whose other end moves faster than `wakeSpeed`
-      (`MeshSprings` edges don't wake their ends yet - no scene sleeps a
-      mesh).
+      `PairwiseForce` - or unbroken edge of a `MeshSprings` mesh (a
+      `ConnectionSet`, added with cloth tearing) - whose other end moves
+      faster than `wakeSpeed`.
       `wakeAll` for a scene's edits and option changes. `maySleep` lets a
       scene keep particles awake where a time-varying field force could
       move them.
@@ -7598,6 +7596,53 @@ Bigger projects:
       Beverloo's (0.8-0.9 of it); runs about 2.3 times slower than real
       time in the viewer (4 ms a step at 600 steps a second); the heap's
       slope is steeper than sand's (the grains can't roll).
+
+## Cloth tearing (`clothTearing`, §5.4/§7.2/§12.7/§14.3/§9.6, 2026-12-05)
+- [x] **Surface-vertex destruction** (§14.3): `ParticleReferences`
+      (`forgetParticles(ids)`), on `MeshSprings` (breaks the edges reaching
+      them), `Wind` (drops the triangles), `Truss` (tears the members) and
+      `MomentJoints` (fractures the joints). `DestructionSystem.resolve`
+      tells every such force before destroying anything, so nothing is left
+      holding a dead id. Constraints aren't told: don't destroy a pinned
+      particle. `SurfaceVertexDestructionTest` (3).
+- [x] **Mesh repair**: `Surface.repaired(store, isEdgeIntact)` drops every
+      triangle with a dead corner or a torn edge, keeping the name and UVs.
+      It returns the same surface when nothing changed.
+- [x] **Mesh springs wake sleepers** (§12.7): `ConnectionSet`
+      (`forEachActiveConnection`) on `MeshSprings`; `SleepSystem` wakes the
+      asleep end of each unbroken edge as it does a `PairwiseForce`'s. In
+      `SleepSystemTest`.
+- [x] **`Wind` gains** (§7.2) `skinFriction` - drag along the surface,
+      `skinFriction · density · area · |w| w`, which is what loads a
+      streaming flag from its hoist as the wind's square (with pressure
+      alone the peak strain was 0.1 in a breeze and a storm alike) - and
+      `heightProfile`, with `Wind.logProfile(roughness, referenceHeight)`
+      for the slowing toward the ground (without it a torn flag tumbled
+      across the grass at 11 m/s and never settled). `sampleAt` applies the
+      profile. In `WindTest` (2).
+- [x] **`ClothTearing`** (`examples/ClothTearing.kt`): a 12 × 20 flag,
+      0.15 m spacing, on a 6 m pole, in wind rising from a breeze over 6 s
+      to the chosen speed with gusts, over grass (roughness 0.03 m). Stiff
+      cloth (structural 2000 N/m, dt 0.3 ms). Its structural and shear
+      springs tear by fatigue: past their strain they build up damage at
+      (strain / limit - 1) a second, and tear at 0.05; the heading (the
+      hoist's two columns) is three times as strong, and seeded flaws vary
+      each spring ±15%. Bend springs across a tear are cut. Torn triangles
+      leave the drawn surface and the wind. A piece no longer joined to the
+      pole flies downwind, lands, and sleeps there; past 40 m it is
+      destroyed. Breeze: never tears. Gale: tears ordinary cloth (0.07)
+      off by its heading at about 9 s; the flag lands about 24 m downwind
+      and is all asleep by 24 s. Strong cloth (0.11) holds in a gale. Storm:
+      blown past 40 m.
+- [x] **`ClothTearingScene`**: options `wind` (breeze / gale / storm) and
+      `cloth` (strong / ordinary / worn), each restarting; the flag drawn
+      textured; a camera that follows the torn-off piece. Readouts: wind,
+      flag on the pole, springs torn, cloth asleep, cloth blown away.
+      `ClothTearingSceneTest` (2), `ClothTearingTest` (5).
+- [ ] Gaps: the flag doesn't flutter hard enough to load its fly end, so it
+      always tears near the hoist, where the steady tension is highest,
+      and comes off nearly whole rather than fraying from the fly; the
+      cloth doesn't collide with itself or the pole once torn.
 
 ## Docs (ongoing, not a phase)
 - [ ] Keep `todo/requirements.md` current as design decisions change
@@ -7824,7 +7869,8 @@ Bigger projects:
       rim shown as small spheres, same `visibleIds` pattern as the flag's
       pole, but this has only been confirmed via the binary protocol, not
       looked at.
-- [ ] Surface-vertex destruction / mesh repair (§14.3)
+- [x] Surface-vertex destruction / mesh repair (§14.3) - promoted out of
+      `[stretch]` with cloth tearing (2026-12-05); see "Cloth tearing".
 - [ ] GPU compute (§9.3)
 - [x] Interactive delete (§9.4, §14.2) — §14.2's fourth destroy
       mechanism ("explicit delete via the viewer, alongside interactive

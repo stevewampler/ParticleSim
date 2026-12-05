@@ -36,7 +36,7 @@ class MomentJoints(
     val joints: List<Joint>,
     private val stiffnessDamping: Double = 0.0,
     override val name: String? = null,
-) : Force {
+) : Force, ParticleReferences {
     data class Joint(
         val a: Int,
         val node: Int,
@@ -66,6 +66,11 @@ class MomentJoints(
     private val fractured = BooleanArray(joints.size)
 
     fun isFractured(joint: Int): Boolean = fractured[joint]
+
+    /** Fractures every joint with one of its three particles among [ids] (§14.3). */
+    override fun forgetParticles(ids: Set<Int>) {
+        for (i in joints.indices) if (joints[i].a in ids || joints[i].node in ids || joints[i].b in ids) fractured[i] = true
+    }
 
     /** How far [joint] has turned plastically, radians (0 if it hasn't yielded). */
     fun plasticRotation(joint: Int): Double = abs(plasticRest[joint] - rest[joint])

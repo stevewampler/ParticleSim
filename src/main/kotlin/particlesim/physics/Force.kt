@@ -77,6 +77,27 @@ interface PairwiseForce {
 }
 
 /**
+ * A [Force] holding many particles by id - a mesh's springs, a truss, wind on a surface's
+ * triangles - that can let go of some of them (§14.3): when particles are destroyed,
+ * [particlesim.lifecycle.DestructionSystem] tells it first, and it drops every connection,
+ * member or triangle that reaches one, as if that part had broken. The same cleanup a broken
+ * spring already gets (§5.4), for forces that aren't one pair a [Force].
+ */
+interface ParticleReferences {
+    /** Stops referring to [ids], between steps. */
+    fun forgetParticles(ids: Set<Int>)
+}
+
+/**
+ * A [Force] made of many two-particle connections - a mesh's springs - that a sleeping particle
+ * at one end can be woken through (§12.7), as a single [PairwiseForce] can.
+ */
+interface ConnectionSet {
+    /** Calls [action] with the two ends of every connection that hasn't broken. */
+    fun forEachActiveConnection(action: (a: Int, b: Int) -> Unit)
+}
+
+/**
  * A [Force] whose vector value can be sampled at an arbitrary point in space — [UniformGravity]
  * and [Wind], which are the same everywhere, and [TrussWind], whose wind grows with height
  * (§10.2's arrow renderer samples a field force on a grid over a region). Deliberately

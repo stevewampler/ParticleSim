@@ -20,7 +20,8 @@ import particlesim.physics.PairwiseForce
  *   sliding out from under it, so a heap whose support goes falls in a cascade. A neighbour
  *   resting on it doesn't wake it; it rests on the sleeper as on solid ground.
  * - **A moving collider** touching it ([CollisionSystem]); a still one doesn't.
- * - **A spring or damper** ([PairwiseForce]) whose other end is awake and moving faster than
+ * - **A spring or damper** ([PairwiseForce], or one of a mesh's springs - a
+ *   [particlesim.physics.ConnectionSet]) whose other end is awake and moving faster than
  *   [WAKE_SPEED] - it's being pulled, so it isn't at rest.
  * - **A constraint pinning it** - e.g. the viewer dragging it (§9.4).
  * - **Anything else the scene changes** - a force edited, a collider removed, an option
@@ -50,15 +51,16 @@ class SleepSystem(
         for (c in constraints) for (id in c.pinnedIds(groups)) {
             if (store.contains(id) && store.isAsleep(id)) store.wake(id)
         }
-        for (f in forces) {
-            if (f !is PairwiseForce) continue
-            val a = f.particleA
-            val b = f.particleB
-            if (!store.contains(a) || !store.contains(b)) continue
+        fun pulled(a: Int, b: Int) {
+            if (!store.contains(a) || !store.contains(b)) return
             val aAsleep = store.isAsleep(a)
-            if (aAsleep == store.isAsleep(b)) continue
+            if (aAsleep == store.isAsleep(b)) return
             val (sleeper, mover) = if (aAsleep) a to b else b to a
             if (store.velocity(mover).length() > wakeSpeed) store.wake(sleeper)
+        }
+        for (f in forces) {
+            if (f is PairwiseForce) pulled(f.particleA, f.particleB)
+            if (f is particlesim.physics.ConnectionSet) f.forEachActiveConnection(::pulled)
         }
         for (group in sleepGroups) {
             if (!groups.isEnabled(group)) continue

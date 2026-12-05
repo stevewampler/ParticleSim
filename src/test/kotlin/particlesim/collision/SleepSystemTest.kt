@@ -184,4 +184,21 @@ class SleepSystemTest {
         assertEquals(w.store.position(resting), back.store.position(resting))
         assertEquals(w.store.isAsleep(resting), back.store.isAsleep(resting))
     }
+
+    @Test
+    fun `a mesh spring whose other end moves wakes a sleeper, and a broken one doesn't`() {
+        val s = World()
+        val a = s.ball(Vector3(0.0, 0.1, 0.0))
+        val b = s.ball(Vector3(1.0, 0.1, 0.0))
+        val c = s.ball(Vector3(2.0, 0.1, 0.0))
+        s.run(1.0)
+        assertTrue(listOf(a, b, c).all { s.store.isAsleep(it) })
+        val mesh = particlesim.physics.MeshSprings(listOf(particlesim.surface.Grid.Edge(a, b), particlesim.surface.Grid.Edge(b, c)), s.store, stiffness = 100.0)
+        mesh.breakEdge(mesh.edgeIndexOf(b, c))
+        s.store.wake(b)
+        s.store.setVelocity(b, Vector3(2.0, 0.0, 0.0))
+        s.sleep.update(s.store, s.groups, listOf(mesh), emptyList(), s.dt)
+        assertFalse(s.store.isAsleep(a), "pulled through the mesh")
+        assertTrue(s.store.isAsleep(c), "its spring has torn")
+    }
 }
