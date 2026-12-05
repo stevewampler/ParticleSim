@@ -26,13 +26,23 @@ import kotlin.math.sin
  *
  * Options, each starting again: `mirror` (deep: coils 1.2 m apart, mirror ratio about 5.7, so
  * about 9% escape; shallow: 0.6 m apart, ratio about 1.5, about 41%), and `electric field` (a
- * field across the bottle: the trapped cloud drifts sideways at E/B). `speed` (live): how many
- * microseconds pass each second. Readouts: time, protons trapped, escaped, and the loss cone's
+ * field across the bottle: the trapped cloud drifts sideways at E/B), `space charge` (the protons
+ * repel each other: the cloud spreads, turns faster round the axis and pushes more out of the ends)
+ * and `collisions` (Coulomb scattering, sped up: the bottle keeps leaking; on to begin with).
+ * `speed` (live): how many microseconds pass each second. Readouts: time, protons trapped, escaped, and the loss cone's
  * prediction.
  */
 class MagneticMirrorScene : DemoScene {
-    private inner class Built(val mirrorName: String, val electric: Boolean) {
-        val mirror = MagneticMirror(spacing = MIRRORS.getValue(mirrorName), electricField = electric)
+    private inner class Built(
+        val mirrorName: String,
+        val electric: Boolean = false,
+        val spaceCharge: Boolean = false,
+        val collisions: Boolean = false,
+    ) {
+        val mirror = MagneticMirror(
+            spacing = MIRRORS.getValue(mirrorName), electricField = electric,
+            spaceCharge = spaceCharge, collisions = collisions,
+        )
         val store get() = mirror.store
         val coilLinks: List<Pair<Int, Int>> = mirror.coils.flatMap { coil ->
             val ring = (0 until COIL_SEGMENTS).map { k ->
@@ -69,7 +79,7 @@ class MagneticMirrorScene : DemoScene {
         }
     }
 
-    private var built = Built(DEFAULT_MIRROR, electric = false)
+    private var built = Built(DEFAULT_MIRROR, collisions = true)
     private var speed = DEFAULT_SPEED
 
     override val dt = FRAME_DT
@@ -80,11 +90,18 @@ class MagneticMirrorScene : DemoScene {
     override fun handleControl(message: SceneControlMessage, t: Double) {
         if (applyEditableFieldMessage(message, built.mirror.forces, emptyList(), built.store, t)) return
         if (message is SceneControlMessage.SetSceneOption) when (message.name) {
-            MIRROR_OPTION -> if (message.choice in MIRRORS) built = Built(message.choice, built.electric)
-            ELECTRIC_OPTION -> if (message.choice in SceneOption.ON_OFF) built = Built(built.mirrorName, message.choice == "on")
+            MIRROR_OPTION -> if (message.choice in MIRRORS) built = built.copy(mirrorName = message.choice)
+            ELECTRIC_OPTION -> if (message.choice in SceneOption.ON_OFF) built = built.copy(electric = message.choice == "on")
+            SPACE_CHARGE_OPTION -> if (message.choice in SceneOption.ON_OFF) built = built.copy(spaceCharge = message.choice == "on")
+            COLLISIONS_OPTION -> if (message.choice in SceneOption.ON_OFF) built = built.copy(collisions = message.choice == "on")
             SPEED_OPTION -> if (message.choice in SPEEDS) speed = message.choice
         }
     }
+
+    private fun Built.copy(
+        mirrorName: String = this.mirrorName, electric: Boolean = this.electric,
+        spaceCharge: Boolean = this.spaceCharge, collisions: Boolean = this.collisions,
+    ) = Built(mirrorName, electric, spaceCharge, collisions)
 
     /** Each viewer step runs as many of the bottle's 1 ns steps as [speed] asks. */
     override fun step(t: Double) {
@@ -114,6 +131,8 @@ class MagneticMirrorScene : DemoScene {
             options = listOf(
                 SceneOption(MIRROR_OPTION, MIRRORS.keys.toList(), b.mirrorName),
                 SceneOption.toggle(ELECTRIC_OPTION, b.electric),
+                SceneOption.toggle(SPACE_CHARGE_OPTION, b.spaceCharge),
+                SceneOption.toggle(COLLISIONS_OPTION, b.collisions),
                 SceneOption(SPEED_OPTION, SPEEDS.keys.toList(), speed),
             ),
             readouts = listOf(
@@ -131,6 +150,8 @@ class MagneticMirrorScene : DemoScene {
         val MIRRORS = linkedMapOf("deep" to MagneticMirror.WIDE, "shallow" to MagneticMirror.NARROW)
         const val DEFAULT_MIRROR = "deep"
         const val ELECTRIC_OPTION = "electric field"
+        const val SPACE_CHARGE_OPTION = "space charge"
+        const val COLLISIONS_OPTION = "collisions"
         const val SPEED_OPTION = "speed"
         /** Microseconds of the bottle a second. */
         val SPEEDS = linkedMapOf("1 µs/s" to 1.0, "3 µs/s" to 3.0, "10 µs/s" to 10.0)

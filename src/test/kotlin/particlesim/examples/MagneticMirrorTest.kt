@@ -41,6 +41,43 @@ class MagneticMirrorTest {
     }
 
     @Test
+    fun `with collisions the bottle keeps leaking after its loss cone has emptied`() {
+        val calm = MagneticMirror()
+        val stormy = MagneticMirror(collisions = true)
+        calm.run(5e-6); stormy.run(5e-6)
+        val calmEarly = calm.escaped; val stormyEarly = stormy.escaped
+        calm.run(20e-6); stormy.run(20e-6)
+        assertTrue(calm.escaped - calmEarly <= 3, "without collisions the loss cone empties once: ${calm.escaped - calmEarly} more")
+        assertTrue(stormy.escaped - stormyEarly > 25, "with collisions it leaks on: ${stormy.escaped - stormyEarly} more")
+        assertTrue(stormy.collider.collisions > 10000)
+    }
+
+    @Test
+    fun `with space charge the cloud's own field turns it faster round the axis and pushes more out of the ends`() {
+        fun drift(spaceCharge: Boolean): Pair<Double, Int> {
+            val m = MagneticMirror(spaceCharge = spaceCharge)
+            var t = 0.0
+            while (t < 8e-6) { m.step(t); t += MagneticMirror.DT }
+            m.driftRotation(t)
+            while (t < 12e-6) { m.step(t); t += MagneticMirror.DT }
+            return m.driftRotation(t) to m.escaped
+        }
+        val (plain, plainEscaped) = drift(false)
+        val (charged, chargedEscaped) = drift(true)
+        // Both clockwise seen from +z: the bottle's gradient drift, and E × B with E outward and B up.
+        assertTrue(plain < 0 && charged < 3 * plain, "rotation $plain without, $charged with")
+        assertTrue(chargedEscaped > plainEscaped + 15, "escaped $plainEscaped without, $chargedEscaped with")
+    }
+
+    @Test
+    fun `the thread pool changes nothing, space charge and collisions included`() {
+        val pooledBoth = MagneticMirror(protons = 100, spaceCharge = true, collisions = true)
+        val singleBoth = MagneticMirror(protons = 100, spaceCharge = true, collisions = true, integrator = Integrator())
+        pooledBoth.run(2e-6); singleBoth.run(2e-6)
+        for (id in singleBoth.ids.filter { singleBoth.store.contains(it) }) assertEquals(singleBoth.store.position(id), pooledBoth.store.position(id))
+    }
+
+    @Test
     fun `the thread pool changes nothing`() {
         val pooled = MagneticMirror(protons = 100)
         val single = MagneticMirror(protons = 100, integrator = Integrator())

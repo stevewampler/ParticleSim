@@ -448,6 +448,27 @@ targeted for visualization.
   and gyration must be resolved (`qB·dt/m` well under 1). Worked example:
   the `plasma` scene (§9.6), a magnetic bottle whose loss cone empties as
   `1 − cos θc` predicts, with the E × B drift when an electric field is on.
+- **Space charge and Coulomb collisions**: a charged group's repulsion on
+  itself is Coulomb's law, which for like charges with the same charge to
+  mass is Newtonian gravity with the sign turned. It reuses N-body gravity
+  (§5.2) with a negative constant, so it needs no new force. Each simulated
+  charge can stand for many real ones (a macroparticle: same charge to
+  mass, weight `W`, so `G = −k W q² / m²`). Its effect on the velocity
+  distribution - the many small-angle scatterings that are a plasma's
+  collisions - is a separate between-steps operator (Takizuka & Abe's
+  binary collisions). Charges are paired at random within cells. Each pair's
+  relative velocity is turned through a random angle whose spread follows
+  from the cell's density, `ln Λ` and the step. Momentum and energy are kept
+  exactly. It can be sped up by a factor, since real collision times are far
+  longer than a scene runs. Pairing draws from its own seeded stream in a
+  fixed order, so results don't depend on the thread count (§11). In the
+  `plasma` scene (§9.6), collisions keep the bottle leaking after its loss
+  cone has emptied. Space charge spreads the cloud, drives more out of the
+  ends, and turns it faster round the axis. The repulsion is the plain
+  O(n²) pair sum, split across the fixed chunks, not the shared grid:
+  like gravity, Coulomb's force is long-range, so a hard-cutoff grid isn't
+  valid for it (§9.3, §12.4). At a scene's few hundred charges the pair sum
+  is cheap; many thousands would need a tree.
 
 ### 5.3 Custom forces `[stretch]`
 Expression-defined force fields for cases not covered above, plus the

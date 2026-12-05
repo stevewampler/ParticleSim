@@ -7861,10 +7861,48 @@ Bigger projects:
       slow motion. Options: `mirror` (deep/shallow) and `electric field`,
       which restart; `speed` (1/3/10 µs a second), live. Readouts: time,
       trapped, escaped, loss cone predicts. `MagneticMirrorSceneTest` (2).
-- [ ] Gaps: no space charge (protons don't push each other, so no plasma
-      collective behaviour such as Debye shielding or instabilities); no
-      collisions to scatter protons into the loss cone over time; only
-      static fields.
+- [x] **Space charge and collisions** (`plasma-collective`, 2026-12-05):
+      - Two `MagneticMirror` options, off by default, so the existing tests
+        are still the no-space-charge case. With either on, each proton
+        stands for 1.7 × 10⁸ real ones, about 10¹³ per m³.
+      - `spaceCharge`: `NBodyGravity` with
+        `G = −k W e² / m²`, softened at 2 mm.
+      - `collisions`: `CoulombCollisions` (in `physics/Lorentz.kt`),
+        Takizuka-Abe binary collisions in 3 cm cells every 10 steps, sped
+        up 3 × 10⁸ times.
+      - `guidingCentre` and `driftRotation` measure the cloud's slow
+        turning round the axis.
+      - Results over 30 µs, deep bottle:
+        - neither: 22 of 300 escape, and none after the first 10 µs;
+        - collisions: escapes go on steadily, 144 in the same time (139
+          with space charge too);
+        - space charge: about 70 escape, and the cloud turns about 6 times
+          faster (about −3 × 10⁵ rad/s against −5 × 10⁴ from the
+          bottle's gradient drift alone).
+      - Space charge costs about 0.21 ms a step, against 0.06 ms without;
+        collisions cost almost nothing.
+      - Tests:
+        - `LorentzTest` +2: a ball of macroparticles is pushed out as
+          Gauss's law says; collisions keep momentum and energy exactly
+          and scatter with the variance the formula gives.
+        - `MagneticMirrorTest` +3: leaking goes on with collisions;
+          space charge turns the cloud faster and loses more; thread pool
+          with both on.
+      - `plasma` scene: `space charge` and `collisions` options, each
+        restarting. The scene opens with collisions on, so the bottle is
+        seen leaking; the model's defaults stay off.
+- [ ] Gaps:
+      - The repulsion is the O(n²) pair sum: fine for 300 protons, not
+        for 10⁴. The shared grid can't serve it, because Coulomb's force,
+        like gravity, is long-range (§9.3, §12.4); that would need a tree.
+      - No electrons, so no neutral plasma, Debye shielding or two-stream
+        instabilities.
+      - Only static applied fields; the cloud's own field is
+        electrostatic, with no induced magnetic field.
+      - Collisions are sped up, so collision and drift times are not to
+        scale.
+      - With space charge on, the viewer keeps up at 3 µs/s but falls
+        behind at 10 µs/s (seen: 4 s behind after 8 s).
 
 ## Docs (ongoing, not a phase)
 - [ ] Keep `todo/requirements.md` current as design decisions change

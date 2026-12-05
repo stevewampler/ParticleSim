@@ -107,3 +107,97 @@ class LorentzForce(
         return plus + kick
     }
 }
+
+/**
+ * Coulomb collisions among like charges (§5.2), by Takizuka & Abe's binary-collision method
+ * ("A binary collision model for plasma simulation with a particle code", J. Comput. Phys. 25,
+ * 1977): between steps, the members of [group] are sorted into cubic cells [cell] m across, paired
+ * at random within each cell, and each pair's relative velocity `u` is turned through a random
+ * angle - `tan(θ/2)` drawn from a normal distribution of variance
+ * `<δ²> = q⁴ n lnΛ / (8π ε0² μ² u³) · Δt` (μ the reduced mass, n the cell's density of real
+ * particles, each simulated one standing for [weight]), round a random azimuth. Turning `u` keeps
+ * its length, and the pair shares the change in proportion to their masses, so momentum and
+ * energy are kept exactly. It scatters velocities - small angles, many times over - which is what
+ * lets a magnetic bottle leak: particles are knocked into the loss cone.
+ *
+ * [boost] multiplies the rate: at a scene's densities real collisions take minutes to matter, a
+ * thousand million times the microseconds a scene runs. Pairing draws from one seeded stream, in
+ * a fixed order, so the result is the same for any thread count. An odd one out in a cell sits
+ * that round out.
+ */
+class CoulombCollisions(
+    private val group: String,
+    val charge: Double,
+    val weight: Double,
+    val boost: Double,
+    val cell: Double,
+    seed: Long,
+    val coulombLog: Double = 15.0,
+) {
+    private val random = java.util.Random(seed)
+    var collisions = 0L
+        private set
+
+    /** Collides the group's members over [dt]. */
+    fun apply(store: ParticleStore, groups: Groups, dt: Double) {
+        val members = groups.membersOf(group).toList()
+        val keyed = members.map { id ->
+            val p = store.position(id)
+            Triple(Math.floor(p.x / cell).toLong(), Math.floor(p.y / cell).toLong(), Math.floor(p.z / cell).toLong()) to id
+        }.sortedWith(compareBy({ it.first.first }, { it.first.second }, { it.first.third }, { it.second }))
+        var start = 0
+        val volume = cell * cell * cell
+        while (start < keyed.size) {
+            var end = start
+            while (end < keyed.size && keyed[end].first == keyed[start].first) end++
+            val ids = keyed.subList(start, end).map { it.second }.toMutableList()
+            java.util.Collections.shuffle(ids, random)
+            val density = weight * ids.size / volume
+            var k = 0
+            while (k + 1 < ids.size) {
+                collide(store, ids[k], ids[k + 1], density, dt)
+                k += 2
+            }
+            start = end
+        }
+    }
+
+    /** The variance of `tan(θ/2)` for a pair of masses [m1], [m2] meeting at relative speed [u]. */
+    fun variance(m1: Double, m2: Double, u: Double, density: Double, dt: Double): Double {
+        val mu = m1 * m2 / (m1 + m2)
+        val q2 = charge * charge
+        return boost * q2 * q2 * density * coulombLog / (8 * PI * EPSILON0 * EPSILON0 * mu * mu * u * u * u) * dt
+    }
+
+    private fun collide(store: ParticleStore, a: Int, b: Int, density: Double, dt: Double) {
+        val va = store.velocity(a); val vb = store.velocity(b)
+        val ma = store.mass(a); val mb = store.mass(b)
+        val du = scatter(va - vb, variance(ma, mb, (va - vb).length().coerceAtLeast(1.0), density, dt))
+        store.setVelocity(a, va + du * (mb / (ma + mb)))
+        store.setVelocity(b, vb - du * (ma / (ma + mb)))
+        collisions++
+    }
+
+    /** How relative velocity [u] changes when turned through an angle whose `tan(θ/2)` has [variance]. */
+    fun scatter(u: Vector3, variance: Double): Vector3 {
+        val delta = random.nextGaussian() * sqrt(variance)
+        val sinT = 2 * delta / (1 + delta * delta)
+        val oneMinusCos = 2 * delta * delta / (1 + delta * delta)
+        val phi = 2 * PI * random.nextDouble()
+        val cosP = kotlin.math.cos(phi); val sinP = kotlin.math.sin(phi)
+        val speed = u.length()
+        val perp = sqrt(u.x * u.x + u.y * u.y)
+        return if (perp > 1e-12 * speed) Vector3(
+            u.x / perp * u.z * sinT * cosP - u.y / perp * speed * sinT * sinP - u.x * oneMinusCos,
+            u.y / perp * u.z * sinT * cosP + u.x / perp * speed * sinT * sinP - u.y * oneMinusCos,
+            -perp * sinT * cosP - u.z * oneMinusCos,
+        ) else Vector3(speed * sinT * cosP, speed * sinT * sinP, -u.z * oneMinusCos)
+    }
+
+    companion object {
+        /** F/m. */
+        const val EPSILON0 = 8.8541878128e-12
+        /** 1/(4π ε0), N·m²/C². */
+        const val COULOMB = 1 / (4 * PI * EPSILON0)
+    }
+}

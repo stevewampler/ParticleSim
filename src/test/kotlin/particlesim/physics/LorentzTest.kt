@@ -4,6 +4,7 @@ import particlesim.core.Groups
 import particlesim.core.ParticleStore
 import particlesim.core.ScalarExpr
 import particlesim.core.Vector3
+import kotlin.math.abs
 import kotlin.math.PI
 import kotlin.math.pow
 import kotlin.math.sqrt
@@ -75,5 +76,65 @@ class LorentzTest {
         val drift = moved * (1.0 / (turns * turn * c.dt))
         assertEquals(-0.1, drift.y, 2e-3)
         assertEquals(0.0, drift.x, 2e-3)
+    }
+
+    @Test
+    fun `macroparticles repel by Coulomb's law - gravity with the sign turned - so a ball of them obeys Gauss's law`() {
+        // A uniform ball of macroparticles, each W protons; from rest, one step of repulsion alone.
+        val e = 1.602176634e-19; val m = 1.67262192e-27; val weight = 1e5
+        val radius = 0.01; val count = 2000
+        val store = ParticleStore(); val groups = Groups()
+        val random = java.util.Random(5)
+        repeat(count) {
+            var p: Vector3
+            do { p = Vector3(random.nextDouble() * 2 - 1, random.nextDouble() * 2 - 1, random.nextDouble() * 2 - 1) } while (p.length() > 1)
+            store.create(position = p * radius, mass = ScalarExpr.of(m)).also { groups.add("q", it) }
+        }
+        val repulsion = NBodyGravity("q", g = -CoulombCollisions.COULOMB * weight * e * e / (m * m), softening = 1e-5)
+        val dt = 1e-12
+        val before = groups.membersOf("q").associateWith { store.position(it) }
+        Integrator(executor = Integrator.sharedPool).step(store, groups, listOf(repulsion), emptyList(), 0.0, dt)
+        val radii = before.values.map { it.length() }.sorted()
+        // Each proton is pushed outward by the charge inside its radius, as if it sat at the centre:
+        // a = (e / m) k Q(r) / r², Q(r) the macroparticles inside × W e.
+        val ratios = before.entries.filter { it.value.length() > 0.5 * radius }.map { (id, p) ->
+            val r = p.length()
+            val inside = radii.binarySearch(r).let { if (it < 0) -it - 1 else it }
+            val expected = e / m * CoulombCollisions.COULOMB * inside * weight * e / (r * r)
+            val a = store.velocity(id).dot(p * (1 / r)) / dt
+            a / expected
+        }
+        assertEquals(1.0, ratios.average(), 0.05, "outward push over Gauss's law")
+    }
+
+    @Test
+    fun `collisions keep momentum and energy exactly, and scatter by the variance the formula gives`() {
+        val store = ParticleStore(); val groups = Groups()
+        val random = java.util.Random(9)
+        repeat(200) {
+            val v = Vector3(random.nextGaussian(), random.nextGaussian(), random.nextGaussian()) * 3e5
+            store.create(position = Vector3(random.nextDouble(), random.nextDouble(), random.nextDouble()) * 0.01, velocity = v, mass = ScalarExpr.of(1.67e-27)).also { groups.add("p", it) }
+        }
+        fun momentum() = groups.membersOf("p").fold(Vector3.ZERO) { s, id -> s + store.velocity(id) * store.mass(id) }
+        fun energy() = groups.membersOf("p").sumOf { 0.5 * store.mass(it) * store.velocity(it).lengthSquared() }
+        val p0 = momentum(); val e0 = energy()
+        val c = CoulombCollisions("p", 1.602e-19, weight = 1e10, boost = 1e9, cell = 0.02, seed = 1)
+        repeat(50) { c.apply(store, groups, 1e-8) }
+        assertTrue(c.collisions >= 50 * 100)
+        assertTrue((momentum() - p0).length() < 1e-12 * 200 * 1.67e-27 * 3e5, "momentum ${momentum() - p0}")
+        assertEquals(e0, energy(), 1e-12 * e0)
+        assertTrue(groups.membersOf("p").any { (store.velocity(it) - Vector3.ZERO).length() > 0 })
+
+        // tan(θ/2) normal with variance v: the mean of 1 - cos θ is about 2v, and the speed is kept.
+        val u = Vector3(2e5, -1e5, 3e5)
+        val v = 1e-4
+        var sum = 0.0
+        val samples = 20000
+        repeat(samples) {
+            val turned = u + c.scatter(u, v)
+            assertEquals(u.length(), turned.length(), 1e-9 * u.length())
+            sum += 1 - turned.dot(u) / u.lengthSquared()
+        }
+        assertEquals(2 * v, sum / samples, 0.05 * 2 * v)
     }
 }
