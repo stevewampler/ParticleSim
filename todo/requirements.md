@@ -318,6 +318,17 @@ targeted for visualization.
   winch sets), so a span of `n` falls pulls with `n T` and the lead line's
   pull bears on the structure it runs down; it parts all at once. Added for the `towerCrane`, `luffingCrane`, `gantryCrane`,
   `crawlerCrane`, `crawlerLuffingJib`, `guyDerrick` and `stiffLegDerrick` scenes (§9.6).
+- **Moment joints**: rigid (moment-resisting) connections where straight
+  members meet. Particles have no rotation, so a joint holds the *angle*
+  between two members' chords at their shared node: turning one against the
+  other takes a moment `k (θ - θ0)`, applied as `-M ∂θ/∂x` on the three
+  particles (no net force or torque). Each joint acts in its own members'
+  plane, so a column gets one joint with each beam it meets. Damped on the
+  angle's rate. Under failure (§5.4) a joint yields at its plastic moment
+  (a plastic hinge, its rest angle following) and fractures past a plastic
+  rotation, carrying nothing more. Added for the `earthquake` scene's moment
+  frame (§9.6): beam-to-column joints at the beam's `6 E I / L`, column
+  bases at the column's `4 E I / h`.
 - **Weighted attachment**: a stiff zero-length spring holding one particle
   at a weighted blend of others (weights summing to one), the reaction
   shared back by the same weights - so it couples without any net force or
@@ -640,7 +651,12 @@ that displacement over the step, as for a moving collider (§12.5). They're
 pinned in collision response like any fixed position. The building's
 damping is measured against the same moving ground (mass-proportional
 damping of each node's velocity relative to it), so it damps the sway, not
-the riding along.
+the riding along. The ground moves three ways: seeded synthetic shaking (two
+horizontal components, the second at 0.85 of the first, and a vertical one
+at two-thirds of the horizontal peak, quicker), or a recorded accelerogram -
+the 1940 El Centro record's two horizontal components, its acceleration
+integrated exactly between samples after a quadratic baseline correction,
+scaled to the strength asked for.
 
 ## 7. Surfaces
 

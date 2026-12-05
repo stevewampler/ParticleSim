@@ -7289,10 +7289,61 @@ Bigger projects:
         building; bit-identical on one thread and the pool. Scene tests:
         countdown, the moving ground slab, options restarting, colours.
       - Speed: 0.08 ms a step at 0.5 ms steps - real time.
-- [ ] Gaps: shaking along x only (real quakes shake in all three
-      directions); one fixed synthetic record per seed, not a recorded
-      quake; pin-jointed members, so it's a braced frame only (no moment
-      frames or concrete).
+- [x] **Three-way shaking, a real record, a moment frame**
+      (`earthquake-gaps`, 2026-12-05):
+      - `Shaking` (three ways). `SyntheticShaking`'s x is the old one-way
+        motion of that seed, z is an independent motion at 0.85 of it, and
+        the vertical is at two-thirds of the horizontal peak with 6 Hz soil.
+        The bases follow it, and the damping is relative to it, in all three
+        directions.
+      - `Accelerogram` / `RecordedShaking`: the 1940 Imperial Valley record
+        at El Centro, north-south (0.35 g) along x and east-west (0.21 g)
+        along z, as resources (USGS, public domain). It is integrated exactly
+        for straight-line acceleration between samples, after a quadratic
+        baseline fit to the velocity is removed, with a 2 s end taper, and
+        scaled so its stronger component peaks at the strength asked for.
+        There is no vertical component.
+      - `MomentJoints` (§5.1): angle springs at joints, with plastic hinges
+        and fracture (0.03 rad of plastic rotation).
+        - `BracedFrame.Lateral.MOMENT` has no wall braces, uses W610 beams
+          and fixed column bases, and doubles the column area (strong
+          column, weak beam). With the braced frame's columns, vertical
+          shaking buckled every ground-storey column.
+        - Its period is 0.81 s (braced: 0.70 s), damped 5%.
+        - A weak storey scales that storey's joints to 35%.
+      - Results on the same quake (seed 1), shaken three ways:
+        - The braced frame is far worse off. At 1.0 g even the regular frame
+          comes down (roof at 15 m); at 0.1 g a few braces buckle a little
+          (strains of 10⁻⁴).
+        - The moment frame at 0.3 g with a weak storey: 60 hinges, all in
+          that storey.
+        - At 0.6 g: elastic.
+        - At 1.0 g: hinges up the bottom five storeys, none fractured, and
+          it stands (roof at 35.7 m).
+        - At 1.0 g with a weak storey: the ground storey's joints all
+          fracture, the storey racks over by 4 m, and the roof sags to
+          32 m. El Centro scaled to 1.0 g does much the same.
+      - Scene: options `frame` (braced / moment) and `shaking` (three-way /
+        x only / El Centro 1940). Hinged nodes are drawn as red balls, with
+        a hinge readout. Sway is now x and z together.
+      - Tested:
+        - three-way peaks are exact, and x matches the one-way motion;
+        - the record's displacement is its acceleration integrated
+          exactly, continuous, with the offset removed and held after the
+          end;
+        - El Centro's peaks and duration, and scaling;
+        - the bases follow three-way shaking;
+        - joints: forces against a finite-difference energy gradient, no
+          net force or torque, a portal frame's `2 k / h²` sway stiffness,
+          hinge and fracture, chunk independence;
+        - the moment frame stands, at 0.81 s and 5% damping;
+        - the three-way 1.0 g contrast between the frames;
+        - El Centro yields the weak storey;
+        - bit-identical on one thread and the pool;
+        - the old x-only claims, now asked of the `x only` option.
+- [ ] Gaps: no concrete frame; the moment frame's columns are straight
+      chords (only the joints bend), so there is no column bending between
+      floors and no local buckling; the record has no vertical component.
 
 ## Fish school (`fishSchool`, §5.6/§9.6, 2026-12-04)
 - [x] **The model** (`FishSchool`): 1000 sardines (20 cm, 100 g) schooling

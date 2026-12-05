@@ -11,29 +11,30 @@ import particlesim.render.SceneOption
 import particlesim.render.SceneReadout
 import particlesim.render.SceneRegistry
 import particlesim.render.srgbToLinear
-import kotlin.math.abs
 
 /**
- * §9.6 scene-library demo of [Earthquake]: the ten-storey braced steel office block of the
- * demolition scene, shaken along x by a synthetic earthquake that starts four seconds in and
- * lasts sixteen. The ground slab moves with the ground.
+ * §9.6 scene-library demo of [Earthquake]: the ten-storey steel office block of the demolition
+ * scene, shaken by an earthquake that starts four seconds in. The ground slab moves with the
+ * ground.
  *
  * Options, each starting the quake again: `strength` (moderate 0.3 g, strong 0.6 g, severe
- * 1.0 g peak ground acceleration) and `weak ground storey` (its wall braces a third the size -
- * a "soft storey"). `colours`: `damage` shows each member's permanent (plastic) strain, grey
+ * 1.0 g peak ground acceleration), `weak ground storey` (its wall braces, or a moment frame's
+ * joints, a third the size - a "soft storey"), `frame` (braced, or a moment frame of rigid
+ * beam-to-column joints whose plastic hinges are drawn as red balls at their nodes) and `shaking`
+ * (synthetic three ways, synthetic along x only, or the 1940 El Centro record's two horizontal
+ * components scaled to the strength). `colours`: `damage` shows each member's permanent (plastic) strain, grey
  * undamaged through yellow to red at [FULL_SCALE_STRAIN]; `stress` its axial stress; `paint`
  * plain steel. It opens at severe with the weak storey, which brings the building down; take
  * the weak storey away and the same quake leaves it standing.
  */
 class EarthquakeScene : DemoScene {
-    private inner class Built(val strength: String, val weakStorey: Boolean) {
-        val quake = Earthquake(STRENGTHS.getValue(strength), weakStorey)
+    private inner class Built(val strength: String, val weakStorey: Boolean, val frameName: String = DEFAULT_FRAME, val shakingName: String = DEFAULT_SHAKING) {
+        val quake = Earthquake(STRENGTHS.getValue(strength), weakStorey, record = SHAKINGS.getValue(shakingName), lateral = FRAMES.getValue(frameName))
         val groundBox = FixedBox(quake.store, Vector3(-40.0, -0.4, -40.0), Vector3(64.0, 0.0, 58.0), "ground")
         val groundRest = groundBox.ids.map { quake.store.position(it) }
         val groundMesh = craneMesh(groundBox.surface, BracedFrameDrawing.GROUND_COLOR, 1.0)
         val members = BracedFrameDrawing.members(quake.frame)
         val styles = BracedFrameDrawing.styles(quake.frame)
-        val ids = quake.store.liveIds()
         val registry = SceneRegistry.build(forces = quake.forces, constraints = quake.constraints, groups = quake.groups, lights = BracedFrameDrawing.LIGHTS)
     }
 
@@ -44,14 +45,16 @@ class EarthquakeScene : DemoScene {
     override val dt = Earthquake.DT
     override val store: ParticleStore get() = built.quake.store
 
-    override fun ids(): List<Int> = built.ids
+    override fun ids(): List<Int> = built.quake.store.liveIds()
 
     override fun handleControl(message: SceneControlMessage, t: Double) {
         if (applyEditableFieldMessage(message, built.quake.forces, built.quake.constraints, built.quake.store, t)) return
         when (message) {
             is SceneControlMessage.SetSceneOption -> when (message.name) {
-                STRENGTH_OPTION -> if (message.choice in STRENGTHS) { built = Built(message.choice, built.weakStorey); startT = t }
-                WEAK_OPTION -> if (message.choice in SceneOption.ON_OFF) { built = Built(built.strength, message.choice == "on"); startT = t }
+                STRENGTH_OPTION -> if (message.choice in STRENGTHS) { built = Built(message.choice, built.weakStorey, built.frameName, built.shakingName); startT = t }
+                WEAK_OPTION -> if (message.choice in SceneOption.ON_OFF) { built = Built(built.strength, message.choice == "on", built.frameName, built.shakingName); startT = t }
+                FRAME_OPTION -> if (message.choice in FRAMES) { built = Built(built.strength, built.weakStorey, message.choice, built.shakingName); startT = t }
+                SHAKING_OPTION -> if (message.choice in SHAKINGS) { built = Built(built.strength, built.weakStorey, built.frameName, message.choice); startT = t }
                 COLOURS_OPTION -> if (message.choice in COLOUR_MODES) colours = message.choice
             }
             else -> {}
@@ -63,7 +66,7 @@ class EarthquakeScene : DemoScene {
         val local = t - startT
         built.quake.step(local)
         // The ground slab rides the ground, where the bases are at the end of the step.
-        val shift = Vector3(built.quake.motion.displacement(local + dt), 0.0, 0.0)
+        val shift = built.quake.motion.displacement(local + dt)
         built.groundBox.ids.forEachIndexed { i, id -> built.quake.store.setPosition(id, built.groundRest[i] + shift) }
     }
 
@@ -82,11 +85,18 @@ class EarthquakeScene : DemoScene {
         built.members[i] to ColorRamp.signed(built.quake.frame.truss.stress(built.quake.store, i) / FULL_SCALE_STRESS).srgbToLinear()
     }
 
+    /** The nodes with a yielded or fractured joint. */
+    internal fun hingeNodes(): Set<Int> {
+        val joints = built.quake.frame.joints ?: return emptySet()
+        return joints.joints.indices.filter { built.quake.isJointDamaged(it) }.map { joints.joints[it].node }.toSet()
+    }
+
     override fun frame(t: Double): SceneFrame {
         val quake = built.quake
         val local = t - startT
         val drawn = standing().map { built.members[it] }
         val damaged = quake.frame.members.indices.count { quake.isDamaged(it) }
+        val hinges = hingeNodes()
         return SceneFrame(
             camera = CAMERA,
             connections = drawn,
@@ -102,22 +112,29 @@ class EarthquakeScene : DemoScene {
                 else -> null
             },
             meshes = BracedFrameDrawing.slabs(built.quake.frame) + built.groundMesh,
-            visibleIds = emptySet(),
+            visibleIds = hinges,
+            sphereRadii = hinges.associateWith { HINGE_RADIUS },
+            particleColors = hinges.associateWith { HINGE_COLOR },
+            solidParticleColors = true,
             lights = BracedFrameDrawing.LIGHTS,
             skyColor = BracedFrameDrawing.SKY,
             options = listOf(
                 SceneOption(STRENGTH_OPTION, STRENGTHS.keys.toList(), built.strength),
                 SceneOption.toggle(WEAK_OPTION, built.weakStorey),
+                SceneOption(FRAME_OPTION, FRAMES.keys.toList(), built.frameName),
+                SceneOption(SHAKING_OPTION, SHAKINGS.keys.toList(), built.shakingName),
                 SceneOption(COLOURS_OPTION, COLOUR_MODES, colours),
             ),
             readouts = listOf(
                 if (local < Earthquake.QUAKE_START) SceneReadout(COUNTDOWN_READOUT, "s", Earthquake.QUAKE_START - local)
                 else SceneReadout(TIME_READOUT, "s", local - Earthquake.QUAKE_START),
-                SceneReadout(GROUND_READOUT, "g", abs(quake.motion.acceleration(local)) / particlesim.examples.STANDARD_GRAVITY),
-                SceneReadout(DRIFT_READOUT, "m", quake.drift(local)),
+                SceneReadout(GROUND_READOUT, "g", quake.motion.acceleration(local).length() / particlesim.examples.STANDARD_GRAVITY),
+                SceneReadout(DRIFT_READOUT, "m", quake.sideDrift(local)),
                 SceneReadout(ROOF_READOUT, "m", quake.frame.roofHeight()),
                 SceneReadout(DAMAGED_READOUT, "", damaged.toDouble()),
-            ),
+            ) + listOfNotNull(quake.frame.joints?.let { j ->
+                SceneReadout(HINGES_READOUT, "", j.joints.indices.count { quake.isJointDamaged(it) }.toDouble(), note = "of ${j.joints.size} joints")
+            }),
             registry = built.registry,
         )
     }
@@ -127,6 +144,15 @@ class EarthquakeScene : DemoScene {
         val STRENGTHS = linkedMapOf("moderate" to Earthquake.MODERATE, "strong" to Earthquake.STRONG, "severe" to Earthquake.SEVERE)
         const val DEFAULT_STRENGTH = "severe"
         const val WEAK_OPTION = "weak ground storey"
+        const val FRAME_OPTION = "frame"
+        val FRAMES = linkedMapOf("braced" to particlesim.examples.BracedFrame.Lateral.BRACED, "moment" to particlesim.examples.BracedFrame.Lateral.MOMENT)
+        const val DEFAULT_FRAME = "braced"
+        const val SHAKING_OPTION = "shaking"
+        val SHAKINGS = linkedMapOf("three-way" to Earthquake.Record.SYNTHETIC, "x only" to Earthquake.Record.ONE_WAY, "El Centro 1940" to Earthquake.Record.EL_CENTRO)
+        const val DEFAULT_SHAKING = "three-way"
+        const val HINGES_READOUT = "plastic hinges"
+        const val HINGE_RADIUS = 0.45
+        val HINGE_COLOR = Color(0.9, 0.15, 0.1)
         const val COLOURS_OPTION = "colours"
         val COLOUR_MODES = listOf("damage", "stress", "paint")
         const val COUNTDOWN_READOUT = "shaking starts in"

@@ -4,12 +4,15 @@ import particlesim.core.Groups
 import particlesim.core.ParticleStore
 import particlesim.core.ScalarExpr
 import particlesim.core.Vector3
+import particlesim.physics.MomentJoints
 import particlesim.physics.Truss
 import particlesim.surface.Triangle
 
 /**
  * A steel-framed office block as a pin-jointed [Truss] (axial members only), built into [store]
- * and [groups] - the building of [Demolition] and [Earthquake].
+ * and [groups] - the building of [Demolition] and [Earthquake]. Braced (below) by default; as a
+ * moment frame ([Lateral.MOMENT]) it has no wall braces, and rigid beam-to-column joints
+ * ([joints]) hold it up sideways instead.
  *
  * Braced the way a real braced frame is: every bay of every outside wall has an X of diagonal
  * braces, and every floor has a diagonal across each bay, so each floor is a stiff plate and the
@@ -35,7 +38,14 @@ class BracedFrame(
     stiffnessDamping: Double = STIFFNESS_DAMPING,
     wallBraceArea: (storey: Int) -> Double = { WALL_BRACE_AREA },
     private val crushStrain: Double? = null,
+    val lateral: Lateral = Lateral.BRACED,
+    /** Each storey's joints' stiffness and strength as a fraction of the usual (a moment frame's). */
+    jointScale: (storey: Int) -> Double = { 1.0 },
 ) {
+    /** What holds the frame up sideways: X-braced outside walls, or rigid beam-to-column joints
+     * ([MomentJoints]) with no wall braces at all. */
+    enum class Lateral { BRACED, MOMENT }
+
     /** What each member is, for drawing. */
     enum class Part { COLUMN, BEAM, FLOOR_BRACE, WALL_BRACE }
 
@@ -91,7 +101,8 @@ class BracedFrame(
         for (level in 1..STOREYS) {
             val braceArea = wallBraceArea(level)
             // Columns up to this level.
-            for (ix in 0..BAYS_X) for (iz in 0..BAYS_Z) member(node[ix][iz][level - 1], node[ix][iz][level], COLUMN_AREA, Part.COLUMN, level)
+            val columnArea = if (lateral == Lateral.MOMENT) MOMENT_COLUMN_AREA else COLUMN_AREA
+            for (ix in 0..BAYS_X) for (iz in 0..BAYS_Z) member(node[ix][iz][level - 1], node[ix][iz][level], columnArea, Part.COLUMN, level)
             // This level's floor: beams both ways and a diagonal across each bay.
             for (ix in 0 until BAYS_X) for (iz in 0..BAYS_Z) member(node[ix][iz][level], node[ix + 1][iz][level], BEAM_AREA, Part.BEAM, level)
             for (ix in 0..BAYS_X) for (iz in 0 until BAYS_Z) member(node[ix][iz][level], node[ix][iz + 1][level], BEAM_AREA, Part.BEAM, level)
@@ -99,7 +110,8 @@ class BracedFrame(
                 if ((ix + iz) % 2 == 0) member(node[ix][iz][level], node[ix + 1][iz + 1][level], FLOOR_BRACE_AREA, Part.FLOOR_BRACE, level)
                 else member(node[ix + 1][iz][level], node[ix][iz + 1][level], FLOOR_BRACE_AREA, Part.FLOOR_BRACE, level)
             }
-            // X-braces in every bay of the four outside walls, over this storey.
+            // X-braces in every bay of the four outside walls, over this storey (a braced frame).
+            if (lateral == Lateral.MOMENT) continue
             for (iz in listOf(0, BAYS_Z)) for (ix in 0 until BAYS_X) {
                 member(node[ix][iz][level - 1], node[ix + 1][iz][level], braceArea, Part.WALL_BRACE, level)
                 member(node[ix + 1][iz][level - 1], node[ix][iz][level], braceArea, Part.WALL_BRACE, level)
@@ -113,6 +125,48 @@ class BracedFrame(
 
     val truss = Truss(store, memberList, stiffnessDamping = stiffnessDamping, name = "steel")
     val members: List<Truss.Member> = memberList
+
+    /** A moment frame's joints: at every node, each column end held square to each beam there,
+     * and each column base held square to the ground (to the lines toward its neighbouring bases)
+     * - fixed bases. Null for a braced frame. */
+    val joints: MomentJoints?
+    /** Each joint's storey: the storey of its column. */
+    val jointStoreys: List<Int>
+
+    init {
+        if (lateral == Lateral.MOMENT) {
+            val list = ArrayList<MomentJoints.Joint>()
+            val storeyOf = ArrayList<Int>()
+            fun neighbours(ix: Int, iz: Int, level: Int) = listOfNotNull(
+                if (ix > 0) node[ix - 1][iz][level] else null, if (ix < BAYS_X) node[ix + 1][iz][level] else null,
+                if (iz > 0) node[ix][iz - 1][level] else null, if (iz < BAYS_Z) node[ix][iz + 1][level] else null,
+            )
+            for (ix in 0..BAYS_X) for (iz in 0..BAYS_Z) for (level in 0..STOREYS) {
+                val n = node[ix][iz][level]
+                // The columns ending here: (the column's far end, its storey).
+                val columns = listOfNotNull(
+                    if (level > 0) node[ix][iz][level - 1] to level else null,
+                    if (level < STOREYS) node[ix][iz][level + 1] to level + 1 else null,
+                )
+                for ((far, storey) in columns) for (beamEnd in neighbours(ix, iz, level)) {
+                    val scale = jointScale(storey)
+                    val base = level == 0
+                    list += MomentJoints.Joint(
+                        far, n, beamEnd,
+                        stiffness = (if (base) BASE_JOINT_STIFFNESS else JOINT_STIFFNESS) * scale,
+                        plasticMoment = (if (base) COLUMN_PLASTIC_MOMENT else BEAM_PLASTIC_MOMENT) * scale,
+                        fractureRotation = FRACTURE_ROTATION,
+                    )
+                    storeyOf += storey
+                }
+            }
+            joints = MomentJoints(store, list, stiffnessDamping = stiffnessDamping, name = "moment joints")
+            jointStoreys = storeyOf
+        } else {
+            joints = null
+            jointStoreys = emptyList()
+        }
+    }
     val parts: List<Part> = partList
     val storeys: List<Int> = storeyList
 
@@ -178,6 +232,25 @@ class BracedFrame(
         /** Each node's collision radius: a crushed storey stops at a metre - floor, beams and
          * debris between - so ten storeys can't pile lower than about ten metres. */
         const val NODE_RADIUS = 0.5
+
+        /** A moment frame's beams: a W610 section (I 8×10⁻⁴ m⁴, plastic modulus 4.5×10⁻³ m³). A
+         * beam-to-column joint's stiffness is the beam's `6 E I / L` (bent double, as in sway);
+         * it yields at the beam's plastic moment. */
+        const val BEAM_SECOND_MOMENT = 8e-4
+        const val BEAM_PLASTIC_MODULUS = 4.5e-3
+        const val JOINT_STIFFNESS = 6 * STEEL_YOUNGS_MODULUS * BEAM_SECOND_MOMENT / BAY
+        const val BEAM_PLASTIC_MOMENT = YIELD_STRESS * BEAM_PLASTIC_MODULUS
+        /** A column base: the column's `4 E I / h` (I 6×10⁻⁴ m⁴), yielding at its plastic moment
+         * (plastic modulus 3.6×10⁻³ m³). */
+        const val COLUMN_SECOND_MOMENT = 6e-4
+        const val COLUMN_PLASTIC_MODULUS = 3.6e-3
+        const val BASE_JOINT_STIFFNESS = 4 * STEEL_YOUNGS_MODULUS * COLUMN_SECOND_MOMENT / STOREY
+        const val COLUMN_PLASTIC_MOMENT = YIELD_STRESS * COLUMN_PLASTIC_MODULUS
+        /** m²: a moment frame's columns are heavier - with no wall braces sharing the load, and
+         * sized so the beams yield before the columns do (strong column, weak beam). */
+        const val MOMENT_COLUMN_AREA = 0.03
+        /** Radians of plastic rotation a welded connection takes before it fractures. */
+        const val FRACTURE_ROTATION = 0.03
 
         const val BUILDING_GROUP = "building"
         const val FRAME_GROUP = "frame"

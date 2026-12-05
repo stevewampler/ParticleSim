@@ -20,9 +20,10 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Synthetic earthquake ground motion along x: a sum of [COMPONENTS] sinusoids with seeded random
- * frequencies (0.3-10 Hz) and phases, their amplitudes shaped by the Clough-Penzien spectrum -
- * the Kanai-Tajimi filter for the soil (peaking near [SOIL_FREQUENCY], damping [SOIL_DAMPING])
+ * Synthetic earthquake ground motion along one direction: a sum of [COMPONENTS] sinusoids with
+ * seeded random frequencies (0.3-10 Hz) and phases, their amplitudes shaped by the Clough-Penzien
+ * spectrum - the Kanai-Tajimi filter for the soil (peaking near its soil frequency, by default
+ * [SOIL_FREQUENCY]; damping [SOIL_DAMPING])
  * with a high-pass that keeps the ground from drifting away - under an envelope that rises over
  * [rise] seconds from [start], holds for [strong], and dies away over [decay]. Scaled so the
  * ground's peak acceleration is [peakAcceleration] (m/s²).
@@ -37,6 +38,8 @@ class GroundMotion(
     val rise: Double = 2.0,
     val strong: Double = 8.0,
     val decay: Double = 6.0,
+    /** Hz: the soil's dominant frequency. */
+    soilFrequency: Double = SOIL_FREQUENCY,
 ) {
     private val omega: DoubleArray
     private val phase: DoubleArray
@@ -48,7 +51,7 @@ class GroundMotion(
         phase = DoubleArray(COMPONENTS) { 2 * PI * rng.nextDouble() }
         val raw = DoubleArray(COMPONENTS) { i ->
             val w = omega[i]
-            val g = 2 * PI * SOIL_FREQUENCY; val f = 2 * PI * HIGH_PASS_FREQUENCY
+            val g = 2 * PI * soilFrequency; val f = 2 * PI * HIGH_PASS_FREQUENCY
             val r = w / g
             val kanaiTajimi = (1 + 4 * SOIL_DAMPING * SOIL_DAMPING * r * r) / ((1 - r * r) * (1 - r * r) + 4 * SOIL_DAMPING * SOIL_DAMPING * r * r)
             val highPass = w * w * w * w / ((f * f - w * w) * (f * f - w * w) + 4 * HIGH_PASS_DAMPING * HIGH_PASS_DAMPING * f * f * w * w)
@@ -94,7 +97,7 @@ class GroundMotion(
     private fun secondDifference(a: DoubleArray, t: Double): Double =
         (displacement(a, t + SAMPLE_STEP) - 2 * displacement(a, t) + displacement(a, t - SAMPLE_STEP)) / (SAMPLE_STEP * SAMPLE_STEP)
 
-    /** The ground's displacement along x at [t], metres. */
+    /** The ground's displacement at [t], metres. */
     fun displacement(t: Double): Double = displacement(amplitude, t)
 
     /** Its acceleration at [t] (a central second difference), m/s². */
@@ -114,32 +117,189 @@ class GroundMotion(
 }
 
 /**
- * Drives every member of [group] along x with [motion]: each keeps its starting position plus
- * the ground's displacement, and moves at the ground's velocity - the finite difference of its
- * displacement over the step [dt]. Like a fixed position (§6), so particle collisions treat the
- * members as immovable.
+ * Ground shaking in all three directions. Only [displacement] is defined; velocity and acceleration
+ * are its finite differences, the same way a moving collider gets its velocity (§12.5).
+ */
+interface Shaking {
+    val start: Double
+    /** When the shaking has died away. */
+    val end: Double
+
+    /** The ground's displacement from where it started, metres. */
+    fun displacement(t: Double): Vector3
+
+    /** Its velocity over the step from [t] to [t] + [dt]. */
+    fun velocity(t: Double, dt: Double): Vector3 = (displacement(t + dt) - displacement(t)) * (1.0 / dt)
+
+    /** Its acceleration at [t] (a central second difference), m/s². */
+    fun acceleration(t: Double): Vector3 {
+        val h = GroundMotion.SAMPLE_STEP
+        return (displacement(t + h) - displacement(t) * 2.0 + displacement(t - h)) * (1.0 / (h * h))
+    }
+}
+
+/** This motion as shaking along x alone. */
+fun GroundMotion.alongX(): Shaking = object : Shaking {
+    override val start = this@alongX.start
+    override val end = this@alongX.end
+    override fun displacement(t: Double) = Vector3(this@alongX.displacement(t), 0.0, 0.0)
+}
+
+/**
+ * Synthetic shaking three ways, each an independent [GroundMotion]: along x scaled to
+ * [peakAcceleration] (the same motion as a one-way quake of that seed), along z to
+ * [SECOND_HORIZONTAL] of it, and up and down to [VERTICAL_RATIO] of it with the soil's frequency
+ * at [VERTICAL_SOIL_FREQUENCY] - vertical shaking is weaker and quicker than horizontal.
+ */
+class SyntheticShaking(val peakAcceleration: Double, seed: Long = 1, override val start: Double = 0.0) : Shaking {
+    val x = GroundMotion(peakAcceleration, seed, start)
+    val z = GroundMotion(peakAcceleration * SECOND_HORIZONTAL, particlesim.lifecycle.Emitter.mixSeed(seed, "second horizontal"), start)
+    val y = GroundMotion(peakAcceleration * VERTICAL_RATIO, particlesim.lifecycle.Emitter.mixSeed(seed, "vertical"), start, soilFrequency = VERTICAL_SOIL_FREQUENCY)
+    override val end: Double get() = x.end
+
+    override fun displacement(t: Double) = Vector3(x.displacement(t), y.displacement(t), z.displacement(t))
+
+    companion object {
+        const val SECOND_HORIZONTAL = 0.85
+        /** The usual engineering ratio of vertical to horizontal peak ground acceleration. */
+        const val VERTICAL_RATIO = 2.0 / 3.0
+        const val VERTICAL_SOIL_FREQUENCY = 6.0
+    }
+}
+
+/**
+ * A recorded accelerogram: ground acceleration sampled every [dt] seconds, in m/s². Its velocity
+ * and displacement are integrated exactly as if the acceleration ran straight between samples,
+ * after a baseline correction - a quadratic through the origin fitted to the raw velocity and
+ * taken off - so the record's small offsets don't send the ground drifting away. The last
+ * [TAPER] seconds are tapered to nothing.
+ */
+class Accelerogram(val dt: Double, rawAcceleration: DoubleArray) {
+    val acceleration: DoubleArray
+    private val velocity: DoubleArray
+    private val displacement: DoubleArray
+    val duration: Double get() = dt * (acceleration.size - 1)
+
+    init {
+        val n = rawAcceleration.size
+        require(n >= 3) { "a record needs samples" }
+        val taperSamples = minOf(n - 1, (TAPER / dt).toInt())
+        val a = DoubleArray(n) { i ->
+            val left = n - 1 - i
+            val w = if (left < taperSamples) 0.5 * (1 - kotlin.math.cos(PI * left / taperSamples)) else 1.0
+            rawAcceleration[i] * w
+        }
+        // Raw velocity, then the least-squares fit v ≈ c1 t + c2 t² taken off the acceleration.
+        val v = DoubleArray(n)
+        for (i in 1 until n) v[i] = v[i - 1] + dt * (a[i - 1] + a[i]) / 2
+        var s22 = 0.0; var s23 = 0.0; var s33 = 0.0; var s2v = 0.0; var s3v = 0.0
+        for (i in 0 until n) {
+            val t = i * dt
+            s22 += t * t; s23 += t * t * t; s33 += t * t * t * t; s2v += t * v[i]; s3v += t * t * v[i]
+        }
+        val det = s22 * s33 - s23 * s23
+        val c1 = (s2v * s33 - s3v * s23) / det
+        val c2 = (s22 * s3v - s23 * s2v) / det
+        acceleration = DoubleArray(n) { a[it] - c1 - 2 * c2 * it * dt }
+        velocity = DoubleArray(n)
+        displacement = DoubleArray(n)
+        for (i in 1 until n) {
+            val a0 = acceleration[i - 1]; val a1 = acceleration[i]
+            velocity[i] = velocity[i - 1] + dt * (a0 + a1) / 2
+            displacement[i] = displacement[i - 1] + dt * velocity[i - 1] + dt * dt * (2 * a0 + a1) / 6
+        }
+    }
+
+    /** The ground's displacement [s] seconds into the record, metres (held at its last value after). */
+    fun displacementAt(s: Double): Double {
+        if (s <= 0.0) return 0.0
+        val last = acceleration.size - 1
+        if (s >= duration) return displacement[last]
+        val i = (s / dt).toInt().coerceAtMost(last - 1)
+        val tau = s - i * dt
+        val a0 = acceleration[i]; val a1 = acceleration[i + 1]
+        return displacement[i] + velocity[i] * tau + a0 * tau * tau / 2 + (a1 - a0) * tau * tau * tau / (6 * dt)
+    }
+
+    /** The largest sampled acceleration either way, m/s². */
+    val peak: Double get() = acceleration.maxOf { abs(it) }
+
+    companion object {
+        const val TAPER = 2.0
+
+        /** A record from the classpath: `#` comments, a `dt <seconds>` line, then one sample a line in g. */
+        fun resource(path: String): Accelerogram {
+            val text = Accelerogram::class.java.getResourceAsStream(path)?.bufferedReader()?.readText()
+                ?: throw IllegalArgumentException("no record at $path")
+            var dt: Double? = null
+            val samples = ArrayList<Double>()
+            for (raw in text.lineSequence()) {
+                val line = raw.trim()
+                if (line.isEmpty() || line.startsWith("#")) continue
+                if (line.startsWith("dt ")) { dt = line.removePrefix("dt ").trim().toDouble(); continue }
+                samples += line.toDouble() * STANDARD_GRAVITY
+            }
+            return Accelerogram(dt ?: throw IllegalArgumentException("$path has no dt line"), samples.toDoubleArray())
+        }
+
+        /** The 1940 Imperial Valley earthquake at El Centro: its north-south and east-west components. */
+        val EL_CENTRO_NS: Accelerogram by lazy { resource("/particlesim/quakes/elcentro1940_ns.txt") }
+        val EL_CENTRO_EW: Accelerogram by lazy { resource("/particlesim/quakes/elcentro1940_ew.txt") }
+    }
+}
+
+/**
+ * A recorded quake's two horizontal components - [alongX] along x, [alongZ] along z - from
+ * [start], scaled together so the stronger one's peak is [peakAcceleration] (null: as recorded).
+ * No vertical component.
+ */
+class RecordedShaking(
+    val alongX: Accelerogram,
+    val alongZ: Accelerogram,
+    peakAcceleration: Double? = null,
+    override val start: Double = 0.0,
+) : Shaking {
+    val scale: Double = peakAcceleration?.let { it / maxOf(alongX.peak, alongZ.peak) } ?: 1.0
+    override val end: Double get() = start + maxOf(alongX.duration, alongZ.duration)
+
+    override fun displacement(t: Double) = Vector3(alongX.displacementAt(t - start) * scale, 0.0, alongZ.displacementAt(t - start) * scale)
+
+    companion object {
+        /** El Centro, 1940: north-south (peak 0.35 g) along x, east-west along z. */
+        fun elCentro(peakAcceleration: Double? = null, start: Double = 0.0) =
+            RecordedShaking(Accelerogram.EL_CENTRO_NS, Accelerogram.EL_CENTRO_EW, peakAcceleration, start)
+    }
+}
+
+/**
+ * Drives every member of [group] with [motion]: each keeps its starting position plus the ground's
+ * displacement, and moves at the ground's velocity - the finite difference of its displacement
+ * over the step [dt]. Like a fixed position (§6), so particle collisions treat the members as
+ * immovable.
  */
 class GroundMotionConstraint(
     private val group: String,
     store: ParticleStore,
     groups: Groups,
-    private val motion: GroundMotion,
+    private val motion: Shaking,
     private val dt: Double,
     override val name: String? = "ground motion",
 ) : Constraint {
+    /** One-way motion along x. */
+    constructor(group: String, store: ParticleStore, groups: Groups, motion: GroundMotion, dt: Double, name: String? = "ground motion") :
+        this(group, store, groups, motion.alongX(), dt, name)
+
     private val rest: Map<Int, Vector3> = groups.membersOf(group).associateWith { store.position(it) }
 
-    private fun velocity(t: Double) = Vector3((motion.displacement(t + dt) - motion.displacement(t)) / dt, 0.0, 0.0)
-
     override fun applyVelocity(store: ParticleStore, groups: Groups, t: Double) {
-        val v = velocity(t)
+        val v = motion.velocity(t, dt)
         for (id in rest.keys) store.setVelocity(id, v)
     }
 
     override fun applyPosition(store: ParticleStore, groups: Groups, t: Double) {
         // The integrator passes the step's start; this step ends at t + dt.
-        val d = Vector3(motion.displacement(t + dt), 0.0, 0.0)
-        val v = velocity(t)
+        val d = motion.displacement(t + dt)
+        val v = motion.velocity(t, dt)
         for ((id, p) in rest) {
             store.setPosition(id, p + d)
             store.setVelocity(id, v)
@@ -159,7 +319,7 @@ class GroundMotionConstraint(
 class GroundRelativeDamping(
     private val group: String,
     private var rate: Double,
-    private val groundVelocity: (t: Double) -> Double,
+    private val groundVelocity: (t: Double) -> Vector3,
     override val name: String? = "sway damping",
 ) : Force, particlesim.physics.EditableFields {
     override fun editableFields() = mapOf<String, particlesim.physics.FieldValue>("rate" to particlesim.physics.FieldValue.Scalar(rate))
@@ -178,7 +338,7 @@ class GroundRelativeDamping(
         while (i < members.size) {
             val id = members[i]
             val v = store.velocity(id)
-            chunk.add(store.slotOf(id), Vector3(v.x - vg, v.y, v.z) * (-rate * store.mass(id)))
+            chunk.add(store.slotOf(id), (v - vg) * (-rate * store.mass(id)))
             i += chunkCount
         }
     }
@@ -186,14 +346,18 @@ class GroundRelativeDamping(
 
 /**
  * The [BracedFrame] office block in an earthquake (§5.1, §5.4, §6): its column bases ride the
- * ground ([GroundMotion], along x) while the frame above is shaken by its own inertia. Gravity
+ * ground ([motion]: synthetic three ways by default, one way along x, or the 1940 El Centro
+ * record - see [Record]) while the frame above is shaken by its own inertia. It's braced, or a
+ * moment frame ([lateral]) held up by plastic-hinging joints. Gravity
  * comes on over [GRAVITY_RAMP] seconds; the shaking starts at [QUAKE_START], and the truss's
  * failure is on from then, so members yield in tension and buckle in compression - first
  * wherever the frame is weakest.
  *
  * [peakAcceleration] (in g) sets how hard the ground shakes; [weakStorey] gives the ground
- * storey's wall braces [WEAK_FRACTION] of the others' area - the "soft storey" of a building
- * with an open ground floor - so the damage gathers there. With the same quake (seed 1):
+ * storey's wall braces (or a moment frame's joints) [WEAK_FRACTION] of the others' - the "soft
+ * storey" of a building with an open ground floor - so the damage gathers there. With the same
+ * quake (seed 1) along x only (shaken three ways the braced frame fares far worse - at 1.0 g it
+ * comes down even without a weak storey - while the moment frame hinges and stands):
  * - 0.1 g: the regular frame stays elastic; a weak ground storey yields, and only there.
  * - 0.3 g ([MODERATE]): braces buckle slightly all the way up the regular frame; with a weak
  *   ground storey most of the damage is in it.
@@ -211,20 +375,36 @@ class Earthquake(
     val weakStorey: Boolean = true,
     seed: Long = SEED,
     private val integrator: Integrator = Integrator(),
+    val record: Record = Record.SYNTHETIC,
+    val lateral: BracedFrame.Lateral = BracedFrame.Lateral.BRACED,
 ) {
+    /** The ground motion: seeded synthetic shaking three ways, one way (along x only, as this
+     * scene first shook), or the 1940 El Centro record. */
+    enum class Record { SYNTHETIC, ONE_WAY, EL_CENTRO }
+
     val store = ParticleStore()
     val groups = Groups()
     val frame = BracedFrame(
         store, groups,
         stiffnessDamping = DAMPING,
         wallBraceArea = { storey -> if (weakStorey && storey == 1) BracedFrame.WALL_BRACE_AREA * WEAK_FRACTION else BracedFrame.WALL_BRACE_AREA },
+        lateral = lateral,
+        jointScale = { storey -> if (weakStorey && storey == 1) WEAK_FRACTION else 1.0 },
     )
-    val motion = GroundMotion(peakAcceleration * STANDARD_GRAVITY, seed, start = QUAKE_START)
+    val motion: Shaking = when (record) {
+        Record.SYNTHETIC -> SyntheticShaking(peakAcceleration * STANDARD_GRAVITY, seed, start = QUAKE_START)
+        Record.ONE_WAY -> GroundMotion(peakAcceleration * STANDARD_GRAVITY, seed, start = QUAKE_START).alongX()
+        Record.EL_CENTRO -> RecordedShaking.elCentro(peakAcceleration * STANDARD_GRAVITY, start = QUAKE_START)
+    }
 
     val gravity = RampedGravity(listOf(BracedFrame.FRAME_GROUP), groups, GRAVITY_RAMP)
     val constraints: List<Constraint> = listOf(GroundMotionConstraint(BracedFrame.BASE_GROUP, store, groups, motion, DT))
-    val swayDamping = GroundRelativeDamping(BracedFrame.FRAME_GROUP, SWAY_DAMPING_RATE, { t -> (motion.displacement(t + DT) - motion.displacement(t)) / DT })
-    val forces: List<Force> = listOf(frame.truss, gravity, swayDamping)
+    val swayDamping = GroundRelativeDamping(
+        BracedFrame.FRAME_GROUP,
+        if (lateral == BracedFrame.Lateral.MOMENT) MOMENT_SWAY_DAMPING_RATE else SWAY_DAMPING_RATE,
+        { t -> motion.velocity(t, DT) },
+    )
+    val forces: List<Force> = listOfNotNull(frame.truss, frame.joints, gravity, swayDamping)
 
     val ground = PlaneCollider(VectorExpr.of(Vector3.ZERO), Vector3(0.0, 1.0, 0.0), name = "ground")
     private val groundCollisions = CollisionSystem(listOf(
@@ -234,10 +414,13 @@ class Earthquake(
         ParticleCollisionRule(groupA = BracedFrame.BUILDING_GROUP, restitution = 0.0, staticFriction = 0.5, kineticFriction = 0.4),
     ))
 
-    private val restRoofX = frame.roofX()
+    private val restRoof: Vector3 = frame.roofNodes.fold(Vector3.ZERO) { a, id -> a + store.position(id) } * (1.0 / frame.roofNodes.size)
 
     fun step(t: Double) {
-        if (!frame.truss.failure && t >= QUAKE_START) frame.truss.failure = true
+        if (!frame.truss.failure && t >= QUAKE_START) {
+            frame.truss.failure = true
+            frame.joints?.failure = true
+        }
         integrator.step(store, groups, forces, constraints, t, DT)
         if (t >= QUAKE_START) {
             groundCollisions.resolve(store, groups, t, DT)
@@ -245,18 +428,33 @@ class Earthquake(
         }
     }
 
-    /** How far the roof has swayed from above the ground, metres. */
-    fun drift(t: Double): Double = frame.roofX() - restRoofX - motion.displacement(t)
+    /** How far the roof has swayed from above the ground, metres: x and z (y is how far it has
+     * come down, relative to the ground). */
+    fun driftVector(t: Double): Vector3 {
+        val roof = frame.roofNodes.fold(Vector3.ZERO) { a, id -> a + store.position(id) } * (1.0 / frame.roofNodes.size)
+        return roof - restRoof - motion.displacement(t)
+    }
 
-    /** Members buckled, yielded and torn, in each storey (index 0 = the ground storey). */
+    /** How far the roof has swayed along x from above the ground, metres. */
+    fun drift(t: Double): Double = driftVector(t).x
+
+    /** How far it has swayed sideways, either way, metres. */
+    fun sideDrift(t: Double): Double = driftVector(t).let { kotlin.math.sqrt(it.x * it.x + it.z * it.z) }
+
+    /** Members buckled, yielded and torn, and joints yielded and fractured, in each storey
+     * (index 0 = the ground storey). */
     fun damageByStorey(): IntArray {
         val counts = IntArray(BracedFrame.STOREYS)
         for (m in frame.members.indices) if (isDamaged(m)) counts[frame.storeys[m] - 1]++
+        frame.joints?.let { j -> for (i in j.joints.indices) if (isJointDamaged(i)) counts[frame.jointStoreys[i] - 1]++ }
         return counts
     }
 
     fun isDamaged(member: Int): Boolean =
         frame.truss.isTorn(member) || frame.truss.hasBuckled(member) || frame.truss.yieldStrain(member) > 0.0
+
+    /** Whether a moment frame's [joint] has yielded (a plastic hinge) or fractured. */
+    fun isJointDamaged(joint: Int): Boolean = frame.joints?.let { it.isFractured(joint) || it.plasticRotation(joint) > 0.0 } ?: false
 
     companion object {
         const val DT = 5e-4
@@ -271,6 +469,8 @@ class Earthquake(
         const val DAMPING = 3e-4
         /** 1/s: `2 ζ ω` for 5% in the first sway mode (0.70 s). */
         const val SWAY_DAMPING_RATE = 2 * 0.05 * 2 * PI / 0.70
+        /** The same for the moment frame, whose first mode is slower (0.81 s). */
+        const val MOMENT_SWAY_DAMPING_RATE = 2 * 0.05 * 2 * PI / 0.81
         const val SEED = 1L
     }
 }
