@@ -78,6 +78,7 @@ fun main(args: Array<String>) {
         "antColony" to { AntColonyScene() },
         "ringRoad" to { RingRoadScene() },
         "traffic" to { TrafficScene() },
+        "bacteria" to { BacteriaScene() },
         "foam" to { FoamScene() },
         "plasma" to { MagneticMirrorScene() },
     )

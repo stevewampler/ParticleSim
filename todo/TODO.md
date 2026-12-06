@@ -8017,6 +8017,58 @@ Bigger projects:
       - With space charge on, the viewer keeps up at 3 µs/s but falls
         behind at 10 µs/s (seen: 4 s behind after 8 s).
 
+## Bacteria (`bacteria`, §5.6/§14/§9.6, 2026-12-05)
+- [x] **`Bacteria`** (`examples/Bacteria.kt`): a 200 µm square culture
+      chamber with time in minutes and mass in newborn cells.
+      - **Nutrient.** A `PheromoneField` that never decays, diffusing at
+        30 µm²/min; `nearest` added.
+      - **Grazers.** Monod uptake (20 min doubling at plenty, K 0.01, yield
+        0.5) and run-and-tumble chemotaxis at 2 µm/min.
+      - **Hunters.** They swim at 5 µm/min and steer for prey within 15 µm.
+        They engulf a grazer no bigger than themselves, or a hunter under
+        0.6 of their size, gain half its mass, spill the rest into the agar,
+        then digest for 10 min.
+      - **Upkeep, division, death.** Upkeep is 0.2%/min for grazers and
+        0.8%/min for hunters. A cell divides at 2, into halves side by side,
+        and dies under 0.5, returning its mass to the agar. Radius goes as
+        √m.
+      - **Contacts and walls.** Hard contacts in a viscous film, walls that
+        turn swimmers back, and a cap of 1500 cells.
+      - **Feeding.** A drop of 150 every 15 min. Immigration brings a cell
+        of a kind the culture began with every 20 min while there are fewer
+        than 3, and only while fed.
+      - **Closed chamber.** Cells, nutrient and respired are conserved to
+        1e-8.
+      - **Measured** (15 h):
+        - Fed with a few hunters, it goes bloom (about 1200 grazers by
+          4 h), then a hunter wave (about 430 by 9 h), then a damped cycle
+          near 300/260.
+        - Closed, the hunters die out by 3 h (while the grazers are still
+          rising, the hunters too few to meet them), and the grazers then
+          starve slowly as the nutrient runs out.
+        - With no hunters, grazers fill to the cap.
+        - Cost: about 1 ms a step at 1000+ cells.
+      - **Tuning.** With a 3 min digestion and 8 µm/min hunters, the hunters
+        doubled in about 6 min and wiped out the grazers, then starved
+        themselves. Immigration keeps a crash from being the end.
+      - **Determinism.** Decisions run serially in id order with one seeded
+        stream.
+      - `BacteriaTest` (8): Monod growth, division conserving mass,
+        starvation time ln 2 / upkeep, predation (gains half, spills the
+        rest, can't eat bigger), closed conservation over 5 h, fed
+        persistence, immigration (native kinds only, fed only), same
+        result with the thread pool.
+- [x] **`BacteriaScene`**: the agar is a 51 × 51 mesh tinted amber where
+      it is rich in nutrient and pale where it has been eaten out. Grazers
+      are green and hunters red, dark while digesting, sized by mass.
+      - Options: `hunters` (none / a few / many) and `feeding`, each
+        restarting; `speed` 3 / 15 / 30 min/s. 60 min/s fell 10 s behind in
+        25 s, managing about 36 min/s with 600+ cells.
+      - Readouts: time, grazers, hunters, divisions, eaten, starved,
+        nutrient left.
+      - Keeps up in real time at 15 min/s.
+      - `BacteriaSceneTest` (2).
+
 ## Docs (ongoing, not a phase)
 - [ ] Keep `todo/requirements.md` current as design decisions change
 - [ ] ~~Fill in real manual content~~ **[STRUCK, 2026-11-27]** — no user

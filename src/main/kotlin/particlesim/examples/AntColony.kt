@@ -50,6 +50,12 @@ class PheromoneField(val halfSize: Double, val cell: Double, val halfLife: Doubl
         return (c[k] * (1 - fu) + c[k + 1] * fu) * (1 - fv) + (c[k + n] * (1 - fu) + c[k + n + 1] * fu) * fv
     }
 
+    /** The concentration at the grid point nearest (x, z) - where [deposit] lays (0 off the grid). */
+    fun nearest(x: Double, z: Double): Double {
+        val k = index(x, z)
+        return if (k >= 0) c[k] else 0.0
+    }
+
     /** The concentration in cell (i, j). */
     fun cell(i: Int, j: Int): Double = c[j * n + i]
 

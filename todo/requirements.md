@@ -714,6 +714,26 @@ don't depend on the thread count (§11). A field is not a force and isn't
 drawn as particles: the scene shows it by tinting a ground mesh's vertex
 colours (§10.2).
 
+**Agents that live, eat, divide and die (§14).** The same between-steps
+behaviour can create and destroy the agents themselves: the worked example
+is a bacterial culture (`bacteria`, §9.6).
+- **Grazers** take up a nutrient field (a non-evaporating `PheromoneField`
+  in agar) at the Monod rate, `μ m N / (K + N)`, losing `1/Y` of it for
+  each unit of growth.
+- **Hunters** engulf smaller cells they touch, including smaller hunters,
+  gaining a fraction of the prey's mass and spilling the rest back.
+- **Every cell** respires its upkeep. It divides into two halves at twice
+  a newborn's mass, and dies under half of one, its mass going back to the
+  agar.
+- **Mass and size.** Each cell's mass and radius are particle properties,
+  set as it grows. Division spawns a particle and death or being eaten
+  destroys one, through the usual lifecycle and group cleanup (§14).
+- **Conservation.** In a closed chamber, cells + nutrient + respired is
+  exactly conserved. Fed, drops of nutrient land at random, and a kind
+  that has all but died out drifts back in at the edge.
+- **Determinism.** Decisions run serially in id order from one seeded
+  stream, so the result doesn't depend on the thread count (§11).
+
 **Agents following a road.** Agents can also be held to a path and steer
 only along it, each reacting to the one ahead: cars on a ring road, each
 driven by a car-following rule (the Intelligent Driver Model), the force
