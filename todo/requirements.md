@@ -743,8 +743,8 @@ Sugiyama's experiment, where a jam forms with no bottleneck because evenly
 spaced traffic at that density is unstable; one car under a smoothing rule
 can keep it from forming.
 
-The same holds on a network of one-way roads (the `traffic` scene, §9.6): a
-road is a stretch of a path (lines, arcs, Béziers - curvature taken from
+The same holds on a network of roads (the `traffic` scene, §9.6): each road
+is one-way, and a two-way street is two roads side by side. A road is a stretch of a path (lines, arcs, Béziers - curvature taken from
 each piece's own formula, so the centripetal force is smooth) with lanes at
 offsets, each lane linking at its end to a lane of the next road, directly
 or through a junction connector built from one lane's end to the other's
@@ -754,8 +754,15 @@ in acceleration net of the cost to the drivers behind, and safe for the one
 cut in front of). Each picks its next road by weights as it comes onto a
 road, so it has that road to get into lane, and gives up and goes another
 way if it can't; a driver stuck at a lane's end is let in. Signals are fixed
-time with amber and all-red; amber is decided once; nobody enters a
-junction without room beyond it. Lane changes glide over: the lane spring's
+time with amber and all-red. Amber is decided once, and a driver who goes on
+the amber may still go only while the junction is all red. Nobody enters a
+junction without room beyond it. A connector can give way to others: a left
+turn across oncoming traffic waits at its line until none of the oncoming
+straight-on connectors has a car on it, and nobody heading into them would
+reach their line within a critical gap (4.5 s, after the Highway Capacity
+Manual's 4.1 s for a left turn). Oncoming drivers who are stopping at their
+own line don't count, nor does anyone queued behind them, so turners clear
+when the oncoming traffic stops for the amber. Lane changes glide over: the lane spring's
 target moves smoothly to the new lane. All decisions are made between steps
 in a fixed order (lane changes applied one by one), so results don't depend
 on the thread count (§11).

@@ -46,6 +46,49 @@ class RoadNetworkTest {
         assertEquals(Signal.Light.GREEN, sig.light(0, 40.0 + 5.0))
     }
 
+    @Test
+    fun `a phase has been red since its amber ended`() {
+        val sig = Signal("s", doubleArrayOf(20.0, 10.0))
+        assertEquals(0.0, sig.redFor(0, 5.0)); assertEquals(0.0, sig.redFor(0, 21.0))
+        assertEquals(1.0, sig.redFor(0, 24.0), 1e-9) // amber ended at 23
+        assertEquals(10.0, sig.redFor(0, 33.0), 1e-9)
+        assertEquals(7.0, sig.redFor(1, 5.0 + 40.0), 1e-9) // phase 1's amber ended at 38, one cycle back
+    }
+
+    /** An unsignalled crossing on two-way streets: a driver heading east turns left, across the
+     * westbound lane, onto the street north - giving way to westbound traffic going straight on. */
+    private fun crossing(oncomingAt: Double): Triple<RoadNetwork, Road, Road> {
+        val layout = RoadLayout()
+        val east = layout.road("eastbound", PathBuilder(-200.0, 1.75, 0.0).straight(188.0).build(), doubleArrayOf(0.0), 14.0)
+        val west = layout.road("westbound", PathBuilder(200.0, -1.75, PI).straight(188.0).build(), doubleArrayOf(0.0), 14.0)
+        val beyond = layout.road("westbound beyond", PathBuilder(-12.0, -1.75, PI).straight(188.0).build(), doubleArrayOf(0.0), 14.0)
+        val north = layout.road("northbound", PathBuilder(1.75, -12.0, -PI / 2).straight(188.0).build(), doubleArrayOf(0.0), 14.0)
+        val straight = layout.connect(west, 0, beyond, 0)
+        val left = layout.connect(east, 0, north, 0)
+        left.yieldsTo += straight
+        val net = RoadNetwork(layout, 0, starts = listOf(
+            CarStart(east, 0, 180.0, speed = 5.0), // 8 m from its line
+            CarStart(west, 0, oncomingAt, speed = 14.0),
+        ), integrator = Integrator())
+        return Triple(net, left, beyond)
+    }
+
+    @Test
+    fun `a driver turning left waits for oncoming traffic too close to cross ahead of, and goes once it has passed`() {
+        // Oncoming 60 m from its line at 14 m/s: there in 4.3 s, inside the 4.5 s gap needed.
+        val (net, left, beyond) = crossing(oncomingAt = 128.0)
+        var turnedAt = -1.0; var oncomingRoad: Road? = null
+        net.run(20.0) { n -> if (turnedAt < 0 && n.road(0) === left) { turnedAt = n.time; oncomingRoad = n.road(1) } }
+        assertTrue(turnedAt > 4.0, "waited: turned at $turnedAt s")
+        assertEquals(beyond, oncomingRoad, "the oncoming car was through the junction first")
+        assertTrue(turnedAt < 9.0, "then went: $turnedAt s")
+        // Far off (168 m, 12 s away), it goes straight away.
+        val (early, earlyLeft, _) = crossing(oncomingAt = 20.0)
+        var earlyAt = -1.0
+        early.run(10.0) { n -> if (earlyAt < 0 && n.road(0) === earlyLeft) earlyAt = n.time }
+        assertTrue(earlyAt in 0.0..3.0, "went at once: $earlyAt s")
+    }
+
     /** A two-lane ring road, one road joined to itself. */
     private fun ring(speedLimit: Double = 25.0): Pair<RoadLayout, Road> {
         val layout = RoadLayout()
@@ -155,6 +198,32 @@ class RoadNetworkTest {
         assertTrue(exited > 15 && net.entered[city.onRamp.index] > 15, "off $exited, on ${net.entered[city.onRamp.index]}")
         assertTrue(net.meanSpeed() > 3.0, "still moving: ${net.meanSpeed()} m/s")
         assertTrue(net.laneChanges > 200)
+    }
+
+    @Test
+    fun `at the crossroads drivers turn left only when the oncoming straight-on lanes are clear, and everyone keeps moving`() {
+        val city = TrafficCity(cars = 250)
+        val net = city.network
+        val lefts = city.leftTurns.toSet()
+        val last = IntArray(net.cars) { net.roadOf[it] }
+        var turns = 0; var longest = 0.0
+        net.run(300.0) { n ->
+            for (i in 0 until n.cars) {
+                val r = n.road(i)
+                if (r in lefts && last[i] != r.index) {
+                    turns++
+                    for (k in r.yieldsTo) for (l in 0 until k.lanes) {
+                        val on = n.carsIn(k, l).filter { it != i }
+                        assertTrue(on.isEmpty(), "car $i turned left with ${on.size} oncoming on ${k.name} at ${n.time}")
+                    }
+                }
+                last[i] = n.roadOf[i]
+            }
+            longest = maxOf(longest, n.longestStop())
+        }
+        assertTrue(turns > 15, "$turns left turns in 5 minutes")
+        assertTrue(longest < 240.0, "someone stuck for $longest s")
+        assertTrue(net.meanSpeed() > 3.0)
     }
 
     @Test

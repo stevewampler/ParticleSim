@@ -19,7 +19,7 @@ class TrafficSceneTest {
         assertTrue(bodies.keys.all { it in frame.lineColors })
         assertTrue(frame.connectionStyles.values.any { it.name == "lane marking" })
         val lights = frame.visibleIds!!
-        assertEquals(6, lights.size, "a light at each signalled road's end")
+        assertEquals(12, lights.size, "a light at each signalled road's end")
         val shown = lights.map { frame.particleColors.getValue(it) }.toSet()
         assertTrue(shown.all { it in setOf(TrafficScene.GREEN_LIGHT, TrafficScene.AMBER_LIGHT, TrafficScene.RED_LIGHT) })
         assertEquals(TrafficScene.RED_LIGHT, scene.lightColor(Signal.Light.RED))

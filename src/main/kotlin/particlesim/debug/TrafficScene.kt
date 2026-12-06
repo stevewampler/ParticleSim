@@ -26,17 +26,25 @@ import kotlin.math.abs
 import kotlin.math.atan2
 
 /**
- * §9.6 scene-library demo of [TrafficCity]: a town of one-way streets inside a highway loop,
- * joined by an off-ramp and an on-ramp, with signals at the crossroads and where traffic joins
- * the town's loop. Cars and lorries drive by the Intelligent Driver Model and change lanes by
- * MOBIL - overtaking on the highway, getting into lane for a turn or the exit, merging from the
- * acceleration lane - queue at red lights, and back up from the off-ramp in the rush. Each is
- * coloured by its speed, red stopped to green at 80 km/h; each signal shows its light.
+ * §9.6 scene-library demo of [TrafficCity]: a town inside a highway loop, joined to it by an
+ * off-ramp and an on-ramp. The town's edge is a one-way loop, and its two cross streets are
+ * two-way, with a double yellow centre line.
+ * - **Signals** stand at the crossroads and where each street meets the loop. At the crossroads,
+ *   drivers turning left wait for a gap in the oncoming traffic.
+ * - **Driving.** Cars and lorries drive by the Intelligent Driver Model and change lanes by MOBIL:
+ *   overtaking on the highway, getting into lane for a turn or the exit, merging from the
+ *   acceleration lane. They queue at red lights and back up from the off-ramp in the rush.
+ * - **Colours.** Each vehicle is coloured by its speed, red when stopped to green at 80 km/h. Each
+ *   signal shows its light.
  *
- * Options: `cars` (150 / 250 / 350 - rush hour; restarting), `lane changes` (on, or off - nobody overtakes,
- * though drivers still get into lane for their turn; live) and `camera` (the whole map, the town
- * close up, or following one car). Readouts: time, average speed, average on the highway, cars
- * stopped, lane changes in the last minute, missed turns, cars on the highway.
+ * Options:
+ * - `cars`: 150, 250, or 350 for rush hour; restarts.
+ * - `lane changes`: on, or off so nobody overtakes, though drivers still get into lane for their
+ *   turn; live.
+ * - `camera`: the whole map, the town close up, or following one car.
+ *
+ * Readouts: time, average speed, average on the highway, cars stopped, lane changes in the last
+ * minute, missed turns, cars on the highway.
  */
 class TrafficScene : DemoScene {
     private inner class Built(val carsName: String) {
@@ -46,6 +54,7 @@ class TrafficScene : DemoScene {
         val tails = net.ids.map { net.store.create(position = net.store.position(it)) }
         val roads = roadSurface(store, city.layout.roads)
         val markings = laneMarkings(store, city.layout.roads)
+        val centreLines = centreLines(store, city.twoWay)
         val lights: List<Pair<Road, Int>> = city.signalled.map { r ->
             val rightmost = r.lanes - 1
             val p = r.lanePoint(rightmost, r.length)
@@ -122,12 +131,13 @@ class TrafficScene : DemoScene {
             styles[car] = if (net.isLorry[i]) LORRY_STYLE else CAR_STYLE
         }
         for (m in b.markings) styles[m] = MARKING_STYLE
+        for (m in b.centreLines) styles[m] = CENTRE_LINE_STYLE
         val lightIds = b.lights.map { it.second }
         val lightColors = b.lights.associate { (r, id) -> id to lightColor(r.signal!!.light(r.phase, b.clock)) }
         val onHighway = (0 until net.cars).filter { b.city.onHighway(it) }
         return SceneFrame(
             camera = cameraPose(),
-            connections = cars + b.markings,
+            connections = cars + b.markings + b.centreLines,
             connectionStyles = styles,
             lineColors = colors,
             lineLegend = ColorLegend("speed", "km/h", 0.0, FULL_SPEED * 3.6, SPEED_STOPS),
@@ -186,6 +196,7 @@ class TrafficScene : DemoScene {
         val SPEED_STOPS = listOf(Color(0.85, 0.12, 0.1), Color(0.95, 0.75, 0.1), Color(0.2, 0.75, 0.25))
         private val CAR_STYLE = ConnectionStyle("car", ConnectionShape.CYLINDER, radius = CAR_RADIUS, material = Material(color = Color(0.8, 0.8, 0.8), roughness = 0.4))
         private val LORRY_STYLE = ConnectionStyle("lorry", ConnectionShape.CYLINDER, radius = LORRY_RADIUS, material = Material(color = Color(0.8, 0.8, 0.8), roughness = 0.5))
+        private val CENTRE_LINE_STYLE = ConnectionStyle("centre line", ConnectionShape.LINE, material = Material(color = Color(0.95, 0.78, 0.1)))
         private val MARKING_STYLE = ConnectionStyle("lane marking", ConnectionShape.LINE, material = Material(color = Color(0.92, 0.92, 0.88)))
         val GREEN_LIGHT = Color(0.1, 0.95, 0.3)
         val AMBER_LIGHT = Color(1.0, 0.7, 0.05)
@@ -270,6 +281,22 @@ class TrafficScene : DemoScene {
             return lines
         }
 
+        /** A two-way street's double yellow line: each direction's own line, just inside its left edge. */
+        internal fun centreLines(store: ParticleStore, roads: List<Road>): List<Pair<Int, Int>> {
+            val lines = ArrayList<Pair<Int, Int>>()
+            for (r in roads) {
+                val offset = r.laneOffsets.min() - TrafficCity.LANE / 2 + CENTRE_LINE_GAP
+                var prev = -1
+                for (s in stations(r)) {
+                    val id = store.create(position = edgePoint(r, s, offset, ROAD_Y + 0.05))
+                    if (prev >= 0) lines += prev to id
+                    prev = id
+                }
+            }
+            return lines
+        }
+
+        private const val CENTRE_LINE_GAP = 0.15
         private const val TURN_STEP = 0.08
         private const val STRAIGHT_STEP = 80.0
     }

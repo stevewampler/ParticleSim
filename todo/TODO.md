@@ -7909,10 +7909,57 @@ Bigger projects:
         - Readouts: time, average speed, highway speed, stopped, lane
           changes in the last minute, missed turns, cars on the highway.
         - `TrafficSceneTest` (2).
-- [ ] Gaps: no two-way streets or turns across oncoming traffic; signals
-      are fixed time (no actuation or ramp metering); routes are random at
-      each fork, not origin to destination; cars are drawn as capsules,
-      not car bodies.
+- [x] **Two-way streets and turns across oncoming traffic**
+      (`traffic-two-way`, 2026-12-05):
+      - **Streets.** The town's two cross streets are two-way, two lanes
+        each way, driving on the right: two one-way roads side by side, on
+        paths running opposite ways. The loop stays one-way.
+      - **Crossroads.** It has four approaches. From each: straight on from
+        either lane, right from the right lane, left from the left lane, 25%
+        each way. The streets get 24 s and 18 s green.
+      - **Tees.** Each street end is a signalled T with the loop: the loop
+        straight on, or right into the street, on one phase; the street's
+        two lanes turning right onto it on the other. Because the loop is
+        one-way, every turn there is a right turn.
+      - Half the loop's traffic turns into a street at each T (it was 30%,
+        which left the crossroads nearly idle).
+      - **`Road.yieldsTo`.** A connector gives way to others: each left turn
+        to the opposite approach's straight-on connectors.
+        - `clearToTurn`: no car on them, and nobody heading into them
+          within 4.5 s of their line (HCM's 4.1 s left-turn critical
+          headway, plus a little across two lanes) or within 12 m.
+        - Oncoming drivers stopping at their line, and anyone queued behind
+          them, don't count. The turner waits at its line, blocking its lane,
+          and looks for its gap within 30 m.
+        - Turners clear when the oncoming traffic stops for the amber.
+      - **`Signal.redFor`.** A driver who chose to go on the amber may go on
+        only while the junction is all red, not into the next phase's green.
+        Before this it could go through a red indefinitely.
+      - **Measured** (5 min):
+        - At 250 cars, about 23 left turns and 100 cars through the
+          crossroads; nobody stopped longer than 103 s, and the average is
+          26 km/h.
+        - At 350 cars, 28 left turns, with the longest stop 101 s.
+        - Town traffic stays light, because the town is fed only by the 15%
+          of highway traffic that exits.
+        - 0.12 ms a step.
+      - **Scene.** Double yellow centre lines; 12 signal heads.
+      - **Tests.**
+        - `RoadNetworkTest` +3:
+          - `redFor`;
+          - an unsignalled crossing, where a left turner waits for an
+            oncoming car 4.3 s away and goes once it's through, but goes at
+            once when the oncoming car is 12 s away;
+          - in the town, no left turn starts with an oncoming car on a
+            conflicting connector, over 15 turns in 5 min, and nobody is
+            stuck.
+        - `TrafficSceneTest` amended.
+- [ ] Gaps:
+      - No protected left-turn arrows; turners don't wait in the junction.
+      - The town loop is still one-way.
+      - Signals are fixed time, with no actuation or ramp metering.
+      - Routes are random at each fork, not origin to destination.
+      - Cars are drawn as capsules, not car bodies.
 
 ## Foam (`foam`, §5.1/§14/§9.6, 2026-12-05)
 - [x] **`Foam`** (`examples/Foam.kt`): a straw blows 25 bubbles a second

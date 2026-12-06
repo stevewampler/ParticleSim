@@ -5,17 +5,25 @@ import kotlin.math.PI
 
 /**
  * A town and its ring road for [RoadNetwork] (§5.6): a one-way, three-lane highway loop - two 300 m
- * straights and two half circles of 135 m radius, 80 km/h - round a town whose streets are
- * one-way and two-lane at 50 km/h: a loop round its edge (230 × 150 m, clockwise like the
- * highway) and two cross streets through the middle, east and north, crossing at a signalled
- * crossroads. The cross streets leave the loop at plain turn-offs and rejoin it at signalled
- * junctions. An exit lane drops off the highway's south side onto an off-ramp that comes into
- * the town's loop by a lane of its own that drivers merge out of; an on-ramp leaves the town's
- * loop on the north and joins the highway by an acceleration lane. So traffic goes round both loops, through the town,
- * and between them.
+ * straights and two half circles of 135 m radius, 80 km/h - round a town at 50 km/h. The town has
+ * a one-way, two-lane loop round its edge (260 × 150 m, clockwise like the highway), and two
+ * two-way cross streets through the middle, east and north, two lanes each way, driving on the
+ * right.
+ * - **Crossroads.** The streets cross at a signalled crossroads, each street green in turn. Left
+ *   turns there cross the oncoming traffic, so they give way to it ([Road.yieldsTo]). A driver
+ *   waits at the line for a gap, or for the oncoming traffic to stop at the amber, and blocks its
+ *   lane while it waits.
+ * - **Where the streets meet the loop.** Each street end is a signalled T. The loop is one-way, so
+ *   every turn there, into the street or out of it, is a right turn.
+ * - **Ramps.** An exit lane drops off the highway's south side onto an off-ramp that comes into
+ *   the town's loop by a lane of its own, which drivers merge out of. An on-ramp leaves the town's
+ *   loop on the north and joins the highway by an acceleration lane.
  *
- * Where each driver goes is chosen at each fork, by fixed weights: 15% take the exit, 40% the
- * on-ramp, 30% turn into a cross street, 30% turn at the crossroads.
+ * Where each driver goes is chosen at each fork, by fixed weights:
+ * - 15% take the exit;
+ * - 40% take the on-ramp;
+ * - 30% turn into a cross street from the loop;
+ * - at the crossroads, 25% turn left and 25% right.
  */
 class TrafficCity(
     cars: Int = DEFAULT_CARS,
@@ -51,16 +59,16 @@ class TrafficCity(
     private val eastSide = 2 * (TOWN_HALF_X - CORNER) + quarter
     private val southSide = eastSide + 2 * (TOWN_HALF_Z - CORNER) + quarter
     private val westSide = southSide + 2 * (TOWN_HALF_X - CORNER) + quarter
-    /** Junctions round the loop, by distance along it: where the north cross street comes in, the
-     * on-ramp leaves, the east street comes in, the north street leaves, the off-ramp comes in,
-     * the east street leaves. */
+    /** Junctions round the loop, by distance along it: the north street's north end, the on-ramp
+     * leaving, the east street's east end, the north street's south end, the off-ramp coming in,
+     * the east street's west end. */
     private val junctions = doubleArrayOf(
-        northSide + TOWN_HALF_X - CORNER,          // north street joins (x = 0)
+        northSide + TOWN_HALF_X - CORNER,          // north street, north end (x = 0)
         northSide + TOWN_HALF_X - CORNER + ON_RAMP_X, // on-ramp leaves
-        eastSide + TOWN_HALF_Z - CORNER,           // east street joins (z = 0)
-        southSide + TOWN_HALF_X - CORNER,          // north street leaves (x = 0)
+        eastSide + TOWN_HALF_Z - CORNER,           // east street, east end (z = 0)
+        southSide + TOWN_HALF_X - CORNER,          // north street, south end (x = 0)
         southSide + TOWN_HALF_X - CORNER - OFF_RAMP_X, // off-ramp joins (x = OFF_RAMP_X)
-        westSide + TOWN_HALF_Z - CORNER,           // east street leaves (z = 0)
+        westSide + TOWN_HALF_Z - CORNER,           // east street, west end (z = 0)
     )
     /** The loop between junctions: loop[k] runs from junction k to junction k + 1. */
     val loop: List<Road> = junctions.indices.map { k ->
@@ -70,13 +78,26 @@ class TrafficCity(
         layout.road("loop ${LOOP_NAMES[k]}", loopPath, from, to - from, if (k == RAMP_JOIN) addedLeft else two, TOWN_SPEED)
     }
 
-    // The cross streets.
-    private val eastPath = PathBuilder(-TOWN_HALF_X + BOX, 0.0, 0.0).straight(2 * (TOWN_HALF_X - BOX)).build()
-    val eastStreetWest = layout.road("east street (west)", eastPath, 0.0, TOWN_HALF_X - 2 * BOX, two, TOWN_SPEED)
-    val eastStreetEast = layout.road("east street (east)", eastPath, TOWN_HALF_X, TOWN_HALF_X - 2 * BOX, two, TOWN_SPEED)
-    private val northPath = PathBuilder(0.0, TOWN_HALF_Z - BOX, -PI / 2).straight(2 * (TOWN_HALF_Z - BOX)).build()
-    val northStreetSouth = layout.road("north street (south)", northPath, 0.0, TOWN_HALF_Z - 2 * BOX, two, TOWN_SPEED)
-    val northStreetNorth = layout.road("north street (north)", northPath, TOWN_HALF_Z, TOWN_HALF_Z - 2 * BOX, two, TOWN_SPEED)
+    // The cross streets: two-way, two lanes each way, driving on the right. Each direction has its own
+    // path down the street's middle, its lanes to that path's right; each is split at the crossroads.
+    private val streetLanes = doubleArrayOf(LANE / 2, 3 * LANE / 2)
+    private val eastHalf = TOWN_HALF_X - BOX - CROSS_BOX
+    private val northHalf = TOWN_HALF_Z - BOX - CROSS_BOX
+    private val eastboundPath = PathBuilder(-TOWN_HALF_X + BOX, 0.0, 0.0).straight(2 * (TOWN_HALF_X - BOX)).build()
+    private val westboundPath = PathBuilder(TOWN_HALF_X - BOX, 0.0, PI).straight(2 * (TOWN_HALF_X - BOX)).build()
+    private val northboundPath = PathBuilder(0.0, TOWN_HALF_Z - BOX, -PI / 2).straight(2 * (TOWN_HALF_Z - BOX)).build()
+    private val southboundPath = PathBuilder(0.0, -TOWN_HALF_Z + BOX, PI / 2).straight(2 * (TOWN_HALF_Z - BOX)).build()
+    /** East street, eastbound: west of the crossroads (an approach to it), and east of it. */
+    val eastboundWest = layout.road("east street eastbound (west)", eastboundPath, 0.0, eastHalf, streetLanes, TOWN_SPEED)
+    val eastboundEast = layout.road("east street eastbound (east)", eastboundPath, eastHalf + 2 * CROSS_BOX, eastHalf, streetLanes, TOWN_SPEED)
+    val westboundEast = layout.road("east street westbound (east)", westboundPath, 0.0, eastHalf, streetLanes, TOWN_SPEED)
+    val westboundWest = layout.road("east street westbound (west)", westboundPath, eastHalf + 2 * CROSS_BOX, eastHalf, streetLanes, TOWN_SPEED)
+    val northboundSouth = layout.road("north street northbound (south)", northboundPath, 0.0, northHalf, streetLanes, TOWN_SPEED)
+    val northboundNorth = layout.road("north street northbound (north)", northboundPath, northHalf + 2 * CROSS_BOX, northHalf, streetLanes, TOWN_SPEED)
+    val southboundNorth = layout.road("north street southbound (north)", southboundPath, 0.0, northHalf, streetLanes, TOWN_SPEED)
+    val southboundSouth = layout.road("north street southbound (south)", southboundPath, northHalf + 2 * CROSS_BOX, northHalf, streetLanes, TOWN_SPEED)
+    /** The two-way streets' roads, in pairs side by side (for drawing their centre lines). */
+    val twoWay: List<Road> = listOf(eastboundWest, eastboundEast, westboundEast, westboundWest, northboundSouth, northboundNorth, southboundNorth, southboundSouth)
 
     // The ramps.
     val offRamp: Road = run {
@@ -90,9 +111,13 @@ class TrafficCity(
         layout.road("on-ramp", path, one, rampSpeed(path))
     }
 
-    val centre = layout.signal("crossroads", 22.0, 16.0)
+    val centre = layout.signal("crossroads", 24.0, 18.0)
+    val northJunction = layout.signal("north junction", 34.0, 14.0, offset = 20.0)
     val eastJunction = layout.signal("east junction", 32.0, 14.0, offset = 10.0)
-    val northJunction = layout.signal("north junction", 36.0, 14.0, offset = 20.0)
+    val southJunction = layout.signal("south junction", 34.0, 14.0, offset = 5.0)
+    val westJunction = layout.signal("west junction", 32.0, 14.0, offset = 30.0)
+    /** The crossroads' left turns, each giving way to the oncoming lanes going straight on. */
+    val leftTurns: List<Road>
 
     init {
         // Highway: round the loop, the exit lane off onto the ramp, the on-ramp into the acceleration lane.
@@ -105,43 +130,55 @@ class TrafficCity(
         layout.link(exit, EXIT_LANE, offRamp, 0, weight = EXIT_SHARE)
         layout.link(onRamp, 0, merge, EXIT_LANE)
 
-        val (nJoin, onLeave, eJoin, nLeave, rampJoin, eLeave) = loop.indices.toList()
+        val (tNorth, onLeave, tEast, tSouth, rampJoin, tWest) = loop.indices.toList()
         /** The loop's two lanes straight on through junction [k] (the off-ramp's added lane, which ends, aside). */
         fun lanes(r: Road) = if (r.lanes == 3) listOf(1, 2) else listOf(0, 1)
         fun through(k: Int, weight: Double) {
             val before = loop[(k + loop.size - 1) % loop.size]; val after = loop[k]
             for ((a, b) in lanes(before).zip(lanes(after))) layout.connect(before, a, after, b, weight)
         }
-        // North street joins (signal): the loop through on phase 0, the street turning right on phase 1.
-        through(nJoin, 1.0)
-        for (l in 0..1) layout.connect(northStreetNorth, l, loop[nJoin], l)
-        loop[(nJoin + 5) % 6].apply { signal = northJunction; phase = 0 }
-        northStreetNorth.apply { signal = northJunction; phase = 1 }
+        /** Where a two-way street meets the loop (a signal): the loop straight on, or right into the
+         * street from its right lane, on phase 0; the street's two lanes turning right onto the loop
+         * (it's one-way: no left) on phase 1. */
+        fun tee(k: Int, outOfTown: Road, intoTown: Road, signal: Signal) {
+            val before = loop[(k + loop.size - 1) % loop.size]
+            through(k, 1 - TURN_OFF_SHARE)
+            layout.connect(before, lanes(before).last(), intoTown, 1, TURN_OFF_SHARE)
+            for (l in 0..1) layout.connect(outOfTown, l, loop[k], lanes(loop[k])[l])
+            before.apply { this.signal = signal; phase = 0 }
+            outOfTown.apply { this.signal = signal; phase = 1 }
+        }
+        tee(tNorth, northboundNorth, southboundNorth, northJunction)
+        tee(tEast, eastboundEast, westboundEast, eastJunction)
+        tee(tSouth, southboundSouth, northboundSouth, southJunction)
+        tee(tWest, westboundWest, eastboundWest, westJunction)
         // On-ramp leaves: a left turn from the left lane.
         through(onLeave, 1 - ON_RAMP_SHARE)
-        layout.connect(loop[nJoin], 0, onRamp, 0, ON_RAMP_SHARE)
-        // East street joins (signal).
-        through(eJoin, 1.0)
-        for (l in 0..1) layout.connect(eastStreetEast, l, loop[eJoin], l)
-        loop[onLeave].apply { signal = eastJunction; phase = 0 }
-        eastStreetEast.apply { signal = eastJunction; phase = 1 }
-        // North street leaves: a right turn from the right lane.
-        through(nLeave, 1 - TURN_OFF_SHARE)
-        layout.connect(loop[eJoin], 1, northStreetSouth, 1, TURN_OFF_SHARE)
+        layout.connect(loop[tNorth], 0, onRamp, 0, ON_RAMP_SHARE)
         // Off-ramp joins: a left turn into a lane of its own, which drivers merge out of.
         through(rampJoin, 1.0)
         layout.connect(offRamp, 0, loop[rampJoin], 0)
-        // East street leaves.
-        through(eLeave, 1 - TURN_OFF_SHARE)
-        layout.connect(loop[rampJoin], 2, eastStreetWest, 1, TURN_OFF_SHARE)
-        // The crossroads (signal): east street on phase 0 (straight, or left from the left lane),
-        // north street on phase 1 (straight, or right from the right lane).
-        for (l in 0..1) layout.connect(eastStreetWest, l, eastStreetEast, l, 1 - CROSSROADS_TURN)
-        layout.connect(eastStreetWest, 0, northStreetNorth, 0, CROSSROADS_TURN)
-        for (l in 0..1) layout.connect(northStreetSouth, l, northStreetNorth, l, 1 - CROSSROADS_TURN)
-        layout.connect(northStreetSouth, 1, eastStreetEast, 1, CROSSROADS_TURN)
-        eastStreetWest.apply { signal = centre; phase = 0 }
-        northStreetSouth.apply { signal = centre; phase = 1 }
+
+        // The crossroads (signal): east street on phase 0, north street on phase 1. From each
+        // approach: straight on from either lane, right from the right lane, left from the left lane
+        // - across the oncoming traffic, which it gives way to.
+        class Approach(val road: Road, val straight: Road, val left: Road, val right: Road, val phase: Int)
+        val approaches = listOf(
+            Approach(eastboundWest, eastboundEast, northboundNorth, southboundSouth, 0),
+            Approach(westboundEast, westboundWest, southboundSouth, northboundNorth, 0),
+            Approach(northboundSouth, northboundNorth, westboundWest, eastboundEast, 1),
+            Approach(southboundNorth, southboundSouth, eastboundEast, westboundWest, 1),
+        )
+        val straightOn = approaches.associate { a -> a.road to (0..1).map { l -> layout.connect(a.road, l, a.straight, l, 1 - 2 * CROSSROADS_TURN) } }
+        val lefts = ArrayList<Road>()
+        for (a in approaches) {
+            lefts += layout.connect(a.road, 0, a.left, 0, CROSSROADS_TURN)
+            layout.connect(a.road, 1, a.right, 1, CROSSROADS_TURN)
+            a.road.signal = centre; a.road.phase = a.phase
+        }
+        // Each left turn gives way to the approach opposite going straight on.
+        for ((k, left) in lefts.withIndex()) left.yieldsTo += straightOn.getValue(approaches[k xor 1].road)
+        leftTurns = lefts
     }
 
     val highway: Set<Road> = setOf(merge, highwayEast, exit, highwayWest)
@@ -177,14 +214,17 @@ class TrafficCity(
         const val CORNER = 15.0
         /** Half a junction's length along the road through it. */
         const val BOX = 10.0
+        /** Half the crossroads' length along each street: the streets are four lanes wide. */
+        const val CROSS_BOX = 12.0
         const val ON_RAMP_X = 45.0
         /** The loop road past the off-ramp, with the ramp's added lane. */
         const val RAMP_JOIN = 4
         const val OFF_RAMP_X = -60.0
         const val EXIT_SHARE = 0.15
         const val ON_RAMP_SHARE = 0.4
-        const val TURN_OFF_SHARE = 0.3
-        const val CROSSROADS_TURN = 0.3
+        const val TURN_OFF_SHARE = 0.5
+        /** At the crossroads: the share turning left, and the share turning right. */
+        const val CROSSROADS_TURN = 0.25
         val LOOP_NAMES = listOf("north, middle", "north-east", "south-east", "south, middle", "south-west", "north-west")
 
         private fun rampSpeed(path: Path): Double {

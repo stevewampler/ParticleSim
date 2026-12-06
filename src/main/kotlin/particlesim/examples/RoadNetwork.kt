@@ -200,6 +200,10 @@ class Road(
     val choices = LinkedHashMap<Road, Double>()
     var signal: Signal? = null
     var phase = 0
+    /** For a connector: the connectors it gives way to - a left turn across oncoming traffic gives
+     * way to the oncoming lanes going straight on. A driver waits at the line until there's no car
+     * on any of them and none coming that would reach its line within [RoadNetwork.CRITICAL_GAP]. */
+    val yieldsTo = ArrayList<Road>()
     var index = -1
         internal set
 
@@ -238,6 +242,18 @@ class Signal(val name: String, val greens: DoubleArray, val offset: Double = 0.0
             u -= ALL_RED
         }
         return Light.RED
+    }
+
+    /** How long [phase] has been red at [t]: 0 unless red, counted from the end of its amber. */
+    fun redFor(phase: Int, t: Double): Double {
+        if (light(phase, t) != Light.RED) return 0.0
+        var u = (t + offset) % cycle
+        if (u < 0) u += cycle
+        var end = 0.0
+        for (p in 0..phase) end += greens[p] + AMBER + if (p < phase) ALL_RED else 0.0
+        var since = u - end
+        if (since < 0) since += cycle
+        return since
     }
 
     companion object {
@@ -364,6 +380,8 @@ class RoadNetwork(
     private val plan = IntArray(cars)
     private val changeFrom = DoubleArray(cars)
     private val changeAge = DoubleArray(cars) { CHANGE_COOLDOWN }
+    /** Whether each car, at the front of its lane, is stopping at the lane's end (as last worked out). */
+    private val stopsAtEnd = BooleanArray(cars)
     /** 0 none; 1 going through the amber; 2 stopping for it. */
     private val amberChoice = IntArray(cars)
     /** Seconds stopped, without a break. */
@@ -472,23 +490,49 @@ class RoadNetwork(
     /** Whether car [i] must stop at the end of [road] (it's on it, heading for [destination]): a red
      * light, an amber it can stop for, or no room past the junction. */
     private fun mustStop(i: Int, road: Road, lane: Int, distance: Double, v: Double): Boolean {
-        val signal = road.signal ?: return false
-        when (signal.light(road.phase, time)) {
-            Signal.Light.RED -> return amberChoice[i] != 1
+        val link = goesTo(road, lane, plan[i]) ?: road.links[lane].firstOrNull() ?: return true
+        val signal = road.signal
+        if (signal != null) when (signal.light(road.phase, time)) {
+            // Through the red only if it chose to go on the amber, and only while the junction is all red.
+            Signal.Light.RED -> if (amberChoice[i] != 1 || signal.redFor(road.phase, time) > Signal.ALL_RED) { amberChoice[i] = 2; return true }
             Signal.Light.AMBER -> {
                 if (amberChoice[i] == 0) amberChoice[i] = if (v * v / (2 * AMBER_BRAKING) < distance - 1.0) 2 else 1
                 if (amberChoice[i] == 2) return true
             }
             Signal.Light.GREEN -> amberChoice[i] = 0
         }
+        // Give way: a turn across oncoming traffic waits, near the line, for a gap.
+        if (link.road.yieldsTo.isNotEmpty() && distance < YIELD_DECIDE && !clearToTurn(link.road)) return true
+        if (signal == null) return false
         // Don't block the box: room past the junction for this car.
-        val link = goesTo(road, lane, plan[i]) ?: road.links[lane].firstOrNull() ?: return true
         val out = if (link.road.isConnector) link.road.links[link.lane].firstOrNull() ?: return false else link
         val k = laneBase[out.road.index] + out.lane
         val list = laneLists[k]
         var room = if (list.isEmpty()) out.road.length else s[list[0]] - length[list[0]]
         for (box in boxInto[k]) for (j in laneList(box.index, 0)) room -= length[j] + MIN_GAP
         return room < length[i] + MIN_GAP + 1.0
+    }
+
+    /** Whether a driver may start through [connector], which gives way to its [Road.yieldsTo]: none
+     * of those has a car on it, and nobody heading into one would reach its line within
+     * [CRITICAL_GAP] (or is within [YIELD_NEAR] of it). Drivers stopping at their line - for a red,
+     * or waiting to turn themselves - and everyone queued behind them don't count. */
+    private fun clearToTurn(connector: Road): Boolean {
+        for (k in connector.yieldsTo) {
+            if (laneList(k.index, 0).isNotEmpty()) return false
+            for (f in feeders[laneBase[k.index]]) {
+                val list = laneList(f.road.index, f.lane)
+                for (idx in list.indices.reversed()) {
+                    val j = list[idx]
+                    if (stopsAtEnd[j]) break
+                    val dist = f.road.length - s[j]
+                    if (dist > YIELD_LOOK) break
+                    if (goesTo(f.road, f.lane, plan[j])?.road !== k) continue
+                    if (dist < YIELD_NEAR || dist < max(speed(j), 0.0) * CRITICAL_GAP) return false
+                }
+            }
+        }
+        return true
     }
 
     /**
@@ -504,6 +548,8 @@ class RoadNetwork(
             val g = s[w] - length[w] - at
             if (g > MIN_GAP && g < gapAhead) { gapAhead = g; speedAhead = 0.0 }
         }
+        val own = road.index == roadOf[i] && lane == laneOf[i] && at == s[i]
+        if (own) stopsAtEnd[i] = false
         val list = laneList(road.index, lane)
         val j = firstAfter(list, at, i)
         if (j >= 0) {
@@ -515,6 +561,7 @@ class RoadNetwork(
         // The end of the car's own road: stop there if it must.
         val link = goesTo(road, lane, plan[i])
         if (link == null || mustStop(i, road, lane, dist, v)) {
+            if (own) stopsAtEnd[i] = true
             val g = dist - STOP_SHORT
             if (g < gapAhead) { gapAhead = g; speedAhead = 0.0 }
             return
@@ -818,6 +865,15 @@ class RoadNetwork(
         /** m: how far short of a stop line a driver aims to stop (its minimum gap besides). */
         const val STOP_SHORT = 0.5
         const val LOOKAHEAD = 200.0
+        /** s: the gap in oncoming traffic a driver turning across it needs (HCM's left-turn
+         * critical headway is about 4.1 s for a car, a little more across two lanes). */
+        const val CRITICAL_GAP = 4.5
+        /** m: an oncoming car this close to its line always counts, however slow. */
+        const val YIELD_NEAR = 12.0
+        /** m: how far back an oncoming lane is looked along. */
+        const val YIELD_LOOK = 90.0
+        /** m: a turning driver starts looking for its gap this far from the line. */
+        const val YIELD_DECIDE = 30.0
         // MOBIL
         const val POLITENESS = 0.3
         const val CHANGE_THRESHOLD = 0.2
