@@ -89,6 +89,44 @@ class RoadNetworkTest {
         assertTrue(earlyAt in 0.0..3.0, "went at once: $earlyAt s")
     }
 
+    /** A signalled crossing where the left turn has its own arrow (phase 0) and both streets go
+     * straight on (phase 1); at time 0 the signal is [offset] into its 30 s cycle. */
+    private fun arrowCrossing(offset: Double, oncoming: Boolean): Pair<RoadNetwork, Road> {
+        val layout = RoadLayout()
+        val east = layout.road("eastbound", PathBuilder(-200.0, 1.75, 0.0).straight(188.0).build(), doubleArrayOf(0.0), 14.0)
+        val west = layout.road("westbound", PathBuilder(200.0, -1.75, PI).straight(188.0).build(), doubleArrayOf(0.0), 14.0)
+        val beyond = layout.road("westbound beyond", PathBuilder(-12.0, -1.75, PI).straight(188.0).build(), doubleArrayOf(0.0), 14.0)
+        val north = layout.road("northbound", PathBuilder(1.75, -12.0, -PI / 2).straight(188.0).build(), doubleArrayOf(0.0), 14.0)
+        val straight = layout.connect(west, 0, beyond, 0)
+        val left = layout.connect(east, 0, north, 0).apply { movementPhase = 0 }
+        left.yieldsTo += straight
+        val sig = layout.signal("s", 10.0, 10.0, offset = offset)
+        east.signal = sig; east.phase = 1
+        west.signal = sig; west.phase = 1
+        val starts = listOf(CarStart(east, 0, 180.0, speed = 5.0)) + if (oncoming) listOf(CarStart(west, 0, 181.0, speed = 0.0)) else emptyList()
+        return RoadNetwork(layout, 0, starts = starts, integrator = Integrator()) to left
+    }
+
+    @Test
+    fun `a left turn arrow lets turners go while the oncoming traffic waits at red, and holds them while the street goes`() {
+        // On the arrow, with an oncoming car waiting at its red: it goes at once.
+        val (net, left) = arrowCrossing(offset = 0.0, oncoming = true)
+        var turnedAt = -1.0
+        net.run(8.0) { n -> if (turnedAt < 0 && n.road(0) === left) turnedAt = n.time }
+        assertTrue(turnedAt in 0.0..4.0, "went on the arrow: $turnedAt s")
+        assertTrue(net.road(1).name == "westbound", "the oncoming car still waits")
+        // While the street goes straight on (its own light green) the arrow is red: it waits, with
+        // nothing coming, until the arrow 15 s later.
+        val (held, heldLeft) = arrowCrossing(offset = 15.0, oncoming = false)
+        var heldAt = -1.0; var stopped = false
+        held.run(20.0) { n ->
+            if (heldAt < 0 && n.road(0) === heldLeft) heldAt = n.time
+            if (n.time in 8.0..14.0 && abs(n.speed(0)) < 0.05) stopped = true
+        }
+        assertTrue(stopped, "stopped at the line")
+        assertTrue(heldAt in 15.0..19.0, "went when the arrow came: $heldAt s")
+    }
+
     /** A two-lane ring road, one road joined to itself. */
     private fun ring(speedLimit: Double = 25.0): Pair<RoadLayout, Road> {
         val layout = RoadLayout()
@@ -201,7 +239,7 @@ class RoadNetworkTest {
     }
 
     @Test
-    fun `at the crossroads drivers turn left only when the oncoming straight-on lanes are clear, and everyone keeps moving`() {
+    fun `at the crossroads drivers turn left on their arrow with the oncoming lanes clear, and everyone keeps moving`() {
         val city = TrafficCity(cars = 250)
         val net = city.network
         val lefts = city.leftTurns.toSet()

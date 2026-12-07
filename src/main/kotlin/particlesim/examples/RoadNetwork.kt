@@ -184,7 +184,8 @@ class Link(val road: Road, val lane: Int, val destination: Road)
  * A one-way road: a stretch `[s0, s0 + length]` of a [Path], with lanes at [laneOffsets] to the
  * path's right (lane 0 leftmost). Each lane leads somewhere at the end ([links]) - or nowhere, for
  * an acceleration lane that ends. Cars on it choose where to go next among [choices] (destination
- * road → weight) as they come onto it. [signal] (phase [phase]) stands at its end, if any.
+ * road → weight) as they come onto it. [signal] (phase [phase]) stands at its end, if any; a
+ * connector leaving it can have a phase of its own there ([movementPhase]), a turn arrow.
  */
 class Road(
     val name: String,
@@ -200,6 +201,9 @@ class Road(
     val choices = LinkedHashMap<Road, Double>()
     var signal: Signal? = null
     var phase = 0
+    /** For a connector: its own phase at the signal at the end of the road it leaves - a turn arrow,
+     * green while the rest of that road waits - instead of that road's [phase]. */
+    var movementPhase: Int? = null
     /** For a connector: the connectors it gives way to - a left turn across oncoming traffic gives
      * way to the oncoming lanes going straight on. A driver waits at the line until there's no car
      * on any of them and none coming that would reach its line within [RoadNetwork.CRITICAL_GAP]. */
@@ -492,9 +496,10 @@ class RoadNetwork(
     private fun mustStop(i: Int, road: Road, lane: Int, distance: Double, v: Double): Boolean {
         val link = goesTo(road, lane, plan[i]) ?: road.links[lane].firstOrNull() ?: return true
         val signal = road.signal
-        if (signal != null) when (signal.light(road.phase, time)) {
+        val phase = link.road.movementPhase ?: road.phase
+        if (signal != null) when (signal.light(phase, time)) {
             // Through the red only if it chose to go on the amber, and only while the junction is all red.
-            Signal.Light.RED -> if (amberChoice[i] != 1 || signal.redFor(road.phase, time) > Signal.ALL_RED) { amberChoice[i] = 2; return true }
+            Signal.Light.RED -> if (amberChoice[i] != 1 || signal.redFor(phase, time) > Signal.ALL_RED) { amberChoice[i] = 2; return true }
             Signal.Light.AMBER -> {
                 if (amberChoice[i] == 0) amberChoice[i] = if (v * v / (2 * AMBER_BRAKING) < distance - 1.0) 2 else 1
                 if (amberChoice[i] == 2) return true

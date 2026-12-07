@@ -29,8 +29,9 @@ import kotlin.math.atan2
  * §9.6 scene-library demo of [TrafficCity]: a town inside a highway loop, joined to it by an
  * off-ramp and an on-ramp. The town's edge is a one-way loop, and its two cross streets are
  * two-way, with a double yellow centre line.
- * - **Signals** stand at the crossroads and where each street meets the loop. At the crossroads,
- *   drivers turning left wait for a gap in the oncoming traffic.
+ * - **Signals** stand at the crossroads and where each street meets the loop. At the crossroads
+ *   each approach also has a left-turn arrow over its left lane, which turns left only: the
+ *   arrows go first, while the oncoming traffic waits, then the street goes straight on.
  * - **Driving.** Cars and lorries drive by the Intelligent Driver Model and change lanes by MOBIL:
  *   overtaking on the highway, getting into lane for a turn or the exit, merging from the
  *   acceleration lane. They queue at red lights and back up from the off-ramp in the rush.
@@ -55,12 +56,12 @@ class TrafficScene : DemoScene {
         val roads = roadSurface(store, city.layout.roads)
         val markings = laneMarkings(store, city.layout.roads)
         val centreLines = centreLines(store, city.twoWay)
-        val lights: List<Pair<Road, Int>> = city.signalled.map { r ->
-            val rightmost = r.lanes - 1
-            val p = r.lanePoint(rightmost, r.length)
-            val dir = Vector3(kotlin.math.cos(r.heading(r.length)), 0.0, kotlin.math.sin(r.heading(r.length)))
-            val right = Vector3(-dir.z, 0.0, dir.x)
-            r to store.create(position = p + right * 2.8 + Vector3(0.0, LIGHT_HEIGHT, 0.0))
+        /** A light at the end of each signalled road, beside its right lane, and a left-turn arrow
+         * beside each crossroads approach's left lane: each its signal, its phase, and its particle. */
+        val lights: List<Triple<Signal, Int, Int>> = city.signalled.map { r ->
+            Triple(r.signal!!, r.phase, store.create(position = lightPosition(r, r.lanes - 1, LIGHT_SIDE)))
+        } + city.arrows.map { (r, left) ->
+            Triple(r.signal!!, left.movementPhase!!, store.create(position = lightPosition(r, 0, -LIGHT_SIDE)))
         }
         val grass = FixedBox(store, Vector3(-330.0, -1.0, -190.0), Vector3(330.0, GROUND_Y, 190.0), "grass")
         val buildings = BUILDINGS.map { (min, max) -> FixedBox(store, min, max, "building") }
@@ -132,8 +133,8 @@ class TrafficScene : DemoScene {
         }
         for (m in b.markings) styles[m] = MARKING_STYLE
         for (m in b.centreLines) styles[m] = CENTRE_LINE_STYLE
-        val lightIds = b.lights.map { it.second }
-        val lightColors = b.lights.associate { (r, id) -> id to lightColor(r.signal!!.light(r.phase, b.clock)) }
+        val lightIds = b.lights.map { it.third }
+        val lightColors = b.lights.associate { (signal, phase, id) -> id to lightColor(signal.light(phase, b.clock)) }
         val onHighway = (0 until net.cars).filter { b.city.onHighway(it) }
         return SceneFrame(
             camera = cameraPose(),
@@ -243,6 +244,15 @@ class TrafficScene : DemoScene {
             out += road.length
             return out
         }
+
+        /** Where a signal head stands: [side] m to the right (left if negative) of [lane]'s end on [r], up a pole. */
+        private fun lightPosition(r: Road, lane: Int, side: Double): Vector3 {
+            val dir = Vector3(kotlin.math.cos(r.heading(r.length)), 0.0, kotlin.math.sin(r.heading(r.length)))
+            val right = Vector3(-dir.z, 0.0, dir.x)
+            return r.lanePoint(lane, r.length) + right * side + Vector3(0.0, LIGHT_HEIGHT, 0.0)
+        }
+
+        private const val LIGHT_SIDE = 2.8
 
         private fun edgePoint(road: Road, s: Double, offset: Double, y: Double): Vector3 {
             val p = PathPoint(); road.eval(s, p)

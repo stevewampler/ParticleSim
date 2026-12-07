@@ -7954,8 +7954,26 @@ Bigger projects:
             conflicting connector, over 15 turns in 5 min, and nobody is
             stuck.
         - `TrafficSceneTest` amended.
+- [x] **Protected left-turn arrows** (`traffic-left-arrows`, 2026-12-06):
+      - **`Road.movementPhase`.** A connector can have its own phase at the
+        signal of the road it leaves, a turn arrow, in place of that road's.
+      - **Crossroads.** Four phases: the east street's left arrows 8 s, the
+        east street 20 s, the north street's arrows 7 s, the north street
+        14 s (a 69 s cycle, from 52). Lefts go only on their arrow, from the
+        left lane, which now turns left only; straight on and right are from
+        the right lane. The lefts still give way to the oncoming lane going
+        straight on, for drivers through on the amber.
+      - **Measured** (5 min): at 250 cars 30 left turns (23 before), the
+        longest stop 114 s, 26 km/h, 59 missed turns (53); at 350 cars 31
+        lefts, the longest stop 61 s, 81 missed (86).
+      - **Scene.** An arrow head beside each approach's left lane: 16 heads.
+      - **Tests.** `RoadNetworkTest` +1: on its arrow a turner goes at once
+        with an oncoming car waiting at its red; while the street goes and
+        the arrow is red it waits, with nothing coming, until the arrow.
+        `TrafficSceneTest` amended.
 - [ ] Gaps:
-      - No protected left-turn arrows; turners don't wait in the junction.
+      - Left turns are protected only, not protected then permitted; turners
+        don't wait in the junction.
       - The town loop is still one-way.
       - Signals are fixed time, with no actuation or ramp metering.
       - Routes are random at each fork, not origin to destination.

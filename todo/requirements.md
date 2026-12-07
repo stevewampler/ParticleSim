@@ -762,7 +762,10 @@ straight-on connectors has a car on it, and nobody heading into them would
 reach their line within a critical gap (4.5 s, after the Highway Capacity
 Manual's 4.1 s for a left turn). Oncoming drivers who are stopping at their
 own line don't count, nor does anyone queued behind them, so turners clear
-when the oncoming traffic stops for the amber. Lane changes glide over: the lane spring's
+when the oncoming traffic stops for the amber. A connector can also have a
+phase of its own at the signal of the road it leaves - a turn arrow: the
+town's crossroads gives each street's left turns a protected arrow, from a
+left-only lane, before the street goes straight on. Lane changes glide over: the lane spring's
 target moves smoothly to the new lane. All decisions are made between steps
 in a fixed order (lane changes applied one by one), so results don't depend
 on the thread count (§11).

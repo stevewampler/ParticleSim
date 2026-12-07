@@ -9,10 +9,11 @@ import kotlin.math.PI
  * a one-way, two-lane loop round its edge (260 × 150 m, clockwise like the highway), and two
  * two-way cross streets through the middle, east and north, two lanes each way, driving on the
  * right.
- * - **Crossroads.** The streets cross at a signalled crossroads, each street green in turn. Left
- *   turns there cross the oncoming traffic, so they give way to it ([Road.yieldsTo]). A driver
- *   waits at the line for a gap, or for the oncoming traffic to stop at the amber, and blocks its
- *   lane while it waits.
+ * - **Crossroads.** The streets cross at a signalled crossroads with four phases: one street's
+ *   left-turn arrows, then that street straight on and right, then the same for the other street.
+ *   Each approach's left lane turns left only, on its arrow ([Road.movementPhase]), while the
+ *   oncoming traffic waits; its right lane goes straight on or right. The lefts still give way to
+ *   the oncoming lane ([Road.yieldsTo]), for anyone who went through on the amber.
  * - **Where the streets meet the loop.** Each street end is a signalled T. The loop is one-way, so
  *   every turn there, into the street or out of it, is a right turn.
  * - **Ramps.** An exit lane drops off the highway's south side onto an off-ramp that comes into
@@ -22,7 +23,7 @@ import kotlin.math.PI
  * Where each driver goes is chosen at each fork, by fixed weights:
  * - 15% take the exit;
  * - 40% take the on-ramp;
- * - 30% turn into a cross street from the loop;
+ * - half turn into a cross street from the loop at each T;
  * - at the crossroads, 25% turn left and 25% right.
  */
 class TrafficCity(
@@ -111,13 +112,16 @@ class TrafficCity(
         layout.road("on-ramp", path, one, rampSpeed(path))
     }
 
-    val centre = layout.signal("crossroads", 24.0, 18.0)
+    /** The crossroads: the east street's left arrows, the east street, the north street's arrows, the north street. */
+    val centre = layout.signal("crossroads", EAST_ARROW, EAST_GREEN, NORTH_ARROW, NORTH_GREEN)
     val northJunction = layout.signal("north junction", 34.0, 14.0, offset = 20.0)
     val eastJunction = layout.signal("east junction", 32.0, 14.0, offset = 10.0)
     val southJunction = layout.signal("south junction", 34.0, 14.0, offset = 5.0)
     val westJunction = layout.signal("west junction", 32.0, 14.0, offset = 30.0)
-    /** The crossroads' left turns, each giving way to the oncoming lanes going straight on. */
+    /** The crossroads' left turns, each on its own arrow, from the approach's left lane. */
     val leftTurns: List<Road>
+    /** Each crossroads approach and its left turn (the turn arrow's [Road.movementPhase]). */
+    val arrows: List<Pair<Road, Road>>
 
     init {
         // Highway: round the loop, the exit lane off onto the ramp, the on-ramp into the acceleration lane.
@@ -159,25 +163,26 @@ class TrafficCity(
         through(rampJoin, 1.0)
         layout.connect(offRamp, 0, loop[rampJoin], 0)
 
-        // The crossroads (signal): east street on phase 0, north street on phase 1. From each
-        // approach: straight on from either lane, right from the right lane, left from the left lane
-        // - across the oncoming traffic, which it gives way to.
-        class Approach(val road: Road, val straight: Road, val left: Road, val right: Road, val phase: Int)
+        // The crossroads (signal), four phases: the east street's left arrows, then the east street,
+        // then the north street's arrows, then the north street. From each approach: left from the
+        // left lane, on its arrow; straight on or right from the right lane. A left still gives way
+        // to the oncoming lane going straight on, for anyone who went through on the amber.
+        class Approach(val road: Road, val straight: Road, val left: Road, val right: Road, val arrow: Int)
         val approaches = listOf(
             Approach(eastboundWest, eastboundEast, northboundNorth, southboundSouth, 0),
             Approach(westboundEast, westboundWest, southboundSouth, northboundNorth, 0),
-            Approach(northboundSouth, northboundNorth, westboundWest, eastboundEast, 1),
-            Approach(southboundNorth, southboundSouth, eastboundEast, westboundWest, 1),
+            Approach(northboundSouth, northboundNorth, westboundWest, eastboundEast, 2),
+            Approach(southboundNorth, southboundSouth, eastboundEast, westboundWest, 2),
         )
-        val straightOn = approaches.associate { a -> a.road to (0..1).map { l -> layout.connect(a.road, l, a.straight, l, 1 - 2 * CROSSROADS_TURN) } }
+        val straightOn = approaches.associate { a -> a.road to layout.connect(a.road, 1, a.straight, 1, 1 - 2 * CROSSROADS_TURN) }
         val lefts = ArrayList<Road>()
         for (a in approaches) {
-            lefts += layout.connect(a.road, 0, a.left, 0, CROSSROADS_TURN)
+            lefts += layout.connect(a.road, 0, a.left, 0, CROSSROADS_TURN).apply { movementPhase = a.arrow }
             layout.connect(a.road, 1, a.right, 1, CROSSROADS_TURN)
-            a.road.signal = centre; a.road.phase = a.phase
+            a.road.signal = centre; a.road.phase = a.arrow + 1
         }
-        // Each left turn gives way to the approach opposite going straight on.
         for ((k, left) in lefts.withIndex()) left.yieldsTo += straightOn.getValue(approaches[k xor 1].road)
+        arrows = approaches.map { it.road }.zip(lefts)
         leftTurns = lefts
     }
 
@@ -225,6 +230,11 @@ class TrafficCity(
         const val TURN_OFF_SHARE = 0.5
         /** At the crossroads: the share turning left, and the share turning right. */
         const val CROSSROADS_TURN = 0.25
+        /** s of green at the crossroads: each street's left arrows, then the street. */
+        const val EAST_ARROW = 8.0
+        const val EAST_GREEN = 20.0
+        const val NORTH_ARROW = 7.0
+        const val NORTH_GREEN = 14.0
         val LOOP_NAMES = listOf("north, middle", "north-east", "south-east", "south, middle", "south-west", "north-west")
 
         private fun rampSpeed(path: Path): Double {
