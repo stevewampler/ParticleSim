@@ -7749,10 +7749,53 @@ Bigger projects:
       textured; a camera that follows the torn-off piece. Readouts: wind,
       flag on the pole, springs torn, cloth asleep, cloth blown away.
       `ClothTearingSceneTest` (2), `ClothTearingTest` (5).
-- [ ] Gaps: the flag doesn't flutter hard enough to load its fly end, so it
-      always tears near the hoist, where the steady tension is highest,
-      and comes off nearly whole rather than fraying from the fly; the
-      cloth doesn't collide with itself or the pole once torn.
+- [x] **Fraying, the pole, and self-contact** (`cloth-fraying`, 2026-12-17):
+      - **Why it tore at the hoist.** In a steady, uniform gale the flag
+        streamed nearly flat (about 1 rad/s of folding at the fly); it
+        flapped five times as much in a breeze. Tension peaks at the hoist,
+        so that's where it tore.
+      - **`Wind.gusts`** (§7.2): a fluctuating velocity varying from place
+        to place, added at each triangle's centroid. `WindTest` +1.
+      - **Eddies.** `ClothTearing.eddyAt`: five waves (0.6-5 m) carried
+        downwind with the wind (Taylor's frozen turbulence), Kolmogorov
+        amplitudes, 20% of the wind across it and 13% up and down, slowing
+        toward the ground with it. The flag now snaps at its fly, folding
+        2.5× as much there as by the pole.
+      - **Wear.** Folding alone can't tell a breeze from a gale (the flag
+        flaps about as much in both), so wear also goes as the wind's
+        strength: each bend spring's change of fold angle × (wind / gale)⁴
+        wears the two structural springs it bridges, if either end is on a
+        free edge of the cloth as it is now (the hoist aside). One wears
+        through at 20 rad (scaled by strength and flaws). A cell with a yarn
+        gone loses its shear springs too, or frayed cloth stays joined by
+        its diagonals. Tearing opens new free edges, so it works inward.
+      - **Scraps.** A particle in no whole triangle felt no wind and fell
+        like a stone by the pole. Scraps (`scraps` group) now feel a drag
+        toward the wind (`FieldDrag`, 0.025 N·s/m: falling at about 3 m/s).
+      - **The pole**: a capsule (r 0.05 m) between two pinned particles,
+        that the cloth off the hoist hits (`SegmentCollisionSystem`).
+      - **Self-contact**: `SurfaceSelfCollisionSystem` (thickness 0.04 m),
+        rebuilt on each repair, every 4th step (1.2 ms). Its narrow phase
+        now has a broad phase in the shared `SpatialGrid` (triangles by
+        centroid, searched within the largest triangle's reach plus the
+        thickness, in index order so results match the brute force);
+        `SurfaceSelfCollisionTest` +1.
+      - **Measured.** Breeze: nothing in 26 s. Gale, ordinary cloth: fraying
+        from 6 s; at 10 s 63% left, the fly back to column 17; at 14 s to
+        column 9; by 22 s only the heading. Scraps land 11-40 m downwind
+        and sleep; about 35 pass 40 m. Strong cloth: 45% left at 18 s.
+        Worn cloth: rips along the heading at about 6 s. Storm: frayed to
+        the heading by 6 s, about 50 scraps past 40 m. Real time in the
+        viewer.
+      - **Scene.** Scraps drawn as small balls in the flag's colours; the
+        camera swings downwind toward the loose cloth, pulling back.
+      - **Tests.** `ClothTearingTest` (6): a breeze leaves it whole; a gale
+        frays it from the fly in to its heading, the scraps landing and
+        sleeping downwind; strong cloth frays more slowly; a storm blows
+        scraps past the far line, nothing dangling; blown back, the flag
+        wraps round the pole (never within its radius); the thread pool.
+- [ ] Gaps: the wear rate is tuned to show in seconds, not measured; the
+      cloth is coarse (15 cm), so frayed threads are whole particles.
 
 ## Ant colony (`antColony`, §5.6/§10.2/§9.6, 2026-12-05)
 - [x] **`PheromoneField(halfSize, cell, halfLife, diffusion)`**: a square

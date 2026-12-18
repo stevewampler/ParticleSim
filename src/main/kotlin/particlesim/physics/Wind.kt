@@ -37,6 +37,10 @@ class Wind(
      * `heightProfile(y)` (each triangle at its centroid) - e.g. [logProfile]'s slowing toward the
      * ground. null (the default) is the same everywhere. */
     private val heightProfile: ((Double) -> Double)? = null,
+    /** A fluctuating part of the wind that varies from place to place - turbulence, eddies carried
+     * along by the wind - added to it at each triangle's centroid (after [heightProfile]): the
+     * extra velocity at a point and time. null (the default) leaves the wind uniform. */
+    private val gusts: ((Vector3, Double) -> Vector3)? = null,
 ) : Force, UniformFieldForce, EditableFields, ParticleReferences {
     // Per-triangle multipliers on [density], parallel to [triangles]; null = all 1. Lets one wind
     // (one velocity, one editable density) push on surfaces that catch it differently - e.g. an
@@ -86,12 +90,12 @@ class Wind(
 
     /** The wind *velocity* itself (§10.2's arrow renderer target) — not the resulting
      * per-triangle pressure force [accumulate] computes, which depends on each triangle's own
-     * orientation/motion and isn't a spatial field in the same sense. [position] is unused:
-     * wind is spatially uniform today (§5.2 marks position-dependence optional, and Phase 2
-     * confirmed the flag example never needed it) — spatially-varying gusts remain a
-     * documented, unbuilt gap. */
-    override fun sampleAt(position: Vector3, t: Double): Vector3 =
-        heightProfile?.let { currentVelocity(t) * it(position.y) } ?: currentVelocity(t)
+     * orientation/motion and isn't a spatial field in the same sense. It varies with [position]
+     * only through [heightProfile] and [gusts]. */
+    override fun sampleAt(position: Vector3, t: Double): Vector3 {
+        val mean = heightProfile?.let { currentVelocity(t) * it(position.y) } ?: currentVelocity(t)
+        return gusts?.let { mean + it(position, t) } ?: mean
+    }
 
     /** Stops pushing on [removed] for good - e.g. the panels of a torn-apart section, whose
      * corners are no longer held together and would otherwise stretch into ever-larger
@@ -116,7 +120,10 @@ class Wind(
             val area = cross.length() * 0.5
             if (area > 0.0) {
                 val normal = cross * (1.0 / cross.length())
-                val here = heightProfile?.let { wind * it(triangle.centroid(store).y) } ?: wind
+                val g = gusts
+                val centroid = if (heightProfile != null || g != null) triangle.centroid(store) else Vector3.ZERO
+                val mean = heightProfile?.let { wind * it(centroid.y) } ?: wind
+                val here = if (g != null) mean + g(centroid, t) else mean
                 val relativeWind = here - triangle.averageVelocity(store)
                 val rho = if (w == null) density else density * w[i]
                 val along = relativeWind.dot(normal)

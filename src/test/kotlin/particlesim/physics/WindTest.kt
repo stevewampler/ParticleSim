@@ -13,9 +13,9 @@ import kotlin.test.assertTrue
 /** §7.2: wind pressure on a triangle, and the two-sided requirement specifically. */
 class WindTest {
 
-    private fun netForceOn(id: Int, store: ParticleStore, groups: Groups, wind: Wind): Vector3 {
+    private fun netForceOn(id: Int, store: ParticleStore, groups: Groups, wind: Wind, t: Double = 0.0): Vector3 {
         val chunk = ChunkAccumulator(store.capacity)
-        wind.accumulate(store, groups, 0.0, chunk, 0, 1)
+        wind.accumulate(store, groups, t, chunk, 0, 1)
         return chunk.at(store.slotOf(id))
     }
 
@@ -197,5 +197,23 @@ class WindTest {
         val atLow = netForceOn(low.a, store, groups, wind)
         assertEquals(atHigh.y / 6.0, atLow.y, 1e-12)
         assertVectorEquals(Vector3(0.0, 2.0, 0.0), wind.sampleAt(Vector3(0.0, 3.0, 0.0), 0.0))
+    }
+
+    @Test
+    fun `gusts add a wind that varies from place to place, each triangle feeling it at its centroid`() {
+        val store = ParticleStore()
+        val groups = Groups()
+        fun triangleAt(x: Double) = Triangle(
+            store.create(position = Vector3(x, 0.0, 0.0)), store.create(position = Vector3(x + 1.0, 0.0, 0.0)), store.create(position = Vector3(x, 0.0, 1.0)),
+        )
+        // Horizontal triangles, normal along y: the steady wind blows along them, the gust up through
+        // the one whose centroid is past x = 5 only.
+        val near = triangleAt(0.0); val far = triangleAt(10.0)
+        val gust = { p: Vector3, t: Double -> if (p.x > 5.0) Vector3(0.0, 3.0 * t, 0.0) else Vector3.ZERO }
+        val wind = Wind(listOf(near, far), VectorExpr.of(Vector3(5.0, 0.0, 0.0)), gusts = gust)
+        assertEquals(0.0, netForceOn(near.a, store, groups, wind, t = 1.0).y, 1e-12)
+        // density 1, area 1/2, 3 m/s through it: 1.5 N, a third to each corner.
+        assertEquals(0.5, abs(netForceOn(far.a, store, groups, wind, t = 1.0).y), 1e-12)
+        assertVectorEquals(Vector3(5.0, 6.0, 0.0), wind.sampleAt(Vector3(8.0, 0.0, 0.0), 2.0))
     }
 }

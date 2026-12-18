@@ -14,8 +14,9 @@ import kotlin.math.abs
  * back into the sheet — unlike [SurfaceCollisionRule], which is one *other* particle group
  * against a surface.
  *
- * **A documented approximation, not a robust cloth solver**: narrow phase is brute-force
- * vertex-vs-triangle within one mesh, no broad phase, no continuous collision detection — the
+ * **A documented approximation, not a robust cloth solver**: narrow phase is vertex-vs-triangle
+ * within one mesh, after a broad phase in the shared [SpatialGrid] (triangles by centroid), with
+ * no continuous collision detection — the
  * same "revisit if a scenario needs it" stance [SurfaceCollisionSystem] already takes. A single
  * [SurfaceSelfCollisionSystem.resolve] pass can also correct the same tight fold from both a
  * vertex's own query *and* a nearby vertex's separate query in the same step — each nudge pushes
@@ -67,8 +68,8 @@ data class SurfaceSelfCollisionRule(
  * mesh's *edge* adjacency (two triangles sharing an edge, not merely a vertex — the tighter,
  * standard notion of "mesh distance" here, since a shared-vertex graph fans out through
  * high-valence vertices much faster than the surface itself actually spreads), not recomputed
- * per step since a [Surface]'s triangle list doesn't change over a scenario's lifetime (§14.3
- * explicitly scopes destruction/mesh-repair as still open).
+ * per step: a mesh that changes (torn, §14.3's mesh repair) needs a new system built for the
+ * repaired [Surface].
  *
  * [resolve] takes the step's live `constraints`, the same reason [ParticleCollisionSystem] does
  * (§12.5: "constrained particles behave as infinite mass in collision response"): a mesh vertex
@@ -93,9 +94,24 @@ class SurfaceSelfCollisionSystem(
         for (constraint in constraints) pinnedIds += constraint.pinnedIds(groups)
 
         for ((rule, state) in rules.zip(states)) {
+            // Broad phase: each triangle listed in the shared grid at its centroid; a vertex can
+            // only touch a triangle whose centroid is within the largest triangle's reach (its
+            // farthest corner from its centroid) plus the thickness.
+            val triangles = rule.surface.triangles
+            var reach = 0.0
+            val centroids = triangles.map { tri ->
+                val c = tri.centroid(store)
+                for (id in intArrayOf(tri.a, tri.b, tri.c)) reach = maxOf(reach, (store.position(id) - c).length())
+                c
+            }
+            val radius = reach + rule.thickness
+            val grid = SpatialGrid(maxOf(radius, 1e-6))
+            for ((index, c) in centroids.withIndex()) grid.insert(index, c)
             for (vertexId in state.vertices) {
                 val excluded = state.excludedTriangles[vertexId] ?: emptySet()
-                val contact = deepestContact(store, rule.surface, excluded, vertexId, rule.thickness) ?: continue
+                // In index order, so the deepest contact (first found, on a tie) is the brute force's.
+                val candidates = grid.within(store.position(vertexId), radius).sorted()
+                val contact = deepestContact(store, rule.surface, candidates, excluded, vertexId, rule.thickness) ?: continue
                 respond(store, vertexId, contact, rule, pinnedIds)
             }
         }
@@ -111,14 +127,16 @@ class SurfaceSelfCollisionSystem(
     private fun deepestContact(
         store: ParticleStore,
         surface: Surface,
+        candidates: List<Int>,
         excludedTriangles: Set<Int>,
         vertexId: Int,
         thickness: Double,
     ): TriangleContact? {
         var best: TriangleContact? = null
         val vertexPos = store.position(vertexId)
-        for ((index, triangle) in surface.triangles.withIndex()) {
+        for (index in candidates) {
             if (index in excludedTriangles) continue
+            val triangle = surface.triangles[index]
             val closest = triangle.closestPoint(store, vertexPos)
             val delta = vertexPos - closest.point
             val dist = delta.length()

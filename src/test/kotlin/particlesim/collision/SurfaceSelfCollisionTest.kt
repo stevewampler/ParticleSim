@@ -8,6 +8,7 @@ import particlesim.physics.Constraint
 import particlesim.physics.FixedPosition
 import particlesim.surface.Grid
 import particlesim.surface.Surface
+import particlesim.surface.Triangle
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -129,5 +130,21 @@ class SurfaceSelfCollisionTest {
         val triangleVertexMoved = listOf(targetTriangle.a, targetTriangle.b, targetTriangle.c)
             .any { id -> (store.position(id) - trianglePositionsBefore.getValue(id)).length() > 1e-12 }
         assertTrue(triangleVertexMoved, "the triangle should absorb the entire correction when the query vertex is pinned")
+    }
+
+    @Test
+    fun `the broad phase still finds a vertex over a big triangle far from its centroid`() {
+        // A 10 m triangle and, apart from it, a small one with a corner 2 cm over the big one's
+        // corner - about 4.7 m from its centroid, many grid cells away from a small triangle's.
+        val store = ParticleStore()
+        fun at(x: Double, y: Double, z: Double) = store.create(position = Vector3(x, y, z), mass = ScalarExpr.of(0.01))
+        val big = Triangle(at(0.0, 0.0, 0.0), at(10.0, 0.0, 0.0), at(0.0, 0.0, 10.0))
+        val d = at(0.5, 0.02, 0.5)
+        val small = Triangle(d, at(0.6, 0.5, 0.5), at(0.5, 0.5, 0.6))
+        val system = SurfaceSelfCollisionSystem(listOf(SurfaceSelfCollisionRule(surface = Surface(listOf(big, small)), thickness = 0.05, excludeRings = 0)))
+        store.setVelocity(d, Vector3(0.0, -1.0, 0.0))
+        system.resolve(store, Groups(), emptyList())
+        assertTrue(store.position(d).y > 0.02, "pushed off: ${store.position(d).y}")
+        assertTrue(store.velocity(d).y > -1.0, "stopped falling: ${store.velocity(d).y}")
     }
 }
