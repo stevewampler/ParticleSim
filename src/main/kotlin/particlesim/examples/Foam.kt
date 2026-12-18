@@ -22,8 +22,8 @@ import kotlin.math.sqrt
  *   half its volume of water - and it is driven up by its buoyancy against quadratic drag
  *   ([DRAG_COEFFICIENT], a soapy bubble behaving like a rigid sphere), so millimetre bubbles rise
  *   at about 20 cm/s. Buoyancy goes with how much of it is under the water surface (a spherical
- *   cap); above the surface it carries only its share of the liquid in the foam's films
- *   ([LIQUID_FRACTION]), so the foam floats with each bubble mostly under water and the layers
+ *   cap); above the surface it carries only its share of the liquid in the foam's films (its
+ *   liquid fraction, see Drainage), so the foam floats with each bubble mostly under water and the layers
  *   above resting on it.
  * - **Soft contacts** (Durian's bubble model, "Foam mechanics at the bubble scale", Phys. Rev.
  *   Lett. 75, 1995): touching bubbles are squashed, not hard balls - overlapping by `δ` they push
@@ -37,8 +37,12 @@ import kotlin.math.sqrt
  *   coarsens. One that shrinks below [MIN_RADIUS] is gone.
  * - **Merging.** A film between two bubbles in the foam ruptures at random ([RUPTURE_RATE] a
  *   film a second), and the two become one with their volumes and momenta added.
- * - **Popping.** A bubble on top of the foam, exposed to the air, drains and pops after a random
- *   time (mean [POP_TIME] s).
+ * - **Drainage.** Liquid drains out of the foam: each bubble's liquid fraction relaxes (over
+ *   [DRAIN_TIME]) toward [drained] at its height, wet at the water and dry on top. Drier films
+ *   break and pop sooner.
+ * - **Popping.** A bubble on top of the foam, exposed to the air, pops after a random time (mean
+ *   [POP_TIME] s at [LIQUID_FRACTION], sooner when drier). Its cap shatters into droplets
+ *   ([shatter]) that fly up, fall back, and are gone where they land.
  *
  * Rates of coarsening, rupture and popping are much faster than a real soap foam's (minutes to
  * hours), so the demo ages in a minute. All the bookkeeping - blowing, the contact list, gas
@@ -75,6 +79,15 @@ class Foam(
     /** When each bubble first came to the top of the foam, open to the air, and how long it lasts there. */
     private val exposedSince = HashMap<Int, Double>()
     private val popAfter = HashMap<Int, Double>()
+    private val popUsed = HashMap<Int, Double>()
+    /** Each bubble's share of liquid in its films and Plateau borders - drained toward [drained]
+     * at its height. */
+    private val liquid = HashMap<Int, Double>()
+    private val drainTime = if (strongSoap) DRAIN_TIME else DRAIN_TIME / WEAK_SOAP_FACTOR
+
+    /** The droplets thrown by popping bubbles, in flight: their radii by id. */
+    private val dropRadii = HashMap<Int, Double>()
+    var droplets = 0; private set
 
     // The contacts this step: pairs of slots, with their stiffness already folded in.
     private var contactA = IntArray(0)
@@ -82,6 +95,11 @@ class Foam(
     private var contacts = 0
 
     fun bubbles(): List<Int> = groups.membersOf(BUBBLE_GROUP).toList()
+    /** Droplets in the air now. */
+    fun drops(): List<Int> = groups.membersOf(DROP_GROUP).toList()
+    fun dropRadius(id: Int): Double = dropRadii.getValue(id)
+    /** [id]'s liquid fraction now. */
+    fun liquidFraction(id: Int): Double = liquid.getValue(id)
     fun radius(id: Int): Double = radii.getValue(id)
     fun volume(id: Int): Double = 4.0 / 3 * PI * radius(id).let { it * it * it }
     fun totalVolume(): Double = bubbles().sumOf { volume(it) }
@@ -106,7 +124,8 @@ class Foam(
                 val p = store.position(id); val v = store.velocity(id)
                 val f = submerged(id)
                 var fx = 0.0; var fz = 0.0
-                var fy = WATER_DENSITY * STANDARD_GRAVITY * v3 * (f - LIQUID_FRACTION * (1 - f))
+                val phi = liquid.getValue(id)
+                var fy = WATER_DENSITY * STANDARD_GRAVITY * v3 * (f - phi * (1 - f))
                 // Drag: quadratic in the water, a film's viscous resistance in the foam.
                 val speed = v.length()
                 val water = 0.5 * WATER_DENSITY * DRAG_COEFFICIENT * PI * r * r * speed * f
@@ -120,6 +139,17 @@ class Foam(
                 if (under > 0) fy += k * under
                 chunk.add(slot, fx, fy, fz)
                 i += chunkCount
+            }
+            // Droplets: their weight and Stokes drag in the air.
+            val drops = dropArray
+            var j = chunkIndex
+            while (j < drops.size) {
+                val id = drops[j]; val slot = store.slotOf(id)
+                val a = dropRadii.getValue(id)
+                val v = store.velocity(id)
+                val k = 6 * PI * AIR_VISCOSITY * a
+                chunk.add(slot, -k * v.x, -store.massAt(slot) * STANDARD_GRAVITY - k * v.y, -k * v.z)
+                j += chunkCount
             }
             var c = chunkIndex
             while (c < contacts) {
@@ -138,6 +168,7 @@ class Foam(
     }
     val forces: List<Force> = listOf(forces0)
     private var bubbleArray = IntArray(0)
+    private var dropArray = IntArray(0)
     private var contactReach = DoubleArray(0)
     private var contactIds = ArrayList<Pair<Int, Int>>()
 
@@ -167,6 +198,7 @@ class Foam(
         val id = store.create(position = p, velocity = v, mass = ScalarExpr.of(addedMass(r)), radius = ScalarExpr.of(r))
         groups.add(BUBBLE_GROUP, id)
         radii[id] = r
+        liquid[id] = WET
         return id
     }
 
@@ -182,6 +214,7 @@ class Foam(
     private fun findContacts() {
         val ids = bubbles().sorted()
         bubbleArray = ids.toIntArray()
+        dropArray = drops().sorted().toIntArray()
         val n = ids.size
         val xs = DoubleArray(n); val ys = DoubleArray(n); val zs = DoubleArray(n); val rs = DoubleArray(n)
         val index = HashMap<Int, Int>(2 * n)
@@ -244,9 +277,15 @@ class Foam(
             volume[a] = volume.getValue(a) - flow
             volume[b] = volume.getValue(b) + flow
             val inFoam = submerged(a) < 0.5 && submerged(b) < 0.5
-            if (inFoam && random.nextDouble() < ruptureRate * DT) ruptures += a to b
+            val film = (liquid.getValue(a) + liquid.getValue(b)) / 2
+            if (inFoam && random.nextDouble() < ruptureRate * dryness(film, MAX_RUPTURE_DRYNESS) * DT) ruptures += a to b
         }
-        // Open to the air on top: losing gas to it, and draining toward popping.
+        // Liquid drains out of the foam: each bubble's toward what its height above the water holds.
+        for (id in ids) {
+            val phi = liquid.getValue(id)
+            liquid[id] = phi + (drained(store.position(id).y - LEVEL, radii.getValue(id)) - phi) * DT / drainTime
+        }
+        // Open to the air on top: losing gas to it, and draining toward popping - sooner the drier.
         val popping = ArrayList<Int>()
         for (id in ids) {
             val exposed = id !in covered && submerged(id) < 0.5
@@ -254,8 +293,11 @@ class Foam(
             val r = radii.getValue(id)
             volume[id] = volume.getValue(id) - PERMEABILITY * PI * r * r * (4 * SURFACE_TENSION / r) * DT
             val since = exposedSince.getOrPut(id) { t }
-            val life = popAfter.getOrPut(id) { -popTime * kotlin.math.ln(1 - random.nextDouble()) }
-            if (t - since >= life) popping += id
+            // An exponential clock that runs faster as the film dries: [popAfter] is how much of it to use up.
+            val life = popAfter.getOrPut(id) { -kotlin.math.ln(1 - random.nextDouble()) }
+            val used = (popUsed[id] ?: 0.0) + dryness(liquid.getValue(id), MAX_POP_DRYNESS) * DT / popTime
+            popUsed[id] = used
+            if (used >= life) popping += id
         }
         val gone = HashSet<Int>()
         for ((a, b) in ruptures) {
@@ -268,7 +310,7 @@ class Foam(
             volume[keep] = v
             gone += lose; merged++
         }
-        for (id in popping) if (id !in gone) { gone += id; popped++ }
+        for (id in popping) if (id !in gone) { gone += id; popped++; shatter(id) }
         for (id in ids) {
             if (id in gone) continue
             val r = cbrt(volume.getValue(id) * 3 / (4 * PI))
@@ -277,8 +319,82 @@ class Foam(
         }
         for (id in gone.sorted()) {
             store.destroy(id); groups.removeParticle(id)
-            radii.remove(id); exposedSince.remove(id); popAfter.remove(id)
+            radii.remove(id); exposedSince.remove(id); popAfter.remove(id); popUsed.remove(id); liquid.remove(id)
         }
+        landDrops()
+    }
+
+    /**
+     * A popping bubble's cap - the half of its film open to the air, [FILM_THICKNESS] thick -
+     * retracts at Culick's speed `√(2γ / ρh)` and its rim shatters into film drops (Lhuissier &
+     * Villermaux, "Bursting bubble aerosols", J. Fluid Mech. 696, 2012): here [DROPS_PER_MM] a mm
+     * of radius, sharing the cap's liquid, flung upward and out at a random 10-40% of the rim's speed.
+     */
+    private fun shatter(id: Int) {
+        val r = radii.getValue(id)
+        val p = store.position(id)
+        val n = (r * 1000 * DROPS_PER_MM).toInt().coerceIn(1, MAX_DROPS)
+        val mass = WATER_DENSITY * 2 * PI * r * r * FILM_THICKNESS / n
+        val a = cbrt(3 * mass / (4 * PI * WATER_DENSITY))
+        val rim = sqrt(2 * SURFACE_TENSION / (WATER_DENSITY * FILM_THICKNESS))
+        repeat(n) {
+            val azimuth = 2 * PI * random.nextDouble()
+            val tilt = (0.3 + 0.9 * random.nextDouble()) // rad from upright
+            val speed = rim * (0.1 + 0.3 * random.nextDouble())
+            val dir = Vector3(kotlin.math.sin(tilt) * kotlin.math.cos(azimuth), kotlin.math.cos(tilt), kotlin.math.sin(tilt) * kotlin.math.sin(azimuth))
+            val at = p + Vector3(dir.x * r * 0.5, r * 1.1, dir.z * r * 0.5)
+            val drop = store.create(position = at, velocity = dir * speed, mass = ScalarExpr.of(mass), radius = ScalarExpr.of(a))
+            groups.add(DROP_GROUP, drop)
+            dropRadii[drop] = a
+            droplets++
+        }
+    }
+
+    /** Droplets that come down - on the foam or the water, the glass, or the table - are gone. */
+    private fun landDrops() {
+        val top = HashMap<Long, Double>()
+        // The foam's top over a coarse grid of the glass, to land on.
+        for (id in bubbleArray) if (store.contains(id)) {
+            val p = store.position(id); val k = column(p.x, p.z)
+            top[k] = maxOf(top[k] ?: LEVEL, p.y + radii.getValue(id))
+        }
+        val gone = ArrayList<Int>()
+        for (id in drops().sorted()) {
+            val p = store.position(id)
+            val inGlass = hypot(p.x, p.z) < GLASS_RADIUS
+            val surface = if (inGlass) (top[column(p.x, p.z)] ?: LEVEL) else 0.0
+            val onRim = !inGlass && hypot(p.x, p.z) < GLASS_RADIUS + 0.002 && p.y < GLASS_HEIGHT
+            if (p.y <= surface || onRim) gone += id
+        }
+        for (id in gone) { store.destroy(id); groups.removeParticle(id); dropRadii.remove(id) }
+    }
+
+    private fun column(x: Double, z: Double): Long =
+        kotlin.math.floor(x / COLUMN).toLong() * 100_003L + kotlin.math.floor(z / COLUMN).toLong()
+
+    /** How much faster than at [LIQUID_FRACTION] a film this wet breaks: inversely as its liquid, from [MIN_DRYNESS] to [most]. */
+    private fun dryness(phi: Double, most: Double) = (LIQUID_FRACTION / phi).coerceIn(MIN_DRYNESS, most)
+
+    /** A film between two touching bubbles: its middle, its normal (from the first to the second), its radius. */
+    class Film(val centre: Vector3, val normal: Vector3, val radius: Double)
+
+    /** The films between bubbles touching in the foam (both mostly above the water) - the flat
+     * walls that make a foam's bubbles polyhedra rather than spheres. */
+    fun films(): List<Film> {
+        val out = ArrayList<Film>()
+        for ((a, b) in contactIds) {
+            if (!store.contains(a) || !store.contains(b) || submerged(a) >= 0.5 || submerged(b) >= 0.5) continue
+            val pa = store.position(a); val pb = store.position(b)
+            val ra = radii.getValue(a); val rb = radii.getValue(b)
+            val d = (pb - pa).length()
+            if (d >= ra + rb || d < 1e-12) continue
+            val n = (pb - pa) * (1 / d)
+            val x = (d * d + ra * ra - rb * rb) / (2 * d)
+            val r2 = ra * ra - x * x
+            if (r2 <= 0) continue
+            out += Film(pa + n * x, n, sqrt(r2))
+        }
+        return out
     }
 
     /** The highest bubble top above the water, m (0 with no foam). */
@@ -290,7 +406,26 @@ class Foam(
         /** N/m: soapy water. */
         const val SURFACE_TENSION = 0.03
         const val DRAG_COEFFICIENT = 1.0
+        /** A film's liquid fraction at which it breaks at [RUPTURE_RATE] and pops after [POP_TIME]. */
         const val LIQUID_FRACTION = 0.05
+        /** A bubble's liquid fraction as it comes up out of the water: random close packing's. */
+        const val WET = 0.36
+        /** s: the time for liquid to drain out of the foam toward its balance - much faster than a real foam's. */
+        const val DRAIN_TIME = 3.0
+        /** A dry film in the foam breaks at most this much faster, and one on top pops at most this
+         * much sooner, than at [LIQUID_FRACTION]; a wet one at least [MIN_DRYNESS] as fast. */
+        const val MAX_RUPTURE_DRYNESS = 6.0
+        const val MAX_POP_DRYNESS = 1.5
+        const val MIN_DRYNESS = 0.3
+        /** m: a draining film's thickness as it bursts. */
+        const val FILM_THICKNESS = 1e-6
+        const val DROPS_PER_MM = 2.0
+        const val MAX_DROPS = 12
+        /** Pa·s. */
+        const val AIR_VISCOSITY = 1.8e-5
+        /** m: the grid the foam's top is found on, for droplets landing. */
+        const val COLUMN = 0.004
+        const val DROP_GROUP = "droplets"
         const val FOAM_DAMPING_TIME = 0.02
         const val WALL_STIFFNESS = 2.0
         /** m³ of gas a second, per m² of film and Pa of pressure difference - much faster than a real film. */
@@ -309,6 +444,18 @@ class Foam(
         const val LEVEL = 0.06
         val STRAW = Vector3(0.012, 0.006, 0.0)
         const val BUBBLE_GROUP = "bubbles"
+
+        /**
+         * The liquid fraction a foam holds [h] above its liquid when drained, for bubbles of radius
+         * [r]: where the capillary suction of its Plateau borders, `γ / r_PB` with
+         * `r_PB ≈ R √(φ / 0.33)`, balances the liquid's weight `ρ g h`, so `φ = 0.33 (γ / ρ g h R)²`
+         * - no wetter than [WET], at the water's surface.
+         */
+        fun drained(h: Double, r: Double): Double {
+            if (h <= 0) return WET
+            val x = SURFACE_TENSION / (WATER_DENSITY * STANDARD_GRAVITY * h * r)
+            return minOf(WET, 0.33 * x * x)
+        }
 
         /** The area of the flat film between spheres of radius [ra] and [rb] [d] apart (overlapping). */
         fun contactArea(ra: Double, rb: Double, d: Double): Double {
