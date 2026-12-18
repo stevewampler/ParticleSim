@@ -18,12 +18,13 @@ import kotlin.math.exp
 /**
  * §9.6 scene-library demo of [Bacteria]: a culture chamber seen from above, the agar tinted by
  * how much nutrient is left in it (amber where it's rich, pale where it's been eaten out). Grazers
- * are green, growing, dividing and spreading as colonies; hunters red, darker while they digest,
- * chasing grazers and, when hungry, each other. Drops of nutrient land now and then.
+ * are green, lagging at first, then growing and dividing into colonies that stick together;
+ * hunters red, darker while they digest, chasing grazers and, when hungry, each other, and grey
+ * while dormant as cysts. Drops of nutrient land now and then.
  *
  * Options, each starting again: `hunters` (none, a few, many) and `feeding` (drops of nutrient,
  * or a closed chamber that runs down). `speed` (live): minutes of culture a second.
- * Readouts: time, grazers, hunters, divisions, cells eaten, cells starved, nutrient left.
+ * Readouts: time, grazers, hunters, cysts, divisions, cells eaten, cells starved, nutrient left.
  */
 class BacteriaScene : DemoScene {
     private inner class Built(val huntersName: String, val feeding: Boolean) {
@@ -85,6 +86,7 @@ class BacteriaScene : DemoScene {
             radii[id] = Bacteria.radiusOf(c.massOf(id))
             particleColors[id] = when {
                 c.kindOf(id) == Bacteria.Kind.GRAZER -> GRAZER
+                c.isDormant(id) -> CYST
                 c.isDigesting(id) -> DIGESTING
                 else -> HUNTER
             }
@@ -107,6 +109,7 @@ class BacteriaScene : DemoScene {
                 SceneReadout(TIME_READOUT, "min", c.time),
                 SceneReadout(GRAZERS_READOUT, "", c.grazers().size.toDouble()),
                 SceneReadout(HUNTERS_READOUT, "", c.hunters().size.toDouble()),
+                SceneReadout(CYSTS_READOUT, "", c.hunters().count { c.isDormant(it) }.toDouble(), note = "hunters dormant"),
                 SceneReadout(DIVISIONS_READOUT, "", c.divisions.toDouble()),
                 SceneReadout(EATEN_READOUT, "", c.eaten.toDouble()),
                 SceneReadout(STARVED_READOUT, "", c.starved.toDouble()),
@@ -129,6 +132,7 @@ class BacteriaScene : DemoScene {
         const val TIME_READOUT = "time"
         const val GRAZERS_READOUT = "grazers"
         const val HUNTERS_READOUT = "hunters"
+        const val CYSTS_READOUT = "cysts"
         const val DIVISIONS_READOUT = "divisions"
         const val EATEN_READOUT = "eaten"
         const val STARVED_READOUT = "starved"
@@ -143,6 +147,7 @@ class BacteriaScene : DemoScene {
         val GRAZER = Color(0.25, 0.7, 0.3)
         val HUNTER = Color(0.85, 0.15, 0.12)
         val DIGESTING = Color(0.45, 0.05, 0.05)
+        val CYST = Color(0.55, 0.45, 0.45)
         val SKY = Color(0.12, 0.13, 0.15)
         val LIGHTS = listOf(
             Light.Ambient(color = Color(1.0, 1.0, 1.0), intensity = 0.6, name = "room light"),

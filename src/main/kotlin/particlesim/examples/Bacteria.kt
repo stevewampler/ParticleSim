@@ -28,13 +28,20 @@ import kotlin.random.Random
  * ([nutrient], a [PheromoneField] that never decays: it only spreads, slowly, as in agar). Time is
  * in minutes, masses in newborn cells (about a picogram for a small bacterium).
  *
+ * - **Lag.** Grazers from an old culture (the first, and immigrants) take about an hour to
+ *   grow at their best: Baranyi's readiness `q` grows at the best rate and the cell grows at
+ *   `q / (1 + q)` of it ([INOCULUM_READY]); daughters inherit it.
+ * - **Colonies.** A grazer's daughter stays bonded to it (a spring, [BOND_STIFFNESS], tearing
+ *   [BOND_BREAK] µm past touching), and bonded cells don't glide, so a clone grows as a colony.
+ * - **Cysts.** A starving hunter (under [DORMANT_AT]) with nothing in reach encysts with chance
+ *   [ENCYST_CHANCE]: still, respiring [DORMANT_UPKEEP], until prey comes within [SENSE].
  * - **Grazers** (green) take up nutrient where they sit at the Monod rate,
  *   `dm/dt = μ m N / (K + N)` ([GRAZER_GROWTH] a minute at plenty: a 20-minute doubling), using
  *   `1 / Y` of nutrient for each unit of growth ([YIELD]); the rest is respired. They glide,
  *   tumbling less often while the nutrient ahead is richer than where they are (chemotaxis).
  * - **Hunters** (red) can't take up nutrient: they swim faster, steer toward the nearest cell
- *   they can eat within [SENSE] µm, and engulf one they touch - any grazer no bigger than
- *   themselves, or a hunter less than [CANNIBAL_RATIO] of their size - gaining [PREY_EFFICIENCY]
+ *   they can eat within [SENSE] µm, and engulf one they touch - any grazer up to [PREY_SIZE] of
+ *   their size, or a hunter less than [CANNIBAL_RATIO] of their size - gaining [PREY_EFFICIENCY]
  *   of its mass (the rest spills into the agar as nutrient) and digesting for [DIGEST] min.
  * - Every cell respires a little of its mass each minute ([GRAZER_UPKEEP], [HUNTER_UPKEEP] -
  *   hunters burn faster), so a cell that can't feed shrinks; under [STARVED] it dies and bursts,
@@ -75,6 +82,14 @@ class Bacteria(
     private val heading = HashMap<Int, Double>()
     private val digesting = HashMap<Int, Double>()
     private val born = HashMap<Int, Double>()
+    /** Each grazer's physiological state, Baranyi's `q`: it grows at `q / (1 + q)` of its best. */
+    private val ready = HashMap<Int, Double>()
+    /** Dormant hunters - cysts. */
+    private val dormant = HashSet<Int>()
+    /** Hunters that have come to [DORMANT_AT] hungry and chosen once whether to encyst. */
+    private val decided = HashSet<Int>()
+    /** Adhesive bonds between cells (each pair once, lower id first): a mother and daughter stay stuck. */
+    private val bonds = LinkedHashSet<Pair<Int, Int>>()
 
     /** Newborn masses taken from the agar as growth's waste and upkeep - gone as CO₂. */
     var respired = 0.0
@@ -96,18 +111,21 @@ class Bacteria(
         // An even film of nutrient over the agar.
         val n = nutrient.n
         for (j in 0 until n) for (i in 0 until n) nutrient.deposit(-HALF + i * FIELD_CELL, -HALF + j * FIELD_CELL, INITIAL_NUTRIENT)
-        repeat(grazers) { addCell(Kind.GRAZER, randomSpot(), 1.0 + random.nextDouble()) }
+        // Cells from an old culture: they lag before growing at their best.
+        repeat(grazers) { addCell(Kind.GRAZER, randomSpot(), 1.0 + random.nextDouble(), INOCULUM_READY) }
         repeat(hunters) { addCell(Kind.HUNTER, randomSpot(), 1.0 + random.nextDouble()) }
     }
 
     private fun randomSpot() = Vector3(random.nextDouble(-0.8, 0.8) * HALF, 0.0, random.nextDouble(-0.8, 0.8) * HALF)
 
-    /** Puts a cell of [k] and mass [m] at [at]; returns its id. */
-    fun addCell(k: Kind, at: Vector3, m: Double): Int {
+    /** Puts a cell of [k] and mass [m] at [at] - a grazer [q] ready to grow (Baranyi's `q`;
+     * the default, growing at its best already); returns its id. */
+    fun addCell(k: Kind, at: Vector3, m: Double, q: Double = PRIMED): Int {
         val id = store.create(position = at, mass = ScalarExpr.of(m), radius = ScalarExpr.of(radiusOf(m)), spawnTime = time)
         groups.add(CELL_GROUP, id)
         groups.add(if (k == Kind.GRAZER) GRAZER_GROUP else HUNTER_GROUP, id)
         kind[id] = k; mass[id] = m; heading[id] = random.nextDouble(0.0, 2 * PI); born[id] = time
+        if (k == Kind.GRAZER) ready[id] = q
         return id
     }
 
@@ -121,6 +139,8 @@ class Bacteria(
         groups.removeParticle(id)
         store.destroy(id)
         kind.remove(id); mass.remove(id); heading.remove(id); digesting.remove(id); born.remove(id)
+        ready.remove(id); dormant.remove(id); decided.remove(id)
+        bonds.removeAll { it.first == id || it.second == id }
     }
 
     fun cells(): List<Int> = groups.membersOf(CELL_GROUP).sorted()
@@ -129,6 +149,11 @@ class Bacteria(
     fun kindOf(id: Int): Kind = kind.getValue(id)
     fun massOf(id: Int): Double = mass.getValue(id)
     fun isDigesting(id: Int): Boolean = (digesting[id] ?: 0.0) > 0.0
+    fun isDormant(id: Int): Boolean = id in dormant
+    /** How much of its best a grazer grows at now, through its lag: `q / (1 + q)`. */
+    fun readiness(id: Int): Double = ready[id]?.let { if (it >= PRIMED) 1.0 else it / (1 + it) } ?: 0.0
+    /** The adhesive bonds between cells now. */
+    fun bonds(): List<Pair<Int, Int>> = bonds.toList()
 
     /** Cells, nutrient in the agar, and what's been respired: unchanging in a closed chamber. */
     fun totalMass(): Double = mass.values.sum() + nutrient.total() + respired
@@ -142,7 +167,11 @@ class Bacteria(
             while (k < ids.size) {
                 val id = ids[k]
                 val a = heading[id] ?: 0.0
-                val speed = if (kind[id] == Kind.HUNTER) HUNTER_SPEED else GRAZER_SPEED
+                val speed = when {
+                    id in dormant || id in stuck -> 0.0
+                    kind[id] == Kind.HUNTER -> HUNTER_SPEED
+                    else -> GRAZER_SPEED
+                }
                 var fx = VISCOSITY * speed * cos(a); var fz = VISCOSITY * speed * sin(a)
                 val p = store.position(id)
                 val r = store.radius(id) ?: 0.0
@@ -155,10 +184,35 @@ class Bacteria(
         }
     }
     val film = Drag(CELL_GROUP, VISCOSITY, name = "viscous film")
-    val forces: List<Force> = listOf(motility, film)
+    /** The bonds: each a spring at the two cells' touching distance, pulling them back together. */
+    private var bondArray = emptyList<Pair<Int, Int>>()
+    /** Cells with a bond: stuck in a colony, they don't glide. */
+    private var stuck: Set<Int> = emptySet()
+    private val adhesion = object : Force {
+        override val name = "adhesion"
+        override fun accumulate(store: ParticleStore, groups: Groups, t: Double, chunk: ChunkAccumulator, chunkIndex: Int, chunkCount: Int) {
+            val list = bondArray
+            var k = chunkIndex
+            while (k < list.size) {
+                val (a, b) = list[k]
+                val d = store.position(b) - store.position(a)
+                val len = d.length()
+                val rest = (store.radius(a) ?: 0.0) + (store.radius(b) ?: 0.0)
+                if (len > rest && len > 1e-9) {
+                    val f = d * (BOND_STIFFNESS * (len - rest) / len)
+                    chunk.add(store.slotOf(a), f)
+                    chunk.add(store.slotOf(b), f * -1.0)
+                }
+                k += chunkCount
+            }
+        }
+    }
+    val forces: List<Force> = listOf(motility, film, adhesion)
     private val contacts = ParticleCollisionSystem(listOf(ParticleCollisionRule(groupA = CELL_GROUP, restitution = 0.0, correctionFactor = 0.5)))
 
     fun step() {
+        bondArray = bonds.toList()
+        stuck = bondArray.flatMapTo(HashSet()) { listOf(it.first, it.second) }
         integrator.step(store, groups, forces, emptyList(), time, DT)
         contacts.resolve(store, groups, emptyList())
         // Held to the agar.
@@ -169,6 +223,7 @@ class Bacteria(
             if (v.y != 0.0) store.setVelocity(id, Vector3(v.x, 0.0, v.z))
         }
         time += DT
+        breakBonds()
         feed()
         hunt()
         dieAndDivide()
@@ -186,7 +241,10 @@ class Bacteria(
             var grown = 0.0
             if (kind[id] == Kind.GRAZER) {
                 val n = nutrient.at(p.x, p.z).coerceAtLeast(0.0)
-                val want = GRAZER_GROWTH * m * n / (MONOD_K + n) * DT
+                // Baranyi's lag: q, the cell's readiness, grows at the best rate whatever it eats.
+                val q = ready.getValue(id)
+                if (q < PRIMED) ready[id] = q * kotlin.math.exp(GRAZER_GROWTH * DT)
+                val want = GRAZER_GROWTH * readiness(id) * m * n / (MONOD_K + n) * DT
                 // Never more than the agar under it holds.
                 val available = nutrient.nearest(clampX(p.x), clampX(p.z)) * area * YIELD
                 grown = minOf(want, available.coerceAtLeast(0.0))
@@ -195,7 +253,12 @@ class Bacteria(
                     respired += grown / YIELD - grown
                 }
             }
-            val upkeep = m * (if (kind[id] == Kind.HUNTER) HUNTER_UPKEEP else GRAZER_UPKEEP) * DT
+            val rate = when {
+                id in dormant -> DORMANT_UPKEEP
+                kind[id] == Kind.HUNTER -> HUNTER_UPKEEP
+                else -> GRAZER_UPKEEP
+            }
+            val upkeep = m * rate * DT
             respired += upkeep
             setMass(id, m + grown - upkeep)
             digesting[id]?.let { digesting[id] = it - DT }
@@ -213,7 +276,7 @@ class Bacteria(
         for (id in all) grid.insert(id, store.position(id))
         val area = FIELD_CELL * FIELD_CELL
         for (h in hunters()) {
-            if (!store.contains(h) || isDigesting(h)) continue
+            if (!store.contains(h) || isDigesting(h) || h in dormant) continue
             val ph = store.position(h); val rh = store.radius(h) ?: 0.0
             var prey = -1
             for (q in grid.neighbors(ph).sorted()) {
@@ -229,16 +292,17 @@ class Bacteria(
             remove(prey)
             setMass(h, mass.getValue(h) + gained)
             digesting[h] = DIGEST
+            decided -= h
             eaten++
         }
     }
 
-    /** Whether hunter [h] can eat cell [q]: a grazer no bigger, or a hunter well smaller. */
+    /** Whether hunter [h] can eat cell [q]: a grazer no more than [PREY_SIZE] its size, or a hunter well smaller. */
     fun canEat(h: Int, q: Int): Boolean {
         val mh = mass[h] ?: return false
         val mq = mass[q] ?: return false
         return when (kind[q]) {
-            Kind.GRAZER -> mq <= mh
+            Kind.GRAZER -> mq <= PREY_SIZE * mh
             Kind.HUNTER -> mq < CANNIBAL_RATIO * mh
             null -> false
         }
@@ -265,8 +329,10 @@ class Bacteria(
             val offset = Vector3(cos(a), 0.0, sin(a)) * radiusOf(half)
             setMass(id, half)
             store.setPosition(id, p - offset)
-            val child = addCell(kind.getValue(id), p + offset, half)
+            val child = addCell(kind.getValue(id), p + offset, half, ready[id] ?: PRIMED)
             store.setVelocity(child, v)
+            // Grazers stay stuck to their mother: a colony of one clone.
+            if (kind[id] == Kind.GRAZER) bonds += minOf(id, child) to maxOf(id, child)
             divisions++
         }
     }
@@ -286,6 +352,14 @@ class Bacteria(
                     val d = (store.position(q) - p).length()
                     if (d < SENSE && d < bestD) { best = q; bestD = d }
                 }
+                // A hungry hunter with nothing in reach goes dormant; prey in reach wakes it.
+                if (id in dormant) {
+                    if (best >= 0) dormant -= id else { heading[id] = a; continue }
+                } else if (best < 0 && !isDigesting(id) && mass.getValue(id) < DORMANT_AT && id !in decided) {
+                    // Some encyst; the rest go on hunting, and starve if nothing comes.
+                    decided += id
+                    if (random.nextDouble() < ENCYST_CHANCE) { dormant += id; continue }
+                }
                 if (best >= 0 && !isDigesting(id)) {
                     val to = store.position(best) - p
                     a = turnToward(a, kotlin.math.atan2(to.z, to.x), HUNTER_TURN * DT)
@@ -301,6 +375,14 @@ class Bacteria(
             if (abs(p.x) > HALF - r - WALL_TURN && cos(a) * p.x > 0) a = PI - a
             if (abs(p.z) > HALF - r - WALL_TURN && sin(a) * p.z > 0) a = -a
             heading[id] = a
+        }
+    }
+
+    /** Bonds stretched past [BOND_BREAK] µm beyond touching tear: a colony pushed apart, or pulled by a swimmer. */
+    private fun breakBonds() {
+        bonds.removeAll { (a, b) ->
+            val gap = (store.position(b) - store.position(a)).length() - (store.radius(a) ?: 0.0) - (store.radius(b) ?: 0.0)
+            gap > BOND_BREAK
         }
     }
 
@@ -350,7 +432,7 @@ class Bacteria(
             val along = random.nextDouble(-0.9, 0.9) * HALF
             val edge = (HALF - 2 * NEWBORN_RADIUS) * (if (random.nextBoolean()) 1 else -1)
             val at = if (random.nextBoolean()) Vector3(along, 0.0, edge) else Vector3(edge, 0.0, along)
-            addCell(k, at, 1.0)
+            addCell(k, at, 1.0, INOCULUM_READY)
             // Its mass comes from outside, so the books carry it as respired in reverse.
             respired -= 1.0
             immigrants++
@@ -400,6 +482,8 @@ class Bacteria(
         /** µm of slack in a hunter's touch. */
         const val TOUCH = 0.3
         const val PREY_EFFICIENCY = 0.5
+        /** The biggest grazer a hunter can engulf, as a share of its own mass. */
+        const val PREY_SIZE = 1.25
         const val CANNIBAL_RATIO = 0.6
         /** min a hunter digests a meal before it can eat again. */
         const val DIGEST = 10.0
@@ -416,6 +500,20 @@ class Bacteria(
         /** min between chances for a cell of a kind with fewer than [FEW] left to drift in. */
         const val IMMIGRATE_EVERY = 20.0
         const val FEW = 3
+
+        /** Baranyi's `q` for a grazer from an old culture: `ln(1 + 1/q) / μ` - an hour - before it grows at its best. */
+        val INOCULUM_READY = 1 / (kotlin.math.exp(GRAZER_GROWTH * 60.0) - 1)
+        /** A grazer already growing at its best. */
+        const val PRIMED = 1e12
+        /** A hunter under this mass with no prey in reach goes dormant, a cyst. */
+        const val DORMANT_AT = 0.9
+        /** The chance a starving hunter encysts, rather than going on to starve. */
+        const val ENCYST_CHANCE = 0.2
+        /** Per minute, respired by a cyst: a tenth of an active hunter's (so it lasts about 12 h). */
+        const val DORMANT_UPKEEP = HUNTER_UPKEEP / 10
+        /** Newborn masses a minute per µm stretched, and µm past touching at which a bond tears. */
+        const val BOND_STIFFNESS = 20.0
+        const val BOND_BREAK = 2.0
 
         const val CELL_GROUP = "cells"
         const val GRAZER_GROUP = "grazers"
