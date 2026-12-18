@@ -85,7 +85,10 @@ class ParticleCollisionSystem(
         require(iterations >= 1) { "iterations must be at least 1, was $iterations" }
     }
 
-    fun resolve(store: ParticleStore, groups: Groups, constraints: List<Constraint>) {
+    /** [afterEachPass], if given, runs after every pass - e.g. a wall's contacts
+     * ([CollisionSystem.resolve]), so a chain of contacts ending at the wall is solved as a whole,
+     * not the wall once after the passes. */
+    fun resolve(store: ParticleStore, groups: Groups, constraints: List<Constraint>, afterEachPass: (() -> Unit)? = null) {
         val pinnedIds = HashSet<Int>()
         for (constraint in constraints) pinnedIds += constraint.pinnedIds(groups)
 
@@ -97,6 +100,7 @@ class ParticleCollisionSystem(
                 val pairs = pairsByRule[r] ?: candidatePairs(store, groups, rule).also { pairsByRule[r] = it }
                 resolvePairs(store, pairs, rule, pinnedIds)
             }
+            afterEachPass?.invoke()
         }
         lastPairs = pairsByRule
         lastPinned = pinnedIds

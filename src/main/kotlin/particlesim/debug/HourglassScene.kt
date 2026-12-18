@@ -24,10 +24,12 @@ import kotlin.math.sin
  * runs. An hourglass that has stopped flowing is turned over and runs again.
  *
  * Options, each starting again: `vessel` (hourglass / silo) and `neck` (wide 5 grains, medium 4,
- * narrow 3 across). Readouts: grains through the neck, the flow rate over the last second (with
+ * narrow 3, tight 2 across - tight usually jams within a few seconds, an arch holding over it).
+ * Readouts: grains through the neck, the flow rate over the last second (with
  * Beverloo's law's rate for this neck alongside - see [Hourglass] for how close it comes), the
  * grain's depth above the neck, how many grains are asleep (§12.7: the heap below, at rest and
- * skipped until grain lands on it), and how many times it's been turned over.
+ * skipped until grain lands on it), how many times it's been turned over, and - once it has
+ * jammed - how many grains the arch holds up.
  *
  * The glass is drawn see-through; the beads at their own size in sand colours.
  */
@@ -111,6 +113,7 @@ class HourglassScene : DemoScene {
                 SceneReadout(FILL_READOUT, "m", h.fillHeight()),
                 SceneReadout(ASLEEP_READOUT, "", h.store.asleepCount.toDouble(), note = "at rest, skipped until disturbed"),
                 if (built.vessel == Hourglass.Vessel.HOURGLASS) SceneReadout(TURNS_READOUT, "", h.turns.toDouble()) else null,
+                if (h.jammed) SceneReadout(JAMMED_READOUT, "", h.above().toDouble(), note = "grains held over the neck by an arch") else null,
             ),
             registry = SceneRegistry.build(forces = h.forces, groups = h.groups, lights = LIGHTS),
         )
@@ -120,11 +123,12 @@ class HourglassScene : DemoScene {
         const val VESSEL_OPTION = "vessel"
         val VESSELS = linkedMapOf("hourglass" to Hourglass.Vessel.HOURGLASS, "silo" to Hourglass.Vessel.SILO)
         const val NECK_OPTION = "neck"
-        val NECKS = linkedMapOf("wide" to Hourglass.Neck.WIDE, "medium" to Hourglass.Neck.MEDIUM, "narrow" to Hourglass.Neck.NARROW)
+        val NECKS = linkedMapOf("wide" to Hourglass.Neck.WIDE, "medium" to Hourglass.Neck.MEDIUM, "narrow" to Hourglass.Neck.NARROW, "tight" to Hourglass.Neck.TIGHT)
         const val OPENS_READOUT = "neck opens in"
         const val THROUGH_READOUT = "grains through"
         const val RATE_READOUT = "flow"
         const val FILL_READOUT = "grain above the neck"
+        const val JAMMED_READOUT = "jammed"
         const val ASLEEP_READOUT = "grains asleep"
         const val TURNS_READOUT = "turned over"
 
