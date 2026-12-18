@@ -265,6 +265,47 @@ class RoadNetworkTest {
     }
 
     @Test
+    fun `the town's two-way loop - every road reachable from every other, both ways round used, and lefts into a street wait for a gap`() {
+        val city = TrafficCity(cars = 250)
+        // Strongly connected: random routing would hide a road nobody can leave or reach.
+        val roads = city.layout.roads
+        fun reach(next: (Road) -> List<Road>): Set<Road> {
+            val seen = HashSet<Road>(); val todo = ArrayDeque(listOf(roads.first()))
+            while (todo.isNotEmpty()) { val r = todo.removeFirst(); if (seen.add(r)) todo += next(r) }
+            return seen
+        }
+        val into = HashMap<Road, MutableList<Road>>()
+        for (r in roads) for (lane in r.links) for (link in lane) into.getOrPut(link.road) { ArrayList() } += r
+        assertEquals(roads.size, reach { r -> r.links.flatMap { lane -> lane.map { it.road } } }.size, "everything reachable")
+        assertEquals(roads.size, reach { into[it] ?: emptyList() }.size, "everything leads back")
+
+        val net = city.network
+        val lefts = city.teeLefts.toSet()
+        val last = IntArray(net.cars) { net.roadOf[it] }
+        var turns = 0; var longest = 0.0
+        val used = HashSet<Road>()
+        net.run(300.0) { n ->
+            for (i in 0 until n.cars) {
+                val r = n.road(i)
+                used += r
+                if (r in lefts && last[i] != r.index) {
+                    turns++
+                    for (k in r.yieldsTo) {
+                        val on = n.carsIn(k, 0).filter { it != i }
+                        assertTrue(on.isEmpty(), "car $i turned left with ${on.size} oncoming on ${k.name} at ${n.time}")
+                    }
+                }
+                last[i] = n.roadOf[i]
+            }
+            longest = maxOf(longest, n.longestStop())
+        }
+        assertTrue(city.clockwise.all { it in used } && city.anticlockwise.all { it in used }, "both ways round")
+        assertTrue(turns > 15, "$turns left turns into the streets in 5 minutes")
+        assertTrue(longest < 240.0, "someone stuck for $longest s")
+        assertTrue(net.meanSpeed() > 3.0)
+    }
+
+    @Test
     fun `with lane changes off nobody overtakes, but drivers still get into lane for their turn`() {
         val city = TrafficCity(cars = 150)
         city.network.laneChanging = false
