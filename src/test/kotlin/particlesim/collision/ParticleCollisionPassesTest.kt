@@ -78,4 +78,18 @@ class ParticleCollisionPassesTest {
     fun `passes must be at least one`() {
         assertFailsWith<IllegalArgumentException> { ParticleCollisionSystem(emptyList(), iterations = 0) }
     }
+
+    @Test
+    fun `afterEachPass runs after every pass, seeing that pass's corrections, so a wall is solved with the contacts`() {
+        // Two overlapping particles: each pass pushes them apart; the hook records the gap it sees.
+        val store = ParticleStore(); val groups = Groups()
+        val a = store.create(position = Vector3(0.0, 0.0, 0.0), radius = ScalarExpr.of(0.1)).also { groups.add("g", it) }
+        val b = store.create(position = Vector3(0.1, 0.0, 0.0), radius = ScalarExpr.of(0.1)).also { groups.add("g", it) }
+        val contacts = ParticleCollisionSystem(listOf(ParticleCollisionRule("g", restitution = 0.0, correctionFactor = 0.5)), iterations = 3)
+        val gaps = ArrayList<Double>()
+        contacts.resolve(store, groups, emptyList()) { gaps += (store.position(b) - store.position(a)).length() }
+        // Half the overlap out each pass: 0.1 short, then 0.05, 0.025, 0.0125.
+        assertEquals(3, gaps.size)
+        assertEquals(0.15, gaps[0], 1e-9); assertEquals(0.175, gaps[1], 1e-9); assertEquals(0.1875, gaps[2], 1e-9)
+    }
 }

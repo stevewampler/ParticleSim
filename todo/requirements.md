@@ -2095,6 +2095,15 @@ main lever for performance.
   towers. An opt-in `staticLimit` caps it at that times the contact's
   normal impulse, so a particle holds only on slopes gentler than
   `atan(staticLimit)`: an angle of repose. Unlimited by default.
+- **A wall solved with the passes** (new requirement, 2026-12-17): the
+  passes can run a caller's step after each one - e.g. a wall's contacts
+  for the particles near it - so a chain of contacts ending at the wall
+  is solved as a whole. Solved once after the passes, an arch's feet
+  slide down the wall it stands on: the hourglass (§9.6) does this at its
+  neck once the flow pauses, and with the grain over a stalled neck
+  carrying the support sweep and sleeping, a tight neck jams. The pairs'
+  search can run on a thread pool in fixed runs of particles joined in
+  order, the same pairs whatever the thread count (§11).
 
 ### 12.6 Worked example: a ball bouncing on the ground
 

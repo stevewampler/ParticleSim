@@ -7701,10 +7701,50 @@ Bigger projects:
       base and cap. Readouts: grains through, flow against Beverloo's,
       depth above the neck, asleep, times turned over.
       `HourglassSceneTest` (2), `HourglassTest` (5).
-- [ ] Gaps: a neck under four grains across doesn't jam - arches over the
-      opening don't hold, even at two grains; the flow is somewhat under
-      Beverloo's (0.8-0.9 of it); runs about 2.3 times slower than real
-      time in the viewer (4 ms a step at 600 steps a second); the heap's
+- [x] **Speed and jamming** (`hourglass-jamming`, 2026-12-17):
+      - **Speed, bit for bit** (4.1 to 2.5 ms a step; every grain through
+        the neck at the same step): the contacts' pair search runs on the
+        shared pool in 8 fixed runs of particles, joined in order (1.0 to
+        0.5 ms); the support sweep orders its pairs by a stable radix sort
+        on the heights' bits, not a boxed comparator sort (0.4 to 0.19
+        ms), and asks the caller's `supports` only of pairs it would
+        change; the wake check runs only for pairs with one sleeper. The
+        viewer now runs at about 0.87 of real time (0.43 before). The
+        passes themselves (1.1 ms) must run in order.
+      - **Why arches didn't hold**, measured at a two-grain neck: no grain
+        got through the glass, and grains squeezed into each other by under
+        3 mm. They slid down the glass instead, crossing the neck a radius
+        in from it: the glass was resolved once, after the six grain passes,
+        so an arch's push on it was never met in the same solve. Friction
+        acting on the step's motion (moving a grain by its friction Δv·dt,
+        so static friction undoes the g·dt² slide) slowed every neck and
+        jammed none; tried and dropped.
+      - **The fix.** Once nothing has come through for 20 ms, the glass
+        meets the grain at the neck (a `grain at the neck` group, within 1.5
+        widths above and 1 below) after every contact pass
+        (`ParticleCollisionSystem.resolve`'s `afterEachPass`). Always on,
+        it slowed the medium and wide necks to 0.6 of Beverloo's. Once
+        nothing has come through for 0.3 s, the grain over the neck may
+        carry the support sweep and sleep: before, an arch jittered at
+        about 1 cm/s and crept down 5 mm in 1.6 s before giving way.
+      - **Jammed**: stalled with over 5% of the grain above. A jammed
+        hourglass isn't turned over.
+      - **Measured** (8 s): the tight neck (2 grains, new) jams in 3 seeds
+        of 4, after 1-47 grains; 2.5 and 3 grains keep flowing (3: about
+        48 grains/s, Beverloo 41; one 1.6 s stop that broke); medium and
+        wide unchanged (about 133 and 235 grains/s).
+      - **Scene.** A `tight` neck; a `jammed` readout (grains held up).
+      - **Tests.** `HourglassTest` +1: the tight neck jams in at least 2
+        seeds of 3, the arch holds 3 s more, no turn-over; the narrow goes
+        on. `SupportPropagationTest` +1: a heap poured with the pair search
+        on the pool and the radix-sorted sweep matches a single-threaded
+        run exactly. `ParticleCollisionPassesTest` +1: `afterEachPass` runs
+        after each pass and sees its corrections. `HourglassSceneTest`
+        unchanged.
+- [ ] Gaps: a real neck of 3 grains jams within a few hundred grains;
+      here only 2 does. The flow is somewhat under Beverloo's (0.8-0.9 of
+      it). The viewer runs at about 0.87 of real time; fewer passes or a
+      larger step would reach it, at Beverloo's agreement. The heap's
       slope is steeper than sand's (the grains can't roll).
 
 ## Cloth tearing (`clothTearing`, §5.4/§7.2/§12.7/§14.3/§9.6, 2026-12-05)

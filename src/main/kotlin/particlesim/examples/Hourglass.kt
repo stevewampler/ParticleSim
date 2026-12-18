@@ -42,9 +42,13 @@ import kotlin.random.Random
  * the last fifth (Beverloo: 145); through the wide (5 grains) about 275 (337), easing off from
  * halfway. The heap below stands as a cone, steeper than sand's (these grains can't roll).
  *
- * What it doesn't do: a real opening less than about four grains across jams - grains wedge into
- * an arch over it and the flow stops for good. Here arches don't hold, and even a narrow neck
- * keeps flowing.
+ * **Jamming.** An opening only a few grains across jams: grains wedge into an arch over it and
+ * the flow stops for good ([jammed]; an hourglass that has jammed isn't turned over). An arch
+ * stands on the glass, so once the flow pauses ([ARCHING_AFTER]) the glass meets the grain at the
+ * neck after every contact pass, not once after them all; once it has stopped
+ * ([STALL_SLEEP]), the grain over the neck carries the support sweep and may sleep, so the arch
+ * stands still. The tight neck (2 grains) jams within a few seconds, usually; a real one of
+ * three grains would jam within a few hundred grains, but here 2.5 and 3 keep flowing.
  *
  * Grain only behaves like grain, not a liquid, with four things in the contacts:
  * - stiff grain contacts (6 passes pushing out 80% of an overlap a pass, [CONTACT_PASSES],
@@ -59,7 +63,8 @@ import kotlin.random.Random
  *
  * The vessels are [RevolvedWallCollider]s, with a floor (and an hourglass's lid) as
  * [PlaneCollider]s; a plug ([BoxCollider]) holds the neck shut until [releaseTime], while the
- * grain settles. When nothing has come through for [TURN_DELAY] the hourglass is turned over
+ * grain settles. When nothing has come through for [TURN_DELAY], and next to nothing is left
+ * above ([JAMMED_ABOVE]), the hourglass is turned over
  * ([turnOver]) and runs again - the glass is symmetric, so turning it is mirroring the grain top
  * to bottom.
  *
@@ -74,12 +79,14 @@ class Hourglass(
     val grainCount: Int = DEFAULT_GRAINS,
     val releaseTime: Double = RELEASE_TIME,
     seed: Long = 1L,
-    /** The shared thread pool by default: the result is the same with or without it (§9.3). */
-    private val integrator: Integrator = Integrator(executor = Integrator.sharedPool),
+    /** The shared thread pool by default, for the forces and the contacts' pair search: the
+     * result is the same with or without it (§9.3). */
+    private val executor: java.util.concurrent.ExecutorService? = Integrator.sharedPool,
+    private val integrator: Integrator = Integrator(executor = executor),
 ) {
     enum class Vessel { HOURGLASS, SILO }
 
-    enum class Neck(val grains: Double) { WIDE(5.0), MEDIUM(4.0), NARROW(3.0) }
+    enum class Neck(val grains: Double) { WIDE(5.0), MEDIUM(4.0), NARROW(3.0), TIGHT(2.0) }
 
     val store = ParticleStore()
     val groups = Groups()
@@ -142,15 +149,27 @@ class Hourglass(
         colliders.map { ParticleColliderRule(GRAIN_GROUP, it, restitution = RESTITUTION, correctionFactor = WALL_CORRECTION, staticFriction = 1.0, kineticFriction = FRICTION, staticLimit = STATIC_LIMIT) },
         restVelocity = REST_CLAMP_SPEED, restPenetration = REST_CLAMP_PENETRATION,
     )
+    /** The glass again for the grain at the neck ([NECK_GROUP]), after every pass of the grain
+     * contacts, once the flow pauses ([ARCHING_AFTER]): an arch over the opening stands on the
+     * glass, and its grains' push on it is only met - and friction there can only hold - if the
+     * two are solved together. Once after the passes, the arch's feet slid down the glass. */
+    private val neckGlass = CollisionSystem(
+        listOf(ParticleColliderRule(NECK_GROUP, wall, restitution = RESTITUTION, correctionFactor = WALL_CORRECTION, staticFriction = 1.0, kineticFriction = FRICTION, staticLimit = STATIC_LIMIT)),
+        restVelocity = REST_CLAMP_SPEED, restPenetration = REST_CLAMP_PENETRATION,
+    )
     private val grainCollisions = ParticleCollisionSystem(
         listOf(ParticleCollisionRule(GRAIN_GROUP, restitution = RESTITUTION, correctionFactor = CORRECTION, staticFriction = 1.0, kineticFriction = FRICTION, staticLimit = STATIC_LIMIT)),
         restVelocity = REST_CLAMP_SPEED, restPenetration = REST_CLAMP_PENETRATION,
-        iterations = CONTACT_PASSES, wakeSpeed = WAKE_SPEED,
+        iterations = CONTACT_PASSES, wakeSpeed = WAKE_SPEED, executor = executor,
     )
     /** Puts grain that has come to rest to sleep (§12.7), at speeds scaled to these grains. */
     val sleep = SleepSystem(listOf(GRAIN_GROUP), restSpeed = REST_SPEED, wakeSpeed = WAKE_SPEED) { s, id ->
-        !released || s.position(id).y < neckHeight - SLEEP_CLEARANCE
+        !released || stalled || s.position(id).y < neckHeight - SLEEP_CLEARANCE
     }
+    /** Nothing has come through the neck for [STALL_SLEEP]: the grain above isn't draining, and
+     * may carry the support sweep and sleep. Without that an arch that has formed never stands
+     * still - its grains jitter at about a centimetre a second, creep down and give way. */
+    private var stalled = false
 
     init {
         // Fill the upper bulb (the silo) from just above the plug, on a jittered lattice, as
@@ -180,6 +199,10 @@ class Hourglass(
     var released = false
         private set
 
+    /** Whether the flow has stopped with grain still above the neck: an arch holds over it. */
+    var jammed = false
+        private set
+
     /** How many times an hourglass has been turned over. */
     var turns = 0
         private set
@@ -200,11 +223,17 @@ class Hourglass(
         }
         integrator.step(store, groups, forces, emptyList(), t, DT)
         val now = t + DT
-        grainCollisions.resolve(store, groups, emptyList())
+        stalled = released && t - lastPassAt >= STALL_SLEEP
+        val arching = released && t - lastPassAt >= ARCHING_AFTER
+        if (arching) {
+            for (id in groups.membersOf(NECK_GROUP).toList()) groups.remove(NECK_GROUP, id)
+            for (id in grains()) if (atNeck(store.yAt(store.slotOf(id)))) groups.add(NECK_GROUP, id)
+        }
+        grainCollisions.resolve(store, groups, emptyList(), if (arching) ({ neckGlass.resolve(store, groups, now, DT) }) else null)
         // The walls last, so no grain the passes pushed into the glass stays in it; then the
         // support sweep, from the walls up.
         collisions.resolve(store, groups, now, DT)
-        grainCollisions.propagateSupport(store, UP) { id -> carriesSupport(store.position(id).y) }
+        grainCollisions.propagateSupport(store, UP) { id -> carriesSupport(store.yAt(store.slotOf(id))) }
         sleep.update(store, groups, forces, emptyList(), DT)
         if (!released) return
 
@@ -214,14 +243,21 @@ class Hourglass(
         while (history.size > 1 && history.first().first < now - FLOW_WINDOW) history.removeFirst()
 
         // Turned over once the flow has stopped: run out, or a few grains left on the cone.
-        if (vessel == Vessel.HOURGLASS && now - lastPassAt >= TURN_DELAY) turnOver(now)
+        // Stalled with plenty left above: jammed - an arch over the neck, holding. Stalled with
+        // next to nothing left: run out, and an hourglass is turned over.
+        jammed = now - lastPassAt >= TURN_DELAY && above() > JAMMED_ABOVE * grainCount
+        if (vessel == Vessel.HOURGLASS && now - lastPassAt >= TURN_DELAY && !jammed) turnOver(now)
     }
 
     /** Whether grain at height [y] carries the support sweep's ([ParticleCollisionSystem.propagateSupport]):
      * all of it while the plug is in, then all but the grain just over the opening, which must
      * be free to flow. */
     private fun carriesSupport(y: Double) =
-        !released || y < neckHeight - SLEEP_CLEARANCE || y > neckHeight + FLOW_ZONE * neckDiameter
+        !released || stalled || y < neckHeight - SLEEP_CLEARANCE || y > neckHeight + FLOW_ZONE * neckDiameter
+
+    /** Whether grain at height [y] is at the neck, where arches form: within [FLOW_ZONE] neck
+     * widths above it, or one below. */
+    private fun atNeck(y: Double) = y > neckHeight - neckDiameter && y < neckHeight + FLOW_ZONE * neckDiameter
 
     /** Turns the hourglass over: every grain mirrored top to bottom about the neck. */
     fun turnOver(t: Double) {
@@ -266,6 +302,8 @@ class Hourglass(
         /** A grain 2 cm across falling 3 m/s moves under half its radius a step. */
         const val DT = 1.0 / 600.0
         const val GRAIN_GROUP = "grain"
+        /** The grain at the neck this step, met by the glass after every contact pass. */
+        const val NECK_GROUP = "grain at the neck"
         val UP = Vector3(0.0, 1.0, 0.0)
         /** Glass beads, m. */
         const val GRAIN_RADIUS = 0.01
@@ -300,6 +338,16 @@ class Hourglass(
         const val SILO_OUTLET_HEIGHT = 0.3
         /** How long an hourglass stands with nothing flowing before it's turned over, s. */
         const val TURN_DELAY = 1.5
+        /** Stalled with more than this share of the grain still above the neck, it has jammed. */
+        const val JAMMED_ABOVE = 0.05
+        /** s with nothing through the neck before the glass meets the grain at the neck after every
+         * contact pass ([NECK_GROUP]) - an arch may be forming. Not while grain flows freely: there
+         * it slows the flow to about 0.6 of Beverloo's. */
+        const val ARCHING_AFTER = 0.02
+        /** s with nothing through the neck before the grain above it may carry the support sweep
+         * and sleep, like the heap below: it isn't draining. Longer than any pause in a flowing
+         * neck of 3 grains or more (at most 0.16 s). */
+        const val STALL_SLEEP = 0.3
         const val FLOW_WINDOW = 1.0
         /** §12.7's rest and wake speeds for these grains, m/s. */
         const val REST_SPEED = 0.03

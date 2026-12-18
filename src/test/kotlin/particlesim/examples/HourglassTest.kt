@@ -1,13 +1,13 @@
 package particlesim.examples
 
-import particlesim.physics.Integrator
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** [Hourglass]: the grain settles and sleeps on the plug, then drains at a steady rate that
  * grows with the neck as Beverloo's law says, the heap below sleeps, an emptied hourglass is
- * turned over, a silo empties onto the floor, and the thread pool changes nothing. */
+ * turned over, a tight neck jams and stays jammed, a silo empties onto the floor, and the thread
+ * pool changes nothing. */
 class HourglassTest {
     private fun run(h: Hourglass, until: Double, from: Double = 0.0): Double {
         var t = from
@@ -68,9 +68,35 @@ class HourglassTest {
     }
 
     @Test
+    fun `a neck two grains across jams - an arch holds - and isn't turned over, while a wider one goes on`() {
+        // Whether and when it jams is chance: most seeds do within a few seconds.
+        var jams = 0
+        for (seed in 1L..3L) {
+            val h = Hourglass(neckGrains = Hourglass.Neck.TIGHT.grains, seed = seed)
+            var t = 0.0
+            while (t < h.releaseTime + 8.0 && !h.jammed) { h.step(t); t += Hourglass.DT }
+            if (!h.jammed) continue
+            jams++
+            assertTrue(h.above() > 0.9 * h.grainCount, "${h.above()} held up")
+            val held = h.through()
+            run(h, t + 3.0, from = t)
+            assertEquals(held, h.through(), "the arch holds")
+            assertTrue(h.jammed)
+            assertEquals(0, h.turns, "a jammed hourglass isn't turned over")
+        }
+        assertTrue(jams >= 2, "$jams of 3 jammed")
+
+        // The narrow neck (3 grains) may stop a moment - an arch that gives way - but goes on.
+        val narrow = Hourglass(neckGrains = Hourglass.Neck.NARROW.grains)
+        run(narrow, narrow.releaseTime + 6.0)
+        assertTrue(narrow.through() > 150, "${narrow.through()} through the narrow neck")
+        assertTrue(!narrow.jammed)
+    }
+
+    @Test
     fun `the thread pool changes nothing`() {
         val pooled = Hourglass(grainCount = 600)
-        val single = Hourglass(grainCount = 600, integrator = Integrator())
+        val single = Hourglass(grainCount = 600, executor = null)
         run(pooled, 3.0)
         run(single, 3.0)
         for ((a, b) in pooled.grains().zip(single.grains())) {
