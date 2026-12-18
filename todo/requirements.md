@@ -394,8 +394,15 @@ targeted for visualization.
   from the smaller bubble to the larger (Laplace pressure `4γ/R`), so the
   foam coarsens; films rupture at random and two bubbles merge, with
   volume and momentum conserved; bubbles on top pop after a random drain
-  time (§14.2 destruction); a bubble that shrinks too small is gone. The
-  straw that blows them is an emitter in all but name (§14.1).
+  time (§14.2 destruction); a bubble that shrinks too small is gone. Liquid
+  drains out of the foam: each bubble's liquid fraction relaxes toward what
+  its height above the liquid holds, where the Plateau borders' capillary
+  suction balances the liquid's weight (`φ = 0.33 (γ / ρghR)²`), and drier
+  films break and pop sooner. A popping bubble's cap shatters into film
+  drops (§14.1 creation) flung up at a fraction of the film's retraction
+  speed (Culick's `√(2γ/ρh)`), which fall back under Stokes drag and are
+  gone where they land. The straw that blows them is an emitter in all but
+  name (§14.1).
 
 ### 5.2 Field forces (applied to a group of particles)
 - **Uniform gravity**: constant acceleration vector (e.g. `[0, -9.8, 0]`),

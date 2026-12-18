@@ -8052,10 +8052,37 @@ Bigger projects:
       `soap` (strong/weak, restarts) and `straw` (blowing/stopped, live).
       Readouts: bubbles, foam height, merged, popped, shrunk away.
       `FoamSceneTest` (2).
-- [ ] Gaps: the water isn't drawn (a translucent mesh in front of the
-      rising bubbles hid them); bubbles are spheres, not the polyhedra of
-      a dry foam; no drainage profile (the liquid fraction is fixed); popping
-      throws no droplets.
+- [x] **Drainage, droplets, films and water** (`foam-drainage`, 2026-12-17):
+      - **Drainage.** Each bubble carries its liquid fraction, 0.36 (random
+        close packing) as it comes out of the water, relaxing (3 s; weak
+        soap 4× faster) toward `Foam.drained(h, R) = 0.33 (γ / ρghR)²`, where
+        the Plateau borders' suction holds the liquid's weight. It replaces
+        the fixed 5% in a bubble's weight. Films break faster the drier they
+        are, as `0.05 / φ`: in the foam from 0.3× to 6×, popping on top from
+        0.3× to 1.5× (with popping up to 3× the surviving bubbles ended
+        smaller than blown). The top of a 3 cm head is down to 0.1-1%.
+      - **Droplets.** A popping bubble's cap (half its area, 1 µm thick)
+        retracts at Culick's speed (7.7 m/s) and shatters into 2 drops a mm
+        of radius (Lhuissier & Villermaux 2012), flung upward at 10-40% of
+        it; they fall under gravity and Stokes drag and are gone where they
+        land: on the foam, the water, the glass, or the table. About 1300 in
+        50 s with strong soap.
+      - **Measured** at 50 s, strong soap: 186 bubbles, a 28 mm head, 134
+        merged, 180 popped, the biggest 7.3 mm (blown at most 4.5); the
+        mean falls (2.96 mm), as bubbles open to the air lose gas. Weak
+        soap: 6 left.
+      - **Scene.** The films between bubbles touching in the foam drawn as
+        flat discs at their contact circles, in ten radius sizes, which give
+        the foam its polyhedral walls; the water's surface drawn (its body
+        isn't: a translucent side in front hid the rising bubbles again);
+        droplets as small balls. Readouts: droplets, liquid on top.
+      - **Tests.** `FoamTest` +2: the drained profile and a head of foam dry
+        on top and wet below; a popping bubble's droplets carry its cap's
+        liquid, fly up and all land within 2 s. The coarsening check is now
+        the biggest bubble. `FoamSceneTest`: water, films at their size.
+- [ ] Gaps: bubbles are still spheres with films drawn between them, not
+      true polyhedral cells (a Laguerre tessellation); no jet drops from
+      the cavity's collapse; rates are much faster than a real foam's.
 
 ## Magnetic mirror (`plasma`, §5.2/§9.6, 2026-12-05)
 - [x] **`LorentzForce`** and **`CurrentLoop`** (`physics/Lorentz.kt`, §5.2):
