@@ -848,7 +848,12 @@ this (its skin friction and flutter drag together) is what loads it from
 the hoist as the wind's square. **A height profile**: the wind velocity
 scaled by a function of height at each triangle — e.g. the logarithmic
 slowing toward the ground over terrain of a given roughness length, so
-cloth lying on the grass isn't blown as hard as a flag on a pole.
+cloth lying on the grass isn't blown as hard as a flag on a pole. **Gusts**:
+a fluctuating velocity that varies from place to place, added at each
+triangle's centroid - e.g. eddies carried downwind with the wind (Taylor's
+frozen turbulence), which drive the travelling waves that make a flag snap
+at its fly. A steady, uniform wind leaves a flag in a gale streaming nearly
+flat.
 
 This pressure model is quasi-steady: it can't produce a moment that grows
 with how fast a section twists, so it can't reproduce aeroelastic
@@ -1972,8 +1977,11 @@ main lever for performance.
   (`particlesim.collision.SurfaceSelfCollisionRule`/
   `SurfaceSelfCollisionSystem`, wired into `FlagScene`; see
   `todo/TODO.md`'s own entry for the exclusion-topology/tuning detail).
-  A documented approximation, not a from-first-principles cloth solver —
-  brute-force narrow phase, no continuous collision detection, and a
+  The torn flag (§14.3) uses it too, rebuilt on each repaired surface, so
+  torn pieces land on each other rather than through. A documented
+  approximation, not a from-first-principles cloth solver — a broad phase
+  in the shared grid (§12.3; triangles by centroid) then vertex against
+  triangle, no continuous collision detection, and a
   single resolve() pass can correct the same tight fold from two
   different vertices' queries in one step (each nudge pushes the two
   layers apart, so this doesn't diverge, but it isn't a simultaneous
@@ -2353,7 +2361,11 @@ A particle can be destroyed by:
   then **repaired**: every triangle with a destroyed corner, or with an edge
   whose spring has torn, is taken out, so what remains names live particles
   only and can still be drawn, collided with and blown on (§7.2). The same
-  repair is what opens a tear in a cloth whose springs break (§5.4).
+  repair is what opens a tear in a cloth whose springs break (§5.4). A cloth
+  can also wear through: yarns at a free edge (the boundary of the cloth as
+  it is now) wear with every fold as it flaps, faster in stronger wind, so a
+  flag frays from its fly in; scraps left in no whole triangle catch the
+  wind as a drag on each particle, so they blow away rather than drop.
   Constraints that pin particles by id aren't covered: a scene shouldn't
   destroy a pinned particle.
 
