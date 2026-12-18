@@ -8172,10 +8172,40 @@ Bigger projects:
       - `plasma` scene: `space charge` and `collisions` options, each
         restarting. The scene opens with collisions on, so the bottle is
         seen leaking; the model's defaults stay off.
+- [x] **A tree for the repulsion** (`plasma-tree`, 2026-12-17):
+      - **`BarnesHutGravity`** (`physics/BarnesHut.kt`, §9.3): gravity, or
+        with a negative constant Coulomb repulsion, summed by Barnes and
+        Hut's octree. Cells are built by sorting each range of particles
+        into octants (a stable counting sort), leaves at 4 particles or 32
+        deep; each knows its mass and centre of mass. A cell smaller than θ
+        times its distance (0.5; live-editable), and not holding the
+        particle, acts as one particle at its centre of mass. Each fixed
+        chunk builds the same tree and sums the force on its own share, so
+        any thread count gives the same answer; momentum is kept only to
+        the tree's accuracy.
+      - **`MagneticMirror`** uses it for space charge. Its macroparticle
+        weight is now `1.7 × 10⁸ × 300 / protons` and its softening goes
+        with the spacing, so a cloud split finer has the same charge.
+      - **Measured**: at 300 protons 0.22 ms a step (about the pair sum's);
+        at 3000, 2.7 ms against 24 ms for the pair sum; at 10⁴, 14 ms. Over
+        30 µs of the deep bottle with space charge, 300 protons lose 23%
+        and turn at −2.7 × 10⁵ rad/s (about 70 and −3 × 10⁵ before, with
+        the pair sum); 3000 lose 18% and turn at −3.0 × 10⁵.
+      - **Scene.** A `protons` option, 300, 1000 or 3000, restarting. With
+        space charge on, 1000 keeps up at 1 µs/s; 3000 falls behind.
+      - **Tests.** `BarnesHutTest` (5): θ 0 is the pair sum to 1e-10; at
+        θ 0.5 on a 4000-particle Plummer cloud of mixed masses, the rms
+        error is under 0.5% and 99% are within 2%, and with 8 times the
+        particles each force sums under 2.5 times as many cells; a ball of
+        like charges is pushed out as Gauss's law says (to 3%); 50
+        particles on one spot don't recurse forever and pull a far one
+        with 50 times the force; the same on 1 or 4 chunks, and θ
+        live-editable. `MagneticMirrorTest` +1: split into 3000, the cloud
+        spreads in its first 20 ns as it does at 300 (within 15%).
+        `MagneticMirrorSceneTest` amended.
 - [ ] Gaps:
-      - The repulsion is the O(n²) pair sum: fine for 300 protons, not
-        for 10⁴. The shared grid can't serve it, because Coulomb's force,
-        like gravity, is long-range (§9.3, §12.4); that would need a tree.
+      - The tree is monopole only (no quadrupole terms), and rebuilt by
+        every chunk every step.
       - No electrons, so no neutral plasma, Debye shielding or two-stream
         instabilities.
       - Only static applied fields; the cloud's own field is
@@ -8183,7 +8213,8 @@ Bigger projects:
       - Collisions are sped up, so collision and drift times are not to
         scale.
       - With space charge on, the viewer keeps up at 3 µs/s but falls
-        behind at 10 µs/s (seen: 4 s behind after 8 s).
+        behind at 10 µs/s (seen: 4 s behind after 8 s): at 300 protons the
+        tree is no faster than the pair sum.
 
 ## Bacteria (`bacteria`, §5.6/§14/§9.6, 2026-12-05)
 - [x] **`Bacteria`** (`examples/Bacteria.kt`): a 200 µm square culture

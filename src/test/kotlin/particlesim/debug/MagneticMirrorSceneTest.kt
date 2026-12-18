@@ -20,9 +20,9 @@ class MagneticMirrorSceneTest {
     }
 
     @Test
-    fun `mirror, electric field, space charge and collisions start it again, speed changes how far a step goes`() {
+    fun `mirror, electric field, space charge, collisions and protons start it again, speed changes how far a step goes`() {
         val scene = MagneticMirrorScene()
-        assertEquals(listOf("deep", "off", "off", "on", "3 µs/s"), scene.frame(0.0).options.map { it.selected })
+        assertEquals(listOf("deep", "off", "off", "on", "300", "3 µs/s"), scene.frame(0.0).options.map { it.selected })
         val before = scene.stepsPerFrame()
         scene.handleControl(SceneControlMessage.SetSceneOption("speed", "10 µs/s"), 0.0)
         assertTrue(scene.stepsPerFrame() > 3 * before)
@@ -34,7 +34,10 @@ class MagneticMirrorSceneTest {
         val charged = scene.store
         scene.handleControl(SceneControlMessage.SetSceneOption("collisions", "off"), 0.0)
         assertNotSame(charged, scene.store)
-        assertEquals(listOf("shallow", "on", "on", "off", "10 µs/s"), scene.frame(0.0).options.map { it.selected })
+        assertEquals(listOf("shallow", "on", "on", "off", "300", "10 µs/s"), scene.frame(0.0).options.map { it.selected })
         assertTrue(scene.frame(0.0).registry!!.forces.containsKey("space charge"))
+        scene.handleControl(SceneControlMessage.SetSceneOption("protons", "1000"), 0.0)
+        assertEquals(1000, scene.frame(0.0).visibleIds!!.size)
+        assertEquals("1000", scene.frame(0.0).options.single { it.name == "protons" }.selected)
     }
 }

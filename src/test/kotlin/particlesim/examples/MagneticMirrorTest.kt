@@ -70,6 +70,24 @@ class MagneticMirrorTest {
     }
 
     @Test
+    fun `split ten times finer, the cloud's space charge pushes it out the same`() {
+        // The cloud's charge is the same however many macroparticles carry it: in its first
+        // nanoseconds, its outward spread - the space charge's push, the field adding nothing
+        // outward on average - is the same for 300 and for 3000.
+        fun spread(protons: Int): Double {
+            val plain = MagneticMirror(protons = protons)
+            val charged = MagneticMirror(protons = protons, spaceCharge = true)
+            var t = 0.0
+            repeat(20) { plain.step(t); charged.step(t); t += MagneticMirror.DT }
+            fun outward(m: MagneticMirror) = m.ids.filter { m.store.contains(it) }.map { m.store.position(it).length() }.average()
+            return outward(charged) - outward(plain)
+        }
+        val coarse = spread(300); val fine = spread(3000)
+        assertTrue(coarse > 0, "pushed out: $coarse")
+        assertEquals(1.0, fine / coarse, 0.15, "$fine m against $coarse m")
+    }
+
+    @Test
     fun `the thread pool changes nothing, space charge and collisions included`() {
         val pooledBoth = MagneticMirror(protons = 100, spaceCharge = true, collisions = true)
         val singleBoth = MagneticMirror(protons = 100, spaceCharge = true, collisions = true, integrator = Integrator())

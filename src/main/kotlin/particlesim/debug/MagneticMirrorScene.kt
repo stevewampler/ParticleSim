@@ -28,7 +28,9 @@ import kotlin.math.sin
  * about 9% escape; shallow: 0.6 m apart, ratio about 1.5, about 41%), and `electric field` (a
  * field across the bottle: the trapped cloud drifts sideways at E/B), `space charge` (the protons
  * repel each other: the cloud spreads, turns faster round the axis and pushes more out of the ends)
- * and `collisions` (Coulomb scattering, sped up: the bottle keeps leaking; on to begin with).
+ * and `collisions` (Coulomb scattering, sped up: the bottle keeps leaking; on to begin with), and
+ * `protons` (300, 1000 or 3000: the same cloud split finer; with space charge on, the viewer
+ * keeps up with 1000 at 1 µs/s, and falls behind with 3000).
  * `speed` (live): how many microseconds pass each second. Readouts: time, protons trapped, escaped, and the loss cone's
  * prediction.
  */
@@ -38,8 +40,10 @@ class MagneticMirrorScene : DemoScene {
         val electric: Boolean = false,
         val spaceCharge: Boolean = false,
         val collisions: Boolean = false,
+        val protonsName: String = DEFAULT_PROTONS,
     ) {
         val mirror = MagneticMirror(
+            protons = PROTONS.getValue(protonsName),
             spacing = MIRRORS.getValue(mirrorName), electricField = electric,
             spaceCharge = spaceCharge, collisions = collisions,
         )
@@ -94,6 +98,7 @@ class MagneticMirrorScene : DemoScene {
             ELECTRIC_OPTION -> if (message.choice in SceneOption.ON_OFF) built = built.copy(electric = message.choice == "on")
             SPACE_CHARGE_OPTION -> if (message.choice in SceneOption.ON_OFF) built = built.copy(spaceCharge = message.choice == "on")
             COLLISIONS_OPTION -> if (message.choice in SceneOption.ON_OFF) built = built.copy(collisions = message.choice == "on")
+            PROTONS_OPTION -> if (message.choice in PROTONS) built = built.copy(protonsName = message.choice)
             SPEED_OPTION -> if (message.choice in SPEEDS) speed = message.choice
         }
     }
@@ -101,7 +106,8 @@ class MagneticMirrorScene : DemoScene {
     private fun Built.copy(
         mirrorName: String = this.mirrorName, electric: Boolean = this.electric,
         spaceCharge: Boolean = this.spaceCharge, collisions: Boolean = this.collisions,
-    ) = Built(mirrorName, electric, spaceCharge, collisions)
+        protonsName: String = this.protonsName,
+    ) = Built(mirrorName, electric, spaceCharge, collisions, protonsName)
 
     /** Each viewer step runs as many of the bottle's 1 ns steps as [speed] asks. */
     override fun step(t: Double) {
@@ -133,6 +139,7 @@ class MagneticMirrorScene : DemoScene {
                 SceneOption.toggle(ELECTRIC_OPTION, b.electric),
                 SceneOption.toggle(SPACE_CHARGE_OPTION, b.spaceCharge),
                 SceneOption.toggle(COLLISIONS_OPTION, b.collisions),
+                SceneOption(PROTONS_OPTION, PROTONS.keys.toList(), b.protonsName),
                 SceneOption(SPEED_OPTION, SPEEDS.keys.toList(), speed),
             ),
             readouts = listOf(
@@ -153,6 +160,10 @@ class MagneticMirrorScene : DemoScene {
         const val SPACE_CHARGE_OPTION = "space charge"
         const val COLLISIONS_OPTION = "collisions"
         const val SPEED_OPTION = "speed"
+        const val PROTONS_OPTION = "protons"
+        /** How many protons the cloud is split into - the same charge however many. */
+        val PROTONS = linkedMapOf("300" to MagneticMirror.DEFAULT_PROTONS, "1000" to 1000, "3000" to 3000)
+        const val DEFAULT_PROTONS = "300"
         /** Microseconds of the bottle a second. */
         val SPEEDS = linkedMapOf("1 µs/s" to 1.0, "3 µs/s" to 3.0, "10 µs/s" to 10.0)
         const val DEFAULT_SPEED = "3 µs/s"

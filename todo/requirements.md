@@ -476,7 +476,7 @@ targeted for visualization.
 - **Space charge and Coulomb collisions**: a charged group's repulsion on
   itself is Coulomb's law, which for like charges with the same charge to
   mass is Newtonian gravity with the sign turned. It reuses N-body gravity
-  (§5.2) with a negative constant, so it needs no new force. Each simulated
+  (§5.2) with a negative constant. Each simulated
   charge can stand for many real ones (a macroparticle: same charge to
   mass, weight `W`, so `G = −k W q² / m²`). Its effect on the velocity
   distribution - the many small-angle scatterings that are a plasma's
@@ -489,11 +489,11 @@ targeted for visualization.
   fixed order, so results don't depend on the thread count (§11). In the
   `plasma` scene (§9.6), collisions keep the bottle leaking after its loss
   cone has emptied. Space charge spreads the cloud, drives more out of the
-  ends, and turns it faster round the axis. The repulsion is the plain
-  O(n²) pair sum, split across the fixed chunks, not the shared grid:
-  like gravity, Coulomb's force is long-range, so a hard-cutoff grid isn't
-  valid for it (§9.3, §12.4). At a scene's few hundred charges the pair sum
-  is cheap; many thousands would need a tree.
+  ends, and turns it faster round the axis. The repulsion isn't the shared
+  grid: like gravity, Coulomb's force is long-range, so a hard-cutoff grid
+  isn't valid for it (§9.3, §12.4). It's summed by a Barnes-Hut tree
+  (§9.3), so the same cloud can be split into thousands of macroparticles
+  (the weight scaled to keep its charge, the softening its spacing).
 
 ### 5.3 Custom forces `[stretch]`
 Expression-defined force fields for cases not covered above, plus the
@@ -1076,10 +1076,16 @@ recorded run — same viewer, decoupled from live vs. recorded source.
   every pair with no cutoff at all, so handing it only grid-neighbor pairs
   would silently drop every long-range term — a correctness bug, not "a
   suboptimal cell size," which is what this section originally assumed.
-  Accelerating gravity at scale therefore still needs its own structure —
+  Accelerating gravity at scale therefore needs its own structure —
   Barnes-Hut (aggregating distant mass rather than dropping it) rather
-  than a second, differently-tuned grid — and remains `[stretch]`, not
-  attempted yet.
+  than a second, differently-tuned grid. Done (`BarnesHutGravity`): an
+  octree whose cells each know their mass and centre of mass; a cell seen
+  under an opening angle θ (0.5 by default: a few parts in a thousand)
+  acts as one particle at its centre, so a force costs `n log n`, not `n²`.
+  Each fixed chunk builds the same tree from the group's members in order
+  and sums the force on its own share, so the result doesn't depend on the
+  thread count (§11). The pair sum stays for small groups and exact
+  momentum.
 - **Multi-threaded force accumulation, without sacrificing determinism**
   (§11): naive parallel reduction — multiple threads racing to add into a
   shared per-particle force accumulator — is not reproducible, since

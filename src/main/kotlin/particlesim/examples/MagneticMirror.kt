@@ -11,7 +11,7 @@ import particlesim.physics.CurrentLoop
 import particlesim.physics.Force
 import particlesim.physics.Integrator
 import particlesim.physics.LorentzForce
-import particlesim.physics.NBodyGravity
+import particlesim.physics.BarnesHutGravity
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -41,18 +41,19 @@ import kotlin.math.sqrt
  * gone. Times are microseconds: a scene runs it in slow motion.
  *
  * Off by default, two things that make it a plasma rather than independent protons; each
- * simulated proton then stands for [MACRO_WEIGHT] real ones (a macroparticle, the same charge to
+ * simulated proton then stands for [weight] real ones ([MACRO_WEIGHT] at the default count; a macroparticle, the same charge to
  * mass), so the cloud is about 10¹³ protons a cubic metre:
  * - [spaceCharge]: the protons repel each other - Coulomb's law, which for like charges of the
- *   same charge to mass is gravity's law with the sign turned, so it's [NBodyGravity] with a
- *   negative constant (softened at [SOFTENING]). The cloud's own field across the magnetic field
+ *   same charge to mass is gravity's law with the sign turned, so it's gravity with a negative
+ *   constant (softened at [SOFTENING]), summed by a Barnes-Hut tree ([BarnesHutGravity]), so a
+ *   cloud of thousands costs `n log n`, not `n²`. The cloud's own field across the magnetic field
  *   drives an E × B drift round the axis - the whole cloud turns, as a non-neutral plasma in a
  *   Penning trap does - and along it pushes protons out of the ends.
  * - [collisions]: [CoulombCollisions] scatter the protons' velocities, so trapped ones are
  *   knocked into the loss cone and the bottle leaks steadily instead of emptying its loss cone once
  *   and then holding. Real collisions at this density would take an hour to matter; they're sped
  *   up [COLLISION_BOOST] times.
- * The repulsion is computed over every pair, split across the thread pool's fixed chunks;
+ * The repulsion's tree is built by each of the thread pool's fixed chunks alike, each summing its own share of the protons;
  * collisions draw from their own seeded stream in a fixed order - so the result is still the same
  * for any thread count.
  */
@@ -75,11 +76,15 @@ class MagneticMirror(
     private fun eField(p: Vector3): Vector3 = if (electricField) Vector3(E_FIELD, 0.0, 0.0) else Vector3.ZERO
 
     val lorentz = LorentzForce(PROTON_GROUP, ELEMENTARY_CHARGE, DT, ::field, ::eField, name = "Lorentz force")
+    /** Real protons each simulated one stands for: the cloud's charge is the same however many it's split into. */
+    val weight = MACRO_WEIGHT * DEFAULT_PROTONS / protons
+    /** The repulsion's softening, in step with the spacing between protons. */
+    val softening = SOFTENING * Math.cbrt(DEFAULT_PROTONS.toDouble() / protons)
     /** Coulomb repulsion between macroparticles: `k (W e)² / r²` on mass `W m`, i.e. gravity's
-     * `G m² / r²` (on the store's mass `m`) with `G = -k W e² / m²`. */
-    val repulsion = NBodyGravity(PROTON_GROUP, g = -CoulombCollisions.COULOMB * MACRO_WEIGHT * ELEMENTARY_CHARGE * ELEMENTARY_CHARGE / (PROTON_MASS * PROTON_MASS), softening = SOFTENING, name = "space charge")
+     * `G m² / r²` (on the store's mass `m`) with `G = -k W e² / m²` - summed by a tree. */
+    val repulsion = BarnesHutGravity(PROTON_GROUP, g = -CoulombCollisions.COULOMB * weight * ELEMENTARY_CHARGE * ELEMENTARY_CHARGE / (PROTON_MASS * PROTON_MASS), softening = softening, theta = THETA, name = "space charge")
     val forces: List<Force> = if (spaceCharge) listOf(lorentz, repulsion) else listOf(lorentz)
-    val collider = CoulombCollisions(PROTON_GROUP, ELEMENTARY_CHARGE, MACRO_WEIGHT, COLLISION_BOOST, COLLISION_CELL, seed * 7 + 3)
+    val collider = CoulombCollisions(PROTON_GROUP, ELEMENTARY_CHARGE, weight, COLLISION_BOOST, COLLISION_CELL, seed * 7 + 3)
     private var stepCount = 0L
     private val destruction = DestructionSystem(destroyConditions = listOf(DestroyCondition(PROTON_GROUP) { s, id, _ -> abs(s.position(id).z) > ESCAPE_Z }))
 
@@ -183,10 +188,12 @@ class MagneticMirror(
         /** V/m across the bottle, with the electric field on. */
         const val E_FIELD = 500.0
         const val PROTON_GROUP = "protons"
-        /** Real protons each simulated one stands for, with space charge or collisions on. */
+        /** Real protons each of [DEFAULT_PROTONS] simulated ones stands for, with space charge or collisions on. */
         const val MACRO_WEIGHT = 1.7e8
-        /** m: the repulsion's softening, about a third of the cloud's spacing between protons. */
+        /** m: the repulsion's softening at [DEFAULT_PROTONS], about a third of the cloud's spacing between protons. */
         const val SOFTENING = 2e-3
+        /** The tree's opening angle for the repulsion: a few parts in a thousand. */
+        const val THETA = 0.5
         /** How many times faster than real the collisions run. */
         const val COLLISION_BOOST = 3e8
         const val COLLISION_CELL = 0.03
