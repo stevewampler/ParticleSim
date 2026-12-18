@@ -53,6 +53,36 @@ class SupportPropagationTest {
     }
 
     @Test
+    fun `searching for pairs on a thread pool, and the sweep's sort, give exactly the single-threaded run`() {
+        // A heap of 600 poured onto the floor: many pairs, many tied heights in the sweep.
+        fun pour(pool: java.util.concurrent.ExecutorService?): ParticleStore {
+            val store = ParticleStore(); val groups = Groups()
+            val random = java.util.Random(4)
+            repeat(600) {
+                val p = Vector3(random.nextDouble() * 0.6, 0.05 + 0.055 * (it / 40) + random.nextDouble() * 0.01, (it % 40) * 0.051)
+                store.create(position = p, radius = ScalarExpr.of(0.025 * (0.9 + 0.2 * random.nextDouble()))).also { groups.add("g", it) }
+            }
+            val floor = CollisionSystem(listOf(ParticleColliderRule("g", PlaneCollider(VectorExpr.of(Vector3.ZERO), Vector3(0.0, 1.0, 0.0)), restitution = 0.0, staticFriction = 1.0, kineticFriction = 0.5)))
+            val contacts = ParticleCollisionSystem(listOf(ParticleCollisionRule("g", restitution = 0.0, staticFriction = 1.0, kineticFriction = 0.5)), iterations = 4, executor = pool)
+            val gravity = listOf(UniformGravity("g", Vector3(0.0, -9.81, 0.0)))
+            var t = 0.0; val dt = 1.0 / 240
+            repeat(240) {
+                Integrator().step(store, groups, gravity, emptyList(), t, dt)
+                t += dt
+                contacts.resolve(store, groups, emptyList())
+                floor.resolve(store, groups, t, dt)
+                contacts.propagateSupport(store, Vector3(0.0, 1.0, 0.0)) { id -> store.position(id).x < 0.3 }
+            }
+            return store
+        }
+        val single = pour(null); val pooled = pour(Integrator.sharedPool)
+        for (id in single.liveIds()) {
+            assertEquals(single.position(id), pooled.position(id))
+            assertEquals(single.velocity(id), pooled.velocity(id))
+        }
+    }
+
+    @Test
     fun `friction over several passes stays within Coulomb's limit on the whole normal impulse`() {
         // A ball sliding sideways at 1 m/s, pressing at 0.2 m/s into a pinned ball below it.
         for (passes in listOf(1, 4)) {

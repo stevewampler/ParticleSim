@@ -1,6 +1,5 @@
 package particlesim.examples
 
-import particlesim.physics.Integrator
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -70,7 +69,7 @@ class HourglassTest {
     @Test
     fun `the thread pool changes nothing`() {
         val pooled = Hourglass(grainCount = 600)
-        val single = Hourglass(grainCount = 600, integrator = Integrator())
+        val single = Hourglass(grainCount = 600, executor = null)
         run(pooled, 3.0)
         run(single, 3.0)
         for ((a, b) in pooled.grains().zip(single.grains())) {

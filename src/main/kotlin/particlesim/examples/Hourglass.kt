@@ -74,8 +74,10 @@ class Hourglass(
     val grainCount: Int = DEFAULT_GRAINS,
     val releaseTime: Double = RELEASE_TIME,
     seed: Long = 1L,
-    /** The shared thread pool by default: the result is the same with or without it (§9.3). */
-    private val integrator: Integrator = Integrator(executor = Integrator.sharedPool),
+    /** The shared thread pool by default, for the forces and the contacts' pair search: the
+     * result is the same with or without it (§9.3). */
+    private val executor: java.util.concurrent.ExecutorService? = Integrator.sharedPool,
+    private val integrator: Integrator = Integrator(executor = executor),
 ) {
     enum class Vessel { HOURGLASS, SILO }
 
@@ -145,7 +147,7 @@ class Hourglass(
     private val grainCollisions = ParticleCollisionSystem(
         listOf(ParticleCollisionRule(GRAIN_GROUP, restitution = RESTITUTION, correctionFactor = CORRECTION, staticFriction = 1.0, kineticFriction = FRICTION, staticLimit = STATIC_LIMIT)),
         restVelocity = REST_CLAMP_SPEED, restPenetration = REST_CLAMP_PENETRATION,
-        iterations = CONTACT_PASSES, wakeSpeed = WAKE_SPEED,
+        iterations = CONTACT_PASSES, wakeSpeed = WAKE_SPEED, executor = executor,
     )
     /** Puts grain that has come to rest to sleep (§12.7), at speeds scaled to these grains. */
     val sleep = SleepSystem(listOf(GRAIN_GROUP), restSpeed = REST_SPEED, wakeSpeed = WAKE_SPEED) { s, id ->
@@ -204,7 +206,7 @@ class Hourglass(
         // The walls last, so no grain the passes pushed into the glass stays in it; then the
         // support sweep, from the walls up.
         collisions.resolve(store, groups, now, DT)
-        grainCollisions.propagateSupport(store, UP) { id -> carriesSupport(store.position(id).y) }
+        grainCollisions.propagateSupport(store, UP) { id -> carriesSupport(store.yAt(store.slotOf(id))) }
         sleep.update(store, groups, forces, emptyList(), DT)
         if (!released) return
 

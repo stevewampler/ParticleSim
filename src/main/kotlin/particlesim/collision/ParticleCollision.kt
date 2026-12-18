@@ -77,6 +77,9 @@ class ParticleCollisionSystem(
      * it (or comes within [SleepSystem.WAKE_GAP] of touching); otherwise it holds still as if
      * pinned, so a particle resting on a sleeping heap rests on it as on solid ground. */
     private val wakeSpeed: Double = SleepSystem.WAKE_SPEED,
+    /** Searches for candidate pairs side by side on this pool, if given - the same pairs, in the
+     * same order (§9.3, §11). The passes themselves run in order, one contact after another. */
+    private val executor: java.util.concurrent.ExecutorService? = null,
 ) {
     init {
         require(iterations >= 1) { "iterations must be at least 1, was $iterations" }
@@ -132,7 +135,7 @@ class ParticleCollisionSystem(
                 val hb = store.xAt(pairs.sb[k]) * up.x + store.yAt(pairs.sb[k]) * up.y + store.zAt(pairs.sb[k]) * up.z
                 min(ha, hb)
             }
-            val order = (0 until pairs.size).sortedWith(compareBy<Int> { height[it] }.thenBy { it })
+            val order = ascending(height)
             for (k in order) {
                 var upper = pairs.sa[k]; var lower = pairs.sb[k]
                 var upperId = pairs.a[k]
@@ -141,7 +144,6 @@ class ParticleCollisionSystem(
                 val hLower = store.xAt(lower) * up.x + store.yAt(lower) * up.y + store.zAt(lower) * up.z
                 if (hUpper < hLower) { val s = upper; upper = lower; lower = s; upperId = pairs.b[k]; lowerId = pairs.a[k] }
                 if (store.isAsleepAt(upper) || upperId in lastPinned) continue
-                if (!supports(lowerId)) continue
                 val rU = store.radiusAt(upper); val rL = store.radiusAt(lower)
                 if (rU.isNaN() || rL.isNaN()) continue
                 val dx = store.xAt(upper) - store.xAt(lower)
@@ -152,10 +154,35 @@ class ParticleCollisionSystem(
                 val nx = dx / dist; val ny = dy / dist; val nz = dz / dist
                 val rel = (store.vxAt(upper) - store.vxAt(lower)) * nx + (store.vyAt(upper) - store.vyAt(lower)) * ny +
                     (store.vzAt(upper) - store.vzAt(lower)) * nz
-                if (rel >= 0.0) continue
+                // Asked last, only of pairs that would change: it may cost more than all the above.
+                if (rel >= 0.0 || !supports(lowerId)) continue
                 store.setVelocityAt(upper, store.vxAt(upper) - rel * nx, store.vyAt(upper) - rel * ny, store.vzAt(upper) - rel * nz)
             }
         }
+    }
+
+    /** The indices of [key], lowest key first, ties in index order (keys ordered as
+     * [Double.compareTo] orders them): a stable radix sort, eight bits a pass, on each key's bits
+     * mapped so that unsigned order is the doubles' order. */
+    private fun ascending(key: DoubleArray): IntArray {
+        val n = key.size
+        val bits = LongArray(n) { k ->
+            val b = java.lang.Double.doubleToLongBits(key[k])
+            if (b < 0) b.inv() else b xor Long.MIN_VALUE
+        }
+        var src = IntArray(n) { it }
+        var dst = IntArray(n)
+        val count = IntArray(257)
+        for (pass in 0 until 8) {
+            val shift = 8 * pass
+            java.util.Arrays.fill(count, 0)
+            for (k in 0 until n) count[((bits[k] ushr shift) and 0xFF).toInt() + 1]++
+            if (count[((bits[0] ushr shift) and 0xFF).toInt() + 1] == n) continue // all alike: nothing moves
+            for (d in 0 until 256) count[d + 1] += count[d]
+            for (k in 0 until n) { val i = src[k]; dst[count[((bits[i] ushr shift) and 0xFF).toInt()]++] = i }
+            val swap = src; src = dst; dst = swap
+        }
+        return src
     }
 
     private fun resolvePairs(store: ParticleStore, pairs: PairList, rule: ParticleCollisionRule, pinnedIds: Set<Int>) {
@@ -174,7 +201,7 @@ class ParticleCollisionSystem(
             val dz = store.zAt(sa) - store.zAt(sb)
             val dist = sqrt(dx * dx + dy * dy + dz * dz)
             val penetration = (radiusA + radiusB) - dist
-            if (penetration > -SleepSystem.WAKE_GAP * (radiusA + radiusB)) wakeIfDisturbed(store, a, b)
+            if (penetration > -SleepSystem.WAKE_GAP * (radiusA + radiusB) && store.isAsleepAt(sa) != store.isAsleepAt(sb)) wakeIfDisturbed(store, a, b)
             if (penetration <= 0.0) continue
             // Degenerate only when the two centers coincide exactly; an arbitrary normal
             // here is no worse than SphereCollider's own coincident-centers fallback.
@@ -253,10 +280,34 @@ class ParticleCollisionSystem(
             }
         }
 
-        val pairs = PairList()
         val margin = PAIR_MARGIN * maxR
+        // Each particle's search is independent: with an executor, contiguous runs of particles
+        // are searched side by side, a fixed number of runs whatever the thread count, and their
+        // pairs joined in order - the same list as one search (§11).
+        val exec = executor
+        if (exec == null || members.size < 2 * SEARCH_CHUNKS) {
+            return searchPairs(members, positions, radii, asleep, slots, grid, margin, 0, members.size)
+        }
+        val runs = (0 until SEARCH_CHUNKS).map { c ->
+            val from = members.size * c / SEARCH_CHUNKS; val to = members.size * (c + 1) / SEARCH_CHUNKS
+            exec.submit<PairList> { searchPairs(members, positions, radii, asleep, slots, grid, margin, from, to) }
+        }
+        val pairs = PairList()
+        for (run in runs) {
+            val part = try { run.get() } catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
+            for (k in 0 until part.size) pairs.add(part.a[k], part.b[k], part.sa[k], part.sb[k])
+        }
+        return pairs
+    }
+
+    /** The candidate pairs of members [from] until [to] with those after them (and sleepers before). */
+    private fun searchPairs(
+        members: List<Int>, positions: Array<Vector3?>, radii: DoubleArray, asleep: BooleanArray, slots: IntArray,
+        grid: SpatialGrid, margin: Double, from: Int, to: Int,
+    ): PairList {
+        val pairs = PairList()
         var js = IntArray(64)
-        for (i in members.indices) {
+        for (i in from until to) {
             val p = positions[i] ?: continue
             // Two sleepers can't disturb each other (§12.7), so a sleeper looks for nothing; its
             // pairs with awake neighbours come from their side - every awake pair once (j > i)
@@ -406,3 +457,5 @@ private class PairList {
  * within which a same-group pair stays a candidate for the step's passes: the passes only nudge
  * positions by fractions of an overlap, never this far. */
 private const val PAIR_MARGIN = 0.5
+/** Runs of particles searched for pairs side by side, with an executor. */
+private const val SEARCH_CHUNKS = 8
