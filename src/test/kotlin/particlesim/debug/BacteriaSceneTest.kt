@@ -20,7 +20,7 @@ class BacteriaSceneTest {
         assertTrue(cells.all { frame.sphereRadii.getValue(it) >= Bacteria.radiusOf(Bacteria.STARVED) })
         assertEquals(1, frame.meshes.size)
         assertTrue(scene.agarColor(0.0) != scene.agarColor(1.0))
-        assertEquals(listOf("time", "grazers", "hunters", "divisions", "eaten", "starved", "nutrient left"), frame.readouts.map { it.name })
+        assertEquals(listOf("time", "grazers", "hunters", "cysts", "divisions", "eaten", "starved", "nutrient left"), frame.readouts.map { it.name })
         assertEquals(120 * scene.stepsPerFrame() * Bacteria.DT, frame.readouts.first().value, 1e-6)
         assertTrue(culture.cells().isNotEmpty())
     }

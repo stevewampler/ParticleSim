@@ -8133,6 +8133,39 @@ Bigger projects:
         nutrient left.
       - Keeps up in real time at 15 min/s.
       - `BacteriaSceneTest` (2).
+- [x] **Colonies, lag and cysts** (`bacteria-colonies`, 2026-12-17):
+      - **Lag** (Baranyi & Roberts 1994): each grazer has a readiness `q`
+        growing at the best rate, `dq/dt = μ q`, and grows at `q / (1 + q)`
+        of its Monod rate. The first cells and immigrants come from an old
+        culture, `q0 = 1 / (e^{60 μ} - 1)`: an hour's lag (an eighth of the
+        best rate at first, half at an hour). Daughters inherit it.
+      - **Colonies.** A grazer's daughter is bonded to it: a spring (20 a
+        µm) at their touching distance that tears 2 µm past it. Bonded cells
+        don't glide (with gliding, each pulled its own way and tore every
+        bond: colonies of 4 at most). Colonies of up to about 18 cells form,
+        packing into patches.
+      - **Cysts.** A hunter that falls under 0.9 with no prey in reach
+        encysts one time in five (all encysting left 550 cysts that ate
+        every grazer that drifted in); a cyst doesn't swim or hunt, respires
+        a tenth as fast (about 12 h to starve), and wakes when it senses
+        prey. Hunters may now engulf a grazer up to 1.25 their size (a
+        cyst at 0.9 couldn't eat a newborn grazer).
+      - **Measured** (15 h): fed, a bloom (900 grazers by 4.5 h), a hunter
+        wave (480 by 6 h) that eats every grazer, and recovery from
+        immigrants (667 grazers by 15 h). Closed: the hunters' wave eats
+        most grazers by 6 h; 11 hunters wait as cysts while 35 grazers
+        regrow - both kinds now outlast the closed chamber.
+      - **Scene.** Cysts grey; a cysts readout.
+      - **Tests.** `BacteriaTest` (10): starving hunters die at the
+        expected time or encyst (about a fifth), cysts respire a tenth as
+        fast, and prey wakes one that then feeds; the lag (readiness an
+        eighth at first, `q/(1+q)` an hour on, growing far slower than a
+        primed cell); a daughter stuck to its mother, the pair still; closed
+        for 15 h, both kinds left, hunters as cysts, colonies of 8 or more;
+        fed for 15 h. `BacteriaSceneTest` amended.
+- [ ] Gaps: colonies are trees of mother-daughter bonds, not a matrix
+      binding neighbours; no quorum sensing or biofilm; motility is far
+      slower than real.
 
 ## Docs (ongoing, not a phase)
 - [ ] Keep `todo/requirements.md` current as design decisions change

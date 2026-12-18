@@ -719,9 +719,15 @@ behaviour can create and destroy the agents themselves: the worked example
 is a bacterial culture (`bacteria`, §9.6).
 - **Grazers** take up a nutrient field (a non-evaporating `PheromoneField`
   in agar) at the Monod rate, `μ m N / (K + N)`, losing `1/Y` of it for
-  each unit of growth.
+  each unit of growth. Cells from an old culture lag before growing at
+  their best (Baranyi's model: a readiness `q` that grows at `μ`, the
+  growth rate scaled by `q / (1 + q)`). A daughter stays stuck to its
+  mother by an adhesive bond (a spring that tears if stretched), and stuck
+  cells don't glide, so a clone grows as a colony.
 - **Hunters** engulf smaller cells they touch, including smaller hunters,
-  gaining a fraction of the prey's mass and spilling the rest back.
+  gaining a fraction of the prey's mass and spilling the rest back. Some
+  starving hunters encyst: dormant, still, respiring a tenth as fast,
+  until prey comes within reach.
 - **Every cell** respires its upkeep. It divides into two halves at twice
   a newborn's mass, and dies under half of one, its mass going back to the
   agar.
