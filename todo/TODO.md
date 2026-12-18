@@ -7971,10 +7971,43 @@ Bigger projects:
         with an oncoming car waiting at its red; while the street goes and
         the arrow is red it waits, with nothing coming, until the arrow.
         `TrafficSceneTest` amended.
+- [x] **A two-way town loop** (`traffic-two-way-loop`, 2026-12-17):
+      - **Carriageways.** The loop is two-way, two lanes each way: clockwise
+        inside, anticlockwise outside, each a road on its own path
+        concentric with the loop's centre line (corner radii 11.5 and
+        18.5 m). Hanging both off one centre-line path would have run a
+        car's distance along its road at R/(R−o) of its real speed round the
+        corners, 1.5 × on the inner lane, hiding overlaps from the lane
+        lists. Cross streets now end 12 m in from the loop, as at the
+        crossroads.
+      - **Tees.** Two phases still. The loop goes straight on either way;
+        clockwise turns right into the street; anticlockwise turns left
+        into it from its left lane, a permitted left giving way to the
+        clockwise straight-on lanes (`TrafficCity.teeLefts`). The street
+        turns right onto clockwise or left onto anticlockwise, half each.
+        Giving way to the clockwise right turn too deadlocked at 350 cars:
+        a right-turner held on its connector by the street's queue held the
+        left up for 290 s.
+      - **Ramps**, both on the outer side, right in and right out: the
+        off-ramp, moved to x = −90, turns into an added right lane on the
+        anticlockwise loop, 70 m long to merge out of; the on-ramp leaves it
+        by a right turn, 40% of anticlockwise traffic.
+      - **Measured** (5 min): at 250 cars 27 left arrows at the crossroads
+        and 61 lefts into the streets, the longest stop 105 s, 21 km/h
+        average, the highway 62 km/h, 52 missed turns, 28 on and 36 off the
+        ramps; at 350 cars 19 and 32 lefts, the longest stop 133 s, the
+        highway 52 km/h, 80 missed. About 180 of 250 cars are in town (it
+        has twice the road it had). 0.12-0.14 ms a step.
+      - **Scene.** Double yellow centre lines round the loop; 20 signal
+        heads (16).
+      - **Tests.** `RoadNetworkTest` +1: every road reachable from every
+        other and leading back to it; both carriageways used; over 5 min,
+        more than 15 lefts into the streets, none starting with a car on a
+        connector it gives way to, and nobody stuck. `TrafficSceneTest`
+        amended.
 - [ ] Gaps:
-      - Left turns are protected only, not protected then permitted; turners
-        don't wait in the junction.
-      - The town loop is still one-way.
+      - Left turns are protected only at the crossroads, permitted only at
+        the tees; turners don't wait in the junction.
       - Signals are fixed time, with no actuation or ramp metering.
       - Routes are random at each fork, not origin to destination.
       - Cars are drawn as capsules, not car bodies.

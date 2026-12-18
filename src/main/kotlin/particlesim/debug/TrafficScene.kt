@@ -27,11 +27,12 @@ import kotlin.math.atan2
 
 /**
  * §9.6 scene-library demo of [TrafficCity]: a town inside a highway loop, joined to it by an
- * off-ramp and an on-ramp. The town's edge is a one-way loop, and its two cross streets are
- * two-way, with a double yellow centre line.
+ * off-ramp and an on-ramp. The town's streets - the loop round its edge and two cross streets -
+ * are two-way, with a double yellow centre line.
  * - **Signals** stand at the crossroads and where each street meets the loop. At the crossroads
  *   each approach also has a left-turn arrow over its left lane, which turns left only: the
- *   arrows go first, while the oncoming traffic waits, then the street goes straight on.
+ *   arrows go first, while the oncoming traffic waits, then the street goes straight on. Where a
+ *   street meets the loop, the outer side's left turns into it wait for a gap in the inner side.
  * - **Driving.** Cars and lorries drive by the Intelligent Driver Model and change lanes by MOBIL:
  *   overtaking on the highway, getting into lane for a turn or the exit, merging from the
  *   acceleration lane. They queue at red lights and back up from the off-ramp in the rush.

@@ -765,7 +765,11 @@ own line don't count, nor does anyone queued behind them, so turners clear
 when the oncoming traffic stops for the amber. A connector can also have a
 phase of its own at the signal of the road it leaves - a turn arrow: the
 town's crossroads gives each street's left turns a protected arrow, from a
-left-only lane, before the street goes straight on. Lane changes glide over: the lane spring's
+left-only lane, before the street goes straight on. The town's loop is
+two-way too, each carriageway a road on its own path concentric with the
+loop (so distance along a road is distance along its lanes, round corners
+too); where a street meets it, the outer carriageway's lefts into the street
+give way to the inner one's straight-on and right turns. Lane changes glide over: the lane spring's
 target moves smoothly to the new lane. All decisions are made between steps
 in a fixed order (lane changes applied one by one), so results don't depend
 on the thread count (§11).
