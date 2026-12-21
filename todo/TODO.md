@@ -7062,6 +7062,41 @@ Bigger projects:
 - [x] **Plasma / charged particles** (§5.2): built 2026-12-05, see
       "Magnetic mirror" below.
 
+## Next particle systems (§9.6, new requirement, 2026-12-21) — not yet phased
+
+Four ideas for physics the engine doesn't model yet, smallest step first
+in each line's size note. Vortex smoke rings is the suggested first one.
+
+- [ ] **Vortex smoke rings** (§5.2/§9.3): each particle carries a vorticity
+      vector, and the velocity it induces moves the particles around it
+      (Biot–Savart, the same shape of sum as gravity, so the Barnes-Hut
+      octree can carry it). Needs: a vorticity array in `ParticleStore`, a
+      step that sets velocity from the induced field rather than
+      accelerating it, a vortex-stretching term, and a softened kernel.
+      Analytic test: Kelvin's speed for a thin ring. Demos: one ring,
+      leapfrogging rings, a ring hitting a wall. Size: medium.
+- [ ] **Molecular dynamics: melting and boiling** (§5.1/§12.4): Lennard-Jones
+      atoms on the shared spatial grid with a cutoff, and a live-editable
+      temperature to watch a crystal melt and a liquid boil. Needs: periodic
+      boundaries (minimum-image distances, a wrapping grid) and a
+      thermostat. Analytic tests: a pair resting at 2^(1/6) σ, equipartition
+      temperature, energy kept with the thermostat off. Size: smallest.
+- [ ] **Sticky fluid: honey, slime, droplets** (§5.5/§5.4): Clavet et al.
+      2005's viscoelastic SPH. Near-density pressure gives surface tension
+      and droplets (the current SPH clamps pressure, so it has none), and
+      springs that form and break between neighbours give stretch and
+      stickiness. Needs: a position-relaxation pass beside the force step,
+      and a neighbour spring list that grows and shrinks each step. Size:
+      medium to large.
+- [ ] **Rolling grains** (§12.5/§9.3): particles get angular velocity and a
+      moment of inertia, so contact friction turns them, plus rolling
+      resistance. Fixes two noted gaps: the hourglass heap stands steeper
+      than sand, and the tire can't roll. Demo: a rotating drum or an
+      angle-of-repose pile. Needs: new arrays in `ParticleStore`, torque
+      from friction in every contact rule, and orientation in the frame
+      stream. Touches the collision code every scene uses, so check the
+      golden files and bit-for-bit tests. Size: biggest.
+
 ## Galaxy collision (`galaxyCollision`, §5.2/§9.6, 2026-12-03)
 - [x] **`SourceGravity`** (§5.2): heavy sources pull light targets, which pull
       back on nothing; each source a Plummer-softened point mass. Costs
