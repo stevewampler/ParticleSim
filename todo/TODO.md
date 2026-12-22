@@ -8255,12 +8255,55 @@ in each line's size note. Vortex smoke rings is the suggested first one.
         signal rests in green; steady arrivals max out at 30 s, and a short
         platoon gaps out a passage time after its last car), and
         `TrafficSceneTest` (the option).
+- [x] **Origin-to-destination routes** (`traffic-signals`, 2026-12-22):
+      - **`RoadNetwork(destinationWeights = (from, to) -> weight)`**: each
+        driver draws a destination road (not a connector) for the trip from
+        where it is; at each fork `choose` takes `nextRoad[here][dest]`, a
+        table built once by Dijkstra back from each destination over
+        movements (along a road and through its connector, at the limits),
+        ties by road index. Arrived, it draws another; `tripsCompleted`,
+        `tripAge`, `tripFreeFlow`. A missed turn reroutes from wherever it
+        leads, with no extra code.
+      - **Town** (`TrafficCity(routes = true)`): destinations on the highway
+        or in town by length, 15% of trips crossing between them. A share by
+        length alone (half the trips into town) saturated the single exit:
+        cars missed it and lapped the highway, and the off-ramp lane jammed.
+      - **Gridlock.** Routed, three left-turn lanes round the south-east
+        block filled each other (the southbound street's left onto the
+        anticlockwise loop, its left into the westbound street, its left at
+        the crossroads back into southbound) and stood still for over 300 s.
+        A routed driver first at its line, stopped 60 s with no room past
+        the junction, now goes another way that has room
+        (`gridlockReroutes`). Unrouted runs are unchanged (bit for bit).
+      - **Tried and dropped**: routing by experienced times (each
+        movement's recent average, rebuilt every 30 s, at least as long as
+        drivers now waiting have waited) wasn't clearly better than the
+        fixed table - worst stops shorter at 150 and 350 cars, longer at
+        250 actuated, trips finished about the same - since a plan is made
+        on coming onto a road and a queued driver never sees the new costs.
+        A logit choice among ways (spread 10-40 s) was worse at every spread.
+      - **Measured** (10 min): at 150 cars 147-149 of 150 finish a trip, 540
+        trips at about 2.8-3.2x their free-flow time; at 250, 229-232 of
+        250; at 350, 281-299 of 350. With actuated signals the most finish
+        (232 and 299). Trips run about 3x free flow because all the
+        highway's traffic for the town comes in off the ramp at the
+        south-east corner and many routes there use the crossroads' left
+        arrows (4 cars a cycle).
+      - **Scene**: `routes` random turns / destinations, restarting; a
+        `trips` readout when routed.
+      - **Tests**: `RoadNetworkTest` +2 (the next-road table reaches every
+        destination from every road; at 150 cars over 10 min at least 145
+        reach a destination and over 450 trips finish), and the thread-pool
+        test runs routed and actuated too; `TrafficSceneTest` (the option).
 - [ ] Gaps:
       - Left turns are protected only at the crossroads, permitted only at
         the tees; turners don't wait in the junction. Under actuation they
         wait longest.
       - No ramp metering.
-      - Routes are random at each fork, not origin to destination.
+      - Routed at 250 and 350 cars, 7-20% of drivers don't reach their
+        first destination in 10 min (unsolved): the south-east corner, where
+        the off-ramp brings all the town's highway traffic in, is the
+        bottleneck. Drivers don't replan on the way.
       - Cars are drawn as capsules, not car bodies.
 
 ## Foam (`foam`, §5.1/§14/§9.6, 2026-12-05)

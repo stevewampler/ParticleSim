@@ -28,6 +28,10 @@ import kotlin.math.PI
  * - 40% of the anticlockwise loop take the on-ramp;
  * - half turn into a cross street from the loop at each T, and half of those leaving a street turn left;
  * - at the crossroads, 25% turn left and 25% right.
+ *
+ * Or, with [routes], each driver heads for a destination - a road on the highway or in town, by
+ * length, in the other of the two [crossShare] of the time - the quickest way
+ * ([RoadNetwork.destinationWeights]). With [actuated], the signals run from detectors.
  */
 class TrafficCity(
     cars: Int = DEFAULT_CARS,
@@ -36,6 +40,10 @@ class TrafficCity(
     integrator: Integrator = Integrator(executor = Integrator.sharedPool),
     /** Signals actuated by detectors ([Signal.Actuation]) rather than fixed time. */
     val actuated: Boolean = false,
+    /** Drivers head for destinations ([RoadNetwork.destinationWeights]) rather than turning at random. */
+    val routes: Boolean = false,
+    /** With [routes], the share of trips from the highway into town, or from town onto the highway. */
+    val crossShare: Double = CROSS_SHARE,
 ) {
     val layout = RoadLayout()
     private val two = doubleArrayOf(-LANE / 2, LANE / 2)
@@ -236,7 +244,22 @@ class TrafficCity(
         }
     }
 
-    val network = RoadNetwork(layout, cars, lorryFraction, seed, integrator, startSpacing = { if (it in highway) HIGHWAY_START_SPACING else RoadNetwork.SLOT })
+    /** Where drivers may be heading, with [routes]: any road of the highway or the town but the ramps,
+     * each by its length - in the other of the two [crossShare] of the time, in their own the rest. */
+    private val destinationWeights: ((Road, Road) -> Double)? = if (!routes) null else {
+        val town = twoWay.filter { it.choices.isNotEmpty() }.toSet()
+        val highwayLength = highway.sumOf { it.length }; val townLength = town.sumOf { it.length }
+        fun zone(r: Road) = when (r) { in highway -> 0; in town -> 1; else -> -1 }
+        { from: Road, to: Road ->
+            val zt = zone(to)
+            if (zt < 0) 0.0 else {
+                val share = if (zone(from) == zt) 1 - crossShare else crossShare
+                share * to.length / if (zt == 0) highwayLength else townLength
+            }
+        }
+    }
+
+    val network = RoadNetwork(layout, cars, lorryFraction, seed, integrator, startSpacing = { if (it in highway) HIGHWAY_START_SPACING else RoadNetwork.SLOT }, destinationWeights = destinationWeights)
 
     /** Roads ending at a signal. */
     val signalled: List<Road> = layout.roads.filter { it.signal != null }
@@ -246,6 +269,8 @@ class TrafficCity(
 
     companion object {
         const val DEFAULT_CARS = 250
+        /** With routes: the share of trips leaving the highway for the town, or the town for the highway. */
+        const val CROSS_SHARE = 0.15
         const val HIGHWAY_START_SPACING = 20.0
         const val LANE = 3.5
         /** The highway's lanes; its acceleration and exit lanes are one more, on the right. */

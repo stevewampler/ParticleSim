@@ -43,6 +43,9 @@ import kotlin.math.atan2
  * - `cars`: 150, 250, or 350 for rush hour; restarts.
  * - `signals`: fixed time, or actuated - each phase green while cars keep coming through, within
  *   a minimum and a maximum, and phases nobody's waiting for skipped; restarts.
+ * - `routes`: random turns at each fork, or destinations - each driver heads for a road on the
+ *   highway or in town (15% of trips crossing between them), the quickest way, and picks another
+ *   when it gets there; restarts. Adds a `trips` readout.
  * - `lane changes`: on, or off so nobody overtakes, though drivers still get into lane for their
  *   turn; live.
  * - `camera`: the whole map, the town close up, or following one car.
@@ -51,8 +54,8 @@ import kotlin.math.atan2
  * minute, missed turns, cars on the highway.
  */
 class TrafficScene : DemoScene {
-    private inner class Built(val carsName: String, val signalsName: String) {
-        val city = TrafficCity(CARS.getValue(carsName), actuated = SIGNALS.getValue(signalsName))
+    private inner class Built(val carsName: String, val signalsName: String, val routesName: String) {
+        val city = TrafficCity(CARS.getValue(carsName), actuated = SIGNALS.getValue(signalsName), routes = ROUTES.getValue(routesName))
         val net get() = city.network
         val store get() = city.network.store
         val tails = net.ids.map { net.store.create(position = net.store.position(it)) }
@@ -83,7 +86,7 @@ class TrafficScene : DemoScene {
         fun radius(i: Int) = if (net.isLorry[i]) LORRY_RADIUS else CAR_RADIUS
     }
 
-    private var built = Built(DEFAULT_CARS, DEFAULT_SIGNALS)
+    private var built = Built(DEFAULT_CARS, DEFAULT_SIGNALS, DEFAULT_ROUTES)
     private var camera = DEFAULT_CAMERA
     private var laneChanges = true
 
@@ -95,8 +98,9 @@ class TrafficScene : DemoScene {
     override fun handleControl(message: SceneControlMessage, t: Double) {
         if (applyEditableFieldMessage(message, built.net.forces, emptyList(), built.store, t)) return
         if (message is SceneControlMessage.SetSceneOption) when (message.name) {
-            CARS_OPTION -> if (message.choice in CARS) { built = Built(message.choice, built.signalsName); built.net.laneChanging = laneChanges }
-            SIGNALS_OPTION -> if (message.choice in SIGNALS) { built = Built(built.carsName, message.choice); built.net.laneChanging = laneChanges }
+            CARS_OPTION -> if (message.choice in CARS) { built = Built(message.choice, built.signalsName, built.routesName); built.net.laneChanging = laneChanges }
+            SIGNALS_OPTION -> if (message.choice in SIGNALS) { built = Built(built.carsName, message.choice, built.routesName); built.net.laneChanging = laneChanges }
+            ROUTES_OPTION -> if (message.choice in ROUTES) { built = Built(built.carsName, built.signalsName, message.choice); built.net.laneChanging = laneChanges }
             LANE_CHANGES_OPTION -> if (message.choice in SceneOption.ON_OFF) { laneChanges = message.choice == "on"; built.net.laneChanging = laneChanges }
             CAMERA_OPTION -> if (message.choice in CAMERAS) camera = message.choice
         }
@@ -159,10 +163,11 @@ class TrafficScene : DemoScene {
             options = listOf(
                 SceneOption(CARS_OPTION, CARS.keys.toList(), b.carsName),
                 SceneOption(SIGNALS_OPTION, SIGNALS.keys.toList(), b.signalsName),
+                SceneOption(ROUTES_OPTION, ROUTES.keys.toList(), b.routesName),
                 SceneOption.toggle(LANE_CHANGES_OPTION, laneChanges),
                 SceneOption(CAMERA_OPTION, CAMERAS, camera),
             ),
-            readouts = listOf(
+            readouts = listOfNotNull(
                 SceneReadout(TIME_READOUT, "s", b.clock),
                 SceneReadout(MEAN_READOUT, "km/h", net.meanSpeed() * 3.6),
                 SceneReadout(HIGHWAY_SPEED_READOUT, "km/h", if (onHighway.isEmpty()) 0.0 else onHighway.sumOf { maxOf(net.speed(it), 0.0) } / onHighway.size * 3.6),
@@ -170,6 +175,8 @@ class TrafficScene : DemoScene {
                 SceneReadout(CHANGES_READOUT, "", net.changesLastMinute().toDouble(), note = "lane changes, last minute"),
                 SceneReadout(MISSED_READOUT, "", net.missedTurns.toDouble(), note = "drivers who couldn't get into lane"),
                 SceneReadout(ON_HIGHWAY_READOUT, "", onHighway.size.toDouble()),
+                if (!b.city.routes) null else SceneReadout(TRIPS_READOUT, "", net.tripsCompleted.toDouble(),
+                    note = if (net.tripsCompleted == 0) "drivers who've got where they were going" else "got there, %.1fx the time at the limits on average".format(net.tripDelayRatioSum / net.tripsCompleted)),
             ),
             registry = b.registry,
         )
@@ -182,6 +189,10 @@ class TrafficScene : DemoScene {
         const val SIGNALS_OPTION = "signals"
         val SIGNALS = linkedMapOf("fixed time" to false, "actuated" to true)
         const val DEFAULT_SIGNALS = "fixed time"
+        const val ROUTES_OPTION = "routes"
+        val ROUTES = linkedMapOf("random turns" to false, "destinations" to true)
+        const val DEFAULT_ROUTES = "random turns"
+        const val TRIPS_READOUT = "trips"
         const val LANE_CHANGES_OPTION = "lane changes"
         const val CAMERA_OPTION = "camera"
         val CAMERAS = listOf("map", "town", "follow a car")

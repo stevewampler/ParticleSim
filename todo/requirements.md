@@ -831,7 +831,16 @@ end of a lane that doesn't go their way - and change lanes by MOBIL (gain
 in acceleration net of the cost to the drivers behind, and safe for the one
 cut in front of). Each picks its next road by weights as it comes onto a
 road, so it has that road to get into lane, and gives up and goes another
-way if it can't; a driver stuck at a lane's end is let in. Signals are fixed
+way if it can't; a driver stuck at a lane's end is let in. Or, with
+**routes** (new requirement, 2026-12-22), each driver heads for a
+destination road, drawn by weights for the trip from where it is (the
+town's: by length, 15% of trips crossing between highway and town), and at
+each fork takes the next road on the quickest way there at the limits - a
+next-road table from Dijkstra, built once - picking another destination on
+arrival; a missed turn just reroutes from wherever it leads. A routed driver
+first at its line, stopped a minute with no room past the junction, goes
+another way that has room, which breaks gridlock rings of left-turn lanes
+round a block. Signals are fixed
 time with amber and all-red - or **actuated** (new requirement, 2026-12-22):
 a detector zone before each stop line, where any car calls its phase and a
 car moving through holds the green a passage time more, between a minimum

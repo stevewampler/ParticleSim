@@ -370,10 +370,52 @@ class RoadNetworkTest {
 
     @Test
     fun `the thread pool changes nothing`() {
-        val pooled = TrafficCity(cars = 250)
-        val single = TrafficCity(cars = 250, integrator = Integrator())
-        pooled.network.run(30.0); single.network.run(30.0)
-        assertEquals(single.network.laneChanges, pooled.network.laneChanges)
-        for (i in 0 until single.network.cars) assertEquals(single.network.store.position(single.network.ids[i]), pooled.network.store.position(pooled.network.ids[i]))
+        for (routes in listOf(false, true)) {
+            val pooled = TrafficCity(cars = 250, routes = routes, actuated = routes)
+            val single = TrafficCity(cars = 250, routes = routes, actuated = routes, integrator = Integrator())
+            pooled.network.run(30.0); single.network.run(30.0)
+            assertEquals(single.network.laneChanges, pooled.network.laneChanges)
+            assertEquals(single.network.tripsCompleted, pooled.network.tripsCompleted)
+            for (i in 0 until single.network.cars) assertEquals(single.network.store.position(single.network.ids[i]), pooled.network.store.position(pooled.network.ids[i]))
+        }
+    }
+
+    @Test
+    fun `routed, the next road from anywhere leads to any destination`() {
+        val city = TrafficCity(cars = 0, routes = true)
+        val net = city.network
+        val roads = city.layout.roads
+        // Every road a trip can head for (not a connector), from every road.
+        for (d in roads.filter { !it.isConnector && it.choices.isNotEmpty() }) for (x in roads) {
+            if (x === d) continue
+            var at = x; var hops = 0
+            while (at !== d && hops <= roads.size) {
+                // A connector has one way on; anywhere else, the table.
+                val next = if (at.isConnector) at.links[0][0].destination.index else net.nextRoad[at.index][d.index]
+                assertTrue(next >= 0, "no way on from ${at.name} (from ${x.name}) to ${d.name}")
+                at = roads[next]
+                hops++
+            }
+            assertTrue(at === d, "from ${x.name} to ${d.name}")
+        }
+        // On the highway, a destination on it is straight on - never off and back on.
+        assertEquals(city.highwayWest, roads[net.nextRoad[city.exit.index][city.merge.index]])
+    }
+
+    @Test
+    fun `routed, drivers head for destinations and get there`() {
+        val city = TrafficCity(cars = 150, routes = true)
+        val net = city.network
+        val arrived = BooleanArray(net.cars)
+        var last = DoubleArray(net.cars)
+        net.run(600.0) { n ->
+            for (i in 0 until n.cars) { if (n.tripAge(i) < last[i]) arrived[i] = true }
+            last = DoubleArray(n.cars) { n.tripAge(it) }
+        }
+        // 147-149 of 150 measured; the rest are still on their way, held in the south-east corner,
+        // where all the highway's traffic for the town comes in off the ramp.
+        assertTrue(arrived.count { it } >= 145, "${arrived.count { it }} of 150 got to a destination in 10 min")
+        assertTrue(net.tripsCompleted > 450, "${net.tripsCompleted} trips")
+        assertTrue((0 until net.cars).all { net.destinationOf(it) != null && net.destinationOf(it) !== net.road(it) })
     }
 }
