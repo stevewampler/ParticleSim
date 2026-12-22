@@ -8295,6 +8295,17 @@ in each line's size note. Vortex smoke rings is the suggested first one.
         destination from every road; at 150 cars over 10 min at least 145
         reach a destination and over 450 trips finish), and the thread-pool
         test runs routed and actuated too; `TrafficSceneTest` (the option).
+- [x] **Car bodies** (`traffic-signals`, 2026-12-22): `CarGlyph(heading,
+      length)` (`render`), `SceneFrame.carGlyphs`, through `BinaryFrame`
+      (`{ i32 id, f32 heading, f32 length }` after the ball glyphs) and the
+      viewer: boxes in metres - a car's body, glass cabin and wheels, a
+      lorry's cab and box - stretched to the length, back from the
+      particle (the front bumper), tinted by its colour. The heading is the
+      lane's tangent, so a stopped car points the right way. The traffic
+      scene drops its tail particles and capsules. Viewer: real time (1.0)
+      at 250 cars, no console errors. Tests: `BinaryFrameTest` +1 (round
+      trip, a dead particle's dropped), `TrafficSceneTest` (a glyph per
+      vehicle, 4.5 and 12 m, each along its lane).
 - [ ] Gaps:
       - Left turns are protected only at the crossroads, permitted only at
         the tees; turners don't wait in the junction. Under actuation they
@@ -8304,7 +8315,7 @@ in each line's size note. Vortex smoke rings is the suggested first one.
         first destination in 10 min (unsolved): the south-east corner, where
         the off-ramp brings all the town's highway traffic in, is the
         bottleneck. Drivers don't replan on the way.
-      - Cars are drawn as capsules, not car bodies.
+
 
 ## Foam (`foam`, §5.1/§14/§9.6, 2026-12-05)
 - [x] **`Foam`** (`examples/Foam.kt`): a straw blows 25 bubbles a second

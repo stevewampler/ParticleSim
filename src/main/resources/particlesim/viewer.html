@@ -1523,11 +1523,87 @@ function fillBallLayer(items) {
   mesh.boundingSphere = null;
 }
 
+// Car and lorry glyphs (frame.carGlyphs): boxes in metres, the front bumper's middle at the
+// origin, the body running back along -x, the road 0.9 m below (y up, +z its right). Vertex
+// colours shade the parts: the paint (1, tinted by the particle's colour), glass and tyres dark,
+// a lorry's box a light grey whatever its colour. Each instance is scaled along x to its length.
+const CAR_GLYPH_LENGTH = 4.5, LORRY_GLYPH_LENGTH = 12.0;
+function boxesGeometry(boxes) {
+  const pos = [], nor = [], col = [];
+  for (const [x0, x1, y0, y1, w, shade] of boxes) {
+    const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, w).toNonIndexed();
+    g.translate((x0 + x1) / 2, (y0 + y1) / 2, 0);
+    const p = g.attributes.position, n = g.attributes.normal;
+    for (let i = 0; i < p.count; i++) {
+      pos.push(p.getX(i), p.getY(i), p.getZ(i));
+      nor.push(n.getX(i), n.getY(i), n.getZ(i));
+      col.push(shade, shade, shade);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+  g.computeBoundingSphere();
+  return g;
+}
+const ROAD = -0.9;
+const carGlyphGeometry = boxesGeometry([
+  // body, bonnet to boot
+  [-4.45, -0.05, ROAD + 0.3, ROAD + 1.0, 1.75, 1.0],
+  // cabin: glass all round, a painted roof
+  [-3.4, -1.3, ROAD + 1.0, ROAD + 1.45, 1.55, 0.25],
+  [-3.35, -1.35, ROAD + 1.45, ROAD + 1.52, 1.5, 1.0],
+  // wheels
+  ...[-0.9, -3.6].flatMap((x) => [[x - 0.33, x + 0.33, ROAD, ROAD + 0.62, 1.85, 0.12]]),
+]);
+const lorryGlyphGeometry = boxesGeometry([
+  // cab: painted, its windscreen dark
+  [-2.3, -0.05, ROAD + 0.5, ROAD + 2.4, 2.45, 1.0],
+  [-0.9, -0.02, ROAD + 1.7, ROAD + 2.3, 2.3, 0.25],
+  // the box
+  [-11.95, -2.5, ROAD + 1.0, ROAD + 3.8, 2.5, 0.85],
+  // wheels
+  ...[-1.1, -8.5, -10.1].map((x) => [x - 0.5, x + 0.5, ROAD, ROAD + 1.0, 2.55, 0.12]),
+]);
+const carGlyphMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.45, metalness: 0.2 });
+const carGlyphBasis = new THREE.Matrix4();
+
+// Fills a car (or lorry) layer: each item { p, color, car: { heading, length } }.
+function fillCarLayer(key, geometry, glyphLength, items) {
+  const mesh = dotLayer(key, carGlyphMaterial, items.length, geometry);
+  const ids = mesh.userData.dotIds;
+  ids.length = items.length;
+  items.forEach((item, i) => {
+    const c = Math.cos(item.car.heading), s = Math.sin(item.car.heading);
+    const k = item.car.length / glyphLength;
+    // x along the heading (stretched to the length), y up, z to its right.
+    carGlyphBasis.set(
+      c * k, 0, -s, item.p.x,
+      0, 1, 0, item.p.y,
+      s * k, 0, c, item.p.z,
+      0, 0, 0, 1,
+    );
+    mesh.setMatrixAt(i, carGlyphBasis);
+    if (typeof item.color === "number") dotColor.setHex(item.color);
+    else dotColor.setRGB(item.color.r, item.color.g, item.color.b);
+    mesh.setColorAt(i, dotColor);
+    ids[i] = item.p.id;
+  });
+  mesh.count = items.length;
+  mesh.visible = items.length > 0;
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  mesh.boundingSphere = null;
+}
+
 // Every visible particle's dot for this frame. A dot is red while dragged (wins over a custom
 // color - you're moving it, you should see that clearly), else its wire color (opaque if the
 // scene asked for solid colors, glowing otherwise), else the default yellow.
-function updateDots(visible, sphereRadii, particleColorMap, solid, birdGlyphs = new Map(), fishGlyphs = new Map(), ballGlyphs = new Map()) {
-  lastDotArgs = [visible, sphereRadii, particleColorMap, solid, birdGlyphs, fishGlyphs, ballGlyphs];
+function updateDots(visible, sphereRadii, particleColorMap, solid, birdGlyphs = new Map(), fishGlyphs = new Map(), ballGlyphs = new Map(), carGlyphs = new Map()) {
+  lastDotArgs = [visible, sphereRadii, particleColorMap, solid, birdGlyphs, fishGlyphs, ballGlyphs, carGlyphs];
+  const carItems = [];
+  const lorryItems = [];
   const ballItems = [];
   const solidItems = [];
   const glowItems = [];
@@ -1544,7 +1620,9 @@ function updateDots(visible, sphereRadii, particleColorMap, solid, birdGlyphs = 
     const roll = birdGlyphs.get(p.id);
     const yaw = fishGlyphs.get(p.id);
     const q = ballGlyphs.get(p.id);
-    if (q !== undefined) ballItems.push({ p, radius, q, color: p.id === draggedParticleId ? DRAGGED_DOT_COLOR : (custom ?? DEFAULT_DOT_COLOR) });
+    const car = carGlyphs.get(p.id);
+    if (car !== undefined) (car.length > 8 ? lorryItems : carItems).push({ p, car, color: p.id === draggedParticleId ? DRAGGED_DOT_COLOR : (custom ?? DEFAULT_DOT_COLOR) });
+    else if (q !== undefined) ballItems.push({ p, radius, q, color: p.id === draggedParticleId ? DRAGGED_DOT_COLOR : (custom ?? DEFAULT_DOT_COLOR) });
     else if (yaw !== undefined) fishItems.push({ p, radius, yaw, color: p.id === draggedParticleId ? DRAGGED_DOT_COLOR : (custom ?? DEFAULT_DOT_COLOR) });
     else if (roll !== undefined) birdItems.push({ p, radius, roll, color: p.id === draggedParticleId ? DRAGGED_DOT_COLOR : (custom ?? DEFAULT_DOT_COLOR) });
     else if (p.id === draggedParticleId) solidItems.push({ p, radius, color: DRAGGED_DOT_COLOR });
@@ -1557,6 +1635,8 @@ function updateDots(visible, sphereRadii, particleColorMap, solid, birdGlyphs = 
   fillBirdLayer(birdItems);
   fillFishLayer(fishItems);
   fillBallLayer(ballItems);
+  fillCarLayer("car", carGlyphGeometry, CAR_GLYPH_LENGTH, carItems);
+  fillCarLayer("lorry", lorryGlyphGeometry, LORRY_GLYPH_LENGTH, lorryItems);
 }
 
 // The particle a raycast hit on a dot belongs to, or undefined for anything else.
@@ -2085,7 +2165,7 @@ function applyFrame(frame) {
   updateLiquid(frame.liquid, byId, particleColorMap);
   const visible = [...visibleIdSet].map((id) => byId.get(id)).filter(Boolean);
 
-  updateDots(visible, sphereRadii, particleColorMap, frame.solidParticleColors, frame.birdGlyphs, frame.fishGlyphs, frame.ballGlyphs);
+  updateDots(visible, sphereRadii, particleColorMap, frame.solidParticleColors, frame.birdGlyphs, frame.fishGlyphs, frame.ballGlyphs, frame.carGlyphs);
 
   // §10.3's per-surface polyline toggle: a connection whose endpoints are both vertices of a
   // mesh's own triangulation, adjacent within one of that triangle's three edges, *is* one of
@@ -2879,12 +2959,19 @@ function decodeFrame(buffer) {
     ballGlyphs.set(view.getInt32(offset, true), [0, 4, 8, 12].map((k) => view.getFloat32(offset + 4 + k, true)));
     offset += 20;
   }
+  // Car glyphs: particles drawn as a car or lorry body, its length back from the particle, heading (radians from +x toward +z).
+  const carGlyphCount = view.getInt32(offset, true); offset += 4;
+  const carGlyphs = new Map();
+  for (let i = 0; i < carGlyphCount; i++) {
+    carGlyphs.set(view.getInt32(offset, true), { heading: view.getFloat32(offset + 4, true), length: view.getFloat32(offset + 8, true) });
+    offset += 12;
+  }
 
   return {
     t, step, particles, connections, camera: cam, spheres, particleColors, meshes, arrowGroups, visibleIds, registry,
     colliders, events, availableScenes, activeScene, lights, hiddenByDefaultGroups, connectionStyles, shownByDefaultArrows,
     skyColor, solidParticleColors, trailSeconds, options, lineLegend, rest, suggestedDeformation, controls,
-    puffs, skyHorizonColor, readouts, birdGlyphs, fishGlyphs, liquid, ballGlyphs,
+    puffs, skyHorizonColor, readouts, birdGlyphs, fishGlyphs, liquid, ballGlyphs, carGlyphs,
   };
 }
 

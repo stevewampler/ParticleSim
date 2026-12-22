@@ -141,6 +141,19 @@ data class Puff(val radius: Double, val opacity: Double, val color: Color)
 data class LiquidSurface(val ids: Collection<Int>, val color: Color, val radius: Double, val opacity: Double = 1.0)
 
 /**
+ * A vehicle drawn as a car or lorry body rather than a dot (§10.2): its particle is the middle of
+ * its front bumper, the body runs [length] m back from it, pointing [heading] radians (from +x
+ * toward +z, about the vertical) - given, not taken from the velocity, so a car stopped at a light
+ * still points along its lane. Over [LORRY_LENGTH] m it's a lorry (a cab and a box), otherwise a car
+ * (a body, a cabin and wheels); colored by the particle's color.
+ */
+data class CarGlyph(val heading: Double, val length: Double) {
+    companion object {
+        const val LORRY_LENGTH = 8.0
+    }
+}
+
+/**
  * A number the scene lets the person set (§9.6), shown in the viewer's "controls" section as a
  * slider from [min] to [max] beside a box for typing it - e.g. where a crane should slew to.
  * [value] is what it's set to; [current], if given, is where the thing it drives has actually got

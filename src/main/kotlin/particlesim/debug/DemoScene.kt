@@ -102,6 +102,9 @@ data class SceneFrame(
      * (§12.5's rolling contacts) instead of a plain dot, so you can see it roll; sized like a
      * dot and colored by [particleColors]. E.g. [RollingGrainsScene]'s grains. */
     val ballGlyphs: Set<Int> = emptySet(),
+    /** Particles drawn as a car or lorry body ([particlesim.render.CarGlyph]) instead of a dot,
+     * colored by [particleColors]. E.g. [TrafficScene]'s traffic. */
+    val carGlyphs: Map<Int, particlesim.render.CarGlyph> = emptyMap(),
     /** Particles drawn as lit, translucent smoke puffs ([particlesim.render.Puff]) rather than
      * dots - leave them out of [visibleIds] so they don't also get a dot. */
     val puffs: Map<Int, particlesim.render.Puff> = emptyMap(),

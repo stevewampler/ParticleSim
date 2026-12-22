@@ -7,18 +7,25 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotSame
 import kotlin.test.assertTrue
 
-/** [TrafficScene]: cars as speed-coloured bodies, signals showing their light, options, cameras. */
+/** [TrafficScene]: cars and lorries as speed-coloured bodies along their lanes, signals showing their light, options, cameras. */
 class TrafficSceneTest {
     @Test
     fun `cars and lorries are drawn as bodies coloured by speed, signals show their light`() {
         val scene = TrafficScene()
         repeat(500) { scene.step(it * scene.dt) }
         val frame = scene.frame(10.0)
-        val bodies = frame.connectionStyles.filterValues { it.name == "car" || it.name == "lorry" }
-        assertEquals(250, bodies.size)
-        assertTrue(bodies.keys.all { it in frame.lineColors })
+        // Each vehicle a body along its lane, coloured, a lorry 12 m long.
+        assertEquals(250, frame.carGlyphs.size)
+        assertTrue(frame.carGlyphs.keys.all { it in frame.particleColors && it in frame.visibleIds!! })
+        assertEquals(setOf(RoadNetwork.CAR_LENGTH, RoadNetwork.LORRY_LENGTH), frame.carGlyphs.values.map { it.length }.toSet())
+        val net = scene.network
+        for ((i, id) in net.ids.withIndex()) {
+            val d = net.direction(i)
+            val h = frame.carGlyphs.getValue(id).heading
+            assertEquals(1.0, d.x * kotlin.math.cos(h) + d.z * kotlin.math.sin(h), 1e-9, "car $i points along its lane")
+        }
         assertTrue(frame.connectionStyles.values.any { it.name == "lane marking" })
-        val lights = frame.visibleIds!!
+        val lights = frame.visibleIds!! - frame.carGlyphs.keys
         assertEquals(20, lights.size, "a light at each signalled road's end, and a left arrow at each crossroads approach")
         val shown = lights.map { frame.particleColors.getValue(it) }.toSet()
         assertTrue(shown.all { it in setOf(TrafficScene.GREEN_LIGHT, TrafficScene.AMBER_LIGHT, TrafficScene.RED_LIGHT) })
@@ -42,7 +49,7 @@ class TrafficSceneTest {
         scene.handleControl(SceneControlMessage.SetSceneOption("cars", "150"), 0.0)
         assertNotSame(store, scene.store)
         assertEquals(listOf("150", "fixed time", "random turns", "off", "follow a car"), scene.frame(0.0).options.map { it.selected })
-        assertEquals(150, scene.frame(0.0).connectionStyles.values.count { it.name == "car" || it.name == "lorry" })
+        assertEquals(150, scene.frame(0.0).carGlyphs.size)
         // Actuated signals restart it too, and the lights read from the network.
         val before = scene.store
         scene.handleControl(SceneControlMessage.SetSceneOption("signals", "actuated"), 0.0)
@@ -50,7 +57,7 @@ class TrafficSceneTest {
         repeat(1000) { scene.step(it * scene.dt) }
         val frame = scene.frame(20.0)
         assertEquals(listOf("150", "actuated", "random turns", "off", "follow a car"), frame.options.map { it.selected })
-        assertTrue(frame.visibleIds!!.map { frame.particleColors.getValue(it) }.any { it == TrafficScene.GREEN_LIGHT })
+        assertTrue((frame.visibleIds!! - frame.carGlyphs.keys).map { frame.particleColors.getValue(it) }.any { it == TrafficScene.GREEN_LIGHT })
         // Destinations restart it, and count trips.
         scene.handleControl(SceneControlMessage.SetSceneOption("routes", "destinations"), 0.0)
         repeat(3000) { scene.step(it * scene.dt) }

@@ -169,6 +169,7 @@ fun main(args: Array<String>) {
                 fishGlyphs = frame.fishGlyphs,
                 liquid = frame.liquid,
                 ballGlyphs = frame.ballGlyphs,
+                carGlyphs = frame.carGlyphs,
             )
         } catch (e: Exception) {
             System.err.println("scene loop error on '${library.activeName}': $e")

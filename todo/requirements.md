@@ -840,7 +840,11 @@ next-road table from Dijkstra, built once - picking another destination on
 arrival; a missed turn just reroutes from wherever it leads. A routed driver
 first at its line, stopped a minute with no room past the junction, goes
 another way that has room, which breaks gridlock rings of left-turn lanes
-round a block. Signals are fixed
+round a block. The viewer draws each vehicle as a car body (a body, a glass
+cabin, wheels) or a lorry (a cab and a box), pointing along its lane and
+coloured by its speed (`carGlyphs`, §9.1's frame: a heading and a length
+per particle, the heading given rather than taken from the velocity, so a
+car stopped at a light still points the right way). Signals are fixed
 time with amber and all-red - or **actuated** (new requirement, 2026-12-22):
 a detector zone before each stop line, where any car calls its phase and a
 car moving through holds the green a passage time more, between a minimum
