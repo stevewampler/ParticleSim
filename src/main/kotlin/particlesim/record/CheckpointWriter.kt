@@ -44,11 +44,14 @@ object CheckpointWriter {
                 val radiusVec = root.getVector(CheckpointSchema.RADIUS.name) as Float8Vector
                 val spawnVec = root.getVector(CheckpointSchema.SPAWN_TIME.name) as Float8Vector
                 val lifeVec = root.getVector(CheckpointSchema.LIFETIME.name) as Float8Vector
+                val spin = listOf(CheckpointSchema.WX, CheckpointSchema.WY, CheckpointSchema.WZ, CheckpointSchema.QW, CheckpointSchema.QX, CheckpointSchema.QY, CheckpointSchema.QZ)
+                    .map { root.getVector(it.name) as Float8Vector }
 
                 idVec.allocateNew(n)
                 pxVec.allocateNew(n); pyVec.allocateNew(n); pzVec.allocateNew(n)
                 vxVec.allocateNew(n); vyVec.allocateNew(n); vzVec.allocateNew(n)
                 massVec.allocateNew(n); radiusVec.allocateNew(n); spawnVec.allocateNew(n); lifeVec.allocateNew(n)
+                spin.forEach { it.allocateNew(n) }
 
                 checkpoint.particles.forEachIndexed { row, p ->
                     idVec.set(row, p.id)
@@ -58,6 +61,8 @@ object CheckpointWriter {
                     radiusVec.set(row, p.radius ?: Double.NaN)
                     spawnVec.set(row, p.spawnTime)
                     lifeVec.set(row, p.lifetime ?: Double.NaN)
+                    spin[0].set(row, p.angularVelocity.x); spin[1].set(row, p.angularVelocity.y); spin[2].set(row, p.angularVelocity.z)
+                    for (c in 0 until 4) spin[3 + c].set(row, p.orientation[c])
                 }
                 root.rowCount = n
 

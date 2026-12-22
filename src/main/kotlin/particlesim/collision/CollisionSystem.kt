@@ -62,7 +62,20 @@ data class ParticleColliderRule(
      * resting contact stops the sliding however lightly it's pressed, so a particle can hold on
      * any slope (fine for most scenes; grain piled on that stands in towers). */
     val staticLimit: Double = Double.POSITIVE_INFINITY,
+    /** Rolling contacts (§12.5): friction acts at the contact point rather than the centre, so
+     * it spins the particle (a solid sphere, `I = 2/5 m r²`) as well as slowing it - a ball
+     * pushed along the floor ends up rolling, not sliding. Off by default: then friction
+     * acts on the centre's velocity alone and nothing ever spins, as before. */
+    val rolling: Boolean = false,
+    /** Rolling resistance (§12.5), with [rolling]: a torque against the particle's roll, at
+     * most `rollingResistance · r · N` - roughly the tangent of the slope a ball stays on. */
+    val rollingResistance: Double = 0.0,
 )
+
+/** A solid sphere's `r²/I · m`: a tangential impulse at its rim changes the rim's speed by
+ * this much more than the centre's alone - with the centre's own, [ROLLING_SLIP] times. */
+internal const val SPHERE_SPIN = 2.5
+internal const val ROLLING_SLIP = 1.0 + SPHERE_SPIN
 
 /**
  * Resolves collisions as a step the *caller* runs after [particlesim.physics.Integrator.step]
@@ -96,7 +109,8 @@ class CollisionSystem(
                 if (store.isAsleep(id) && colliderStill) continue
                 val contact = rule.collider.contact(store.position(id), radius) ?: continue
                 if (store.isAsleep(id)) store.wake(id)
-                respond(store, id, rule.collider, contact, rule)
+                if (rule.rolling) respondRolling(store, id, rule.collider, contact, rule, radius)
+                else respond(store, id, rule.collider, contact, rule)
             }
         }
     }
@@ -149,5 +163,64 @@ class CollisionSystem(
 
         store.setVelocity(id, v + contact.normal * deltaRelVel + frictionDelta)
         store.setPosition(id, store.position(id) + contact.normal * (contact.penetration * rule.correctionFactor))
+    }
+
+    /** [respond] for a [ParticleColliderRule.rolling] contact: friction against the slip of the
+     * particle's rim at the contact point, `v - v_c - r ω×n`, which a tangential velocity change
+     * `Δv` changes by `3.5 Δv` (the centre's `Δv`, plus the spin it gives, `Δω = -2.5/r n×Δv`);
+     * then rolling resistance against the spin. Velocity-change units, as [respond]. */
+    private fun respondRolling(
+        store: ParticleStore,
+        id: Int,
+        collider: Collider,
+        contact: Contact,
+        rule: ParticleColliderRule,
+        radius: Double,
+    ) {
+        val n = contact.normal
+        val v = store.velocity(id)
+        val w = store.angularVelocity(id)
+        val relVelVector = v - collider.velocity
+        val relVel = relVelVector.dot(n)
+        val isResting = abs(relVel) < restVelocity && contact.penetration < restPenetration
+        val newRelVel = when {
+            isResting -> 0.0
+            relVel < 0.0 -> -rule.restitution * relVel / sqrt(1.0 + rule.compressionDamping)
+            else -> relVel / sqrt(1.0 + rule.extensionDamping)
+        }
+        val deltaRelVel = newRelVel - relVel
+        val pressed = abs(deltaRelVel)
+
+        val tangential = relVelVector - n * relVel
+        val slip = tangential - w.cross(n) * radius
+        val slipSpeed = slip.length()
+        val frictionDelta = if (slipSpeed > 1e-9) {
+            if (isResting) {
+                val f = rule.staticFriction.coerceIn(0.0, 1.0)
+                if (f > 0.0) {
+                    val stop = slipSpeed * f / ROLLING_SLIP
+                    val limit = rule.staticLimit * pressed
+                    slip * (-min(stop, limit) / slipSpeed)
+                } else Vector3.ZERO
+            } else if (rule.kineticFriction > 0.0) {
+                slip * (-min(rule.kineticFriction * pressed, slipSpeed / ROLLING_SLIP) / slipSpeed)
+            } else Vector3.ZERO
+        } else Vector3.ZERO
+        var spun = w - n.cross(frictionDelta) * (SPHERE_SPIN / radius)
+
+        // Rolling resistance: against the roll (spin about the normal is left alone), at most
+        // what stops it.
+        if (rule.rollingResistance > 0.0) {
+            val roll = spun - n * spun.dot(n)
+            val rollSpeed = roll.length()
+            if (rollSpeed > 1e-12) {
+                val brake = min(SPHERE_SPIN * rule.rollingResistance * pressed / radius, rollSpeed)
+                spun -= roll * (brake / rollSpeed)
+            }
+        }
+
+        store.setVelocity(id, v + n * deltaRelVel + frictionDelta)
+        store.setAngularVelocity(id, spun)
+        store.setPosition(id, store.position(id) + n * (contact.penetration * rule.correctionFactor))
     }
 }

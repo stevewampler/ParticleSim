@@ -73,8 +73,11 @@ class Integrator(
         for (c in constraints) c.applyVelocity(store, groups, t)
 
         for (id in live) {
-            if (store.isAsleepAt(store.slotOf(id))) continue
+            val slot = store.slotOf(id)
+            if (store.isAsleepAt(slot)) continue
             store.setPosition(id, store.position(id) + store.velocity(id) * dt)
+            // A spinning particle (§12.5's rolling contacts) turns; one that isn't is untouched.
+            store.advanceOrientationAt(slot, dt)
         }
         for (c in constraints) c.applyPosition(store, groups, t)
 

@@ -46,6 +46,8 @@ object CheckpointReader {
                     val radiusVec = root.getVector(CheckpointSchema.RADIUS.name) as Float8Vector
                     val spawnVec = root.getVector(CheckpointSchema.SPAWN_TIME.name) as Float8Vector
                     val lifeVec = root.getVector(CheckpointSchema.LIFETIME.name) as Float8Vector
+                    val spin = listOf(CheckpointSchema.WX, CheckpointSchema.WY, CheckpointSchema.WZ, CheckpointSchema.QW, CheckpointSchema.QX, CheckpointSchema.QY, CheckpointSchema.QZ)
+                        .map { root.getVector(it.name) as Float8Vector }
 
                     return (0 until root.rowCount).map { row ->
                         CheckpointParticle(
@@ -56,6 +58,8 @@ object CheckpointReader {
                             radius = radiusVec.get(row).let { if (it.isNaN()) null else it },
                             spawnTime = spawnVec.get(row),
                             lifetime = lifeVec.get(row).let { if (it.isNaN()) null else it },
+                            angularVelocity = Vector3(spin[0].get(row), spin[1].get(row), spin[2].get(row)),
+                            orientation = (3 until 7).map { spin[it].get(row) },
                         )
                     }
                 }

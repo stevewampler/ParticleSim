@@ -32,11 +32,19 @@ internal object CheckpointSchema {
     val RADIUS: Field = float64("radius") // NaN = unset
     val SPAWN_TIME: Field = float64("spawn_time")
     val LIFETIME: Field = float64("lifetime") // NaN = unset
+    val WX: Field = float64("wx")
+    val WY: Field = float64("wy")
+    val WZ: Field = float64("wz")
+    val QW: Field = float64("qw")
+    val QX: Field = float64("qx")
+    val QY: Field = float64("qy")
+    val QZ: Field = float64("qz")
 
-    const val FORMAT_VERSION = "1"
+    /** 2: spin (angular velocity and orientation) added, §12.5. */
+    const val FORMAT_VERSION = "2"
 
     val SCHEMA = Schema(
-        listOf(ID, PX, PY, PZ, VX, VY, VZ, MASS, RADIUS, SPAWN_TIME, LIFETIME),
+        listOf(ID, PX, PY, PZ, VX, VY, VZ, MASS, RADIUS, SPAWN_TIME, LIFETIME, WX, WY, WZ, QW, QX, QY, QZ),
         mapOf("particlesim.format_version" to FORMAT_VERSION),
     )
 }

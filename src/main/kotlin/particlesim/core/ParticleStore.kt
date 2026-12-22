@@ -45,6 +45,17 @@ class ParticleStore(private val onWarning: (String) -> Unit = { System.err.print
     private val accY = GrowableDoubleArray()
     private val accZ = GrowableDoubleArray()
 
+    // Spin (§12.5's rolling contacts): angular velocity, rad/s, and orientation, a unit
+    // quaternion (w, x, y, z) - both zero/identity for a particle nothing has turned, which is
+    // every particle in a scene without rolling contacts.
+    private val angX = GrowableDoubleArray()
+    private val angY = GrowableDoubleArray()
+    private val angZ = GrowableDoubleArray()
+    private val rotW = GrowableDoubleArray()
+    private val rotX = GrowableDoubleArray()
+    private val rotY = GrowableDoubleArray()
+    private val rotZ = GrowableDoubleArray()
+
     private val massArr = GrowableDoubleArray()
     private val radiusArr = GrowableDoubleArray() // NaN = unset
     private val spawnTimeArr = GrowableDoubleArray()
@@ -89,6 +100,7 @@ class ParticleStore(private val onWarning: (String) -> Unit = { System.err.print
         posX[slot] = position.x; posY[slot] = position.y; posZ[slot] = position.z
         velX[slot] = velocity.x; velY[slot] = velocity.y; velZ[slot] = velocity.z
         accX[slot] = 0.0; accY[slot] = 0.0; accZ[slot] = 0.0
+        clearSpin(slot)
 
         massArr[slot] = evaluateMassGuarded(mass, spawnTime, id)
         setOrClearExpr(massExprs, id, mass)
@@ -166,6 +178,50 @@ class ParticleStore(private val onWarning: (String) -> Unit = { System.err.print
         val s = slotOf(id); velX[s] = value.x; velY[s] = value.y; velZ[s] = value.z
     }
 
+    // --- Spin (§12.5) ---------------------------------------------------------------------
+
+    /** [id]'s angular velocity, rad/s - zero unless a rolling contact (§12.5) has turned it. */
+    fun angularVelocity(id: Int): Vector3 = slotOf(id).let { Vector3(angX[it], angY[it], angZ[it]) }
+    fun setAngularVelocity(id: Int, value: Vector3) {
+        val s = slotOf(id); angX[s] = value.x; angY[s] = value.y; angZ[s] = value.z
+    }
+    internal fun wxAt(slot: Int): Double = angX[slot]
+    internal fun wyAt(slot: Int): Double = angY[slot]
+    internal fun wzAt(slot: Int): Double = angZ[slot]
+    internal fun setAngularVelocityAt(slot: Int, x: Double, y: Double, z: Double) { angX[slot] = x; angY[slot] = y; angZ[slot] = z }
+
+    /** [id]'s orientation as a unit quaternion `[w, x, y, z]` - `[1, 0, 0, 0]` until it turns. */
+    fun orientation(id: Int): DoubleArray = slotOf(id).let { doubleArrayOf(rotW[it], rotX[it], rotY[it], rotZ[it]) }
+    fun setOrientation(id: Int, q: DoubleArray) {
+        val s = slotOf(id); rotW[s] = q[0]; rotX[s] = q[1]; rotY[s] = q[2]; rotZ[s] = q[3]
+    }
+
+    /** Turns the particle in [slot] through its angular velocity for [dt] - exactly, by the
+     * rotation `|ω| dt` about `ω`, then renormalised. Nothing to do (and nothing done) while it
+     * isn't spinning. */
+    internal fun advanceOrientationAt(slot: Int, dt: Double) {
+        val wx = angX[slot]; val wy = angY[slot]; val wz = angZ[slot]
+        if (wx == 0.0 && wy == 0.0 && wz == 0.0) return
+        val speed = kotlin.math.sqrt(wx * wx + wy * wy + wz * wz)
+        val half = speed * dt / 2
+        val c = kotlin.math.cos(half); val k = kotlin.math.sin(half) / speed
+        val dw = c; val dx = wx * k; val dy = wy * k; val dz = wz * k
+        val qw = rotW[slot]; val qx = rotX[slot]; val qy = rotY[slot]; val qz = rotZ[slot]
+        // dq q
+        var nw = dw * qw - dx * qx - dy * qy - dz * qz
+        var nx = dw * qx + dx * qw + dy * qz - dz * qy
+        var ny = dw * qy - dx * qz + dy * qw + dz * qx
+        var nz = dw * qz + dx * qy - dy * qx + dz * qw
+        val inv = 1 / kotlin.math.sqrt(nw * nw + nx * nx + ny * ny + nz * nz)
+        nw *= inv; nx *= inv; ny *= inv; nz *= inv
+        rotW[slot] = nw; rotX[slot] = nx; rotY[slot] = ny; rotZ[slot] = nz
+    }
+
+    private fun clearSpin(slot: Int) {
+        angX[slot] = 0.0; angY[slot] = 0.0; angZ[slot] = 0.0
+        rotW[slot] = 1.0; rotX[slot] = 0.0; rotY[slot] = 0.0; rotZ[slot] = 0.0
+    }
+
     fun acceleration(id: Int): Vector3 = slotOf(id).let { Vector3(accX[it], accY[it], accZ[it]) }
     fun setAcceleration(id: Int, value: Vector3) {
         val s = slotOf(id); accX[s] = value.x; accY[s] = value.y; accZ[s] = value.z
@@ -230,6 +286,7 @@ class ParticleStore(private val onWarning: (String) -> Unit = { System.err.print
         val slot = slotOf(id)
         asleepSlots.set(slot)
         velX[slot] = 0.0; velY[slot] = 0.0; velZ[slot] = 0.0
+        angX[slot] = 0.0; angY[slot] = 0.0; angZ[slot] = 0.0
     }
 
     /** Wakes [id] (if asleep), and starts its time at rest again from zero, so it has to be
@@ -286,6 +343,8 @@ class ParticleStore(private val onWarning: (String) -> Unit = { System.err.print
         radius: Double?,
         spawnTime: Double,
         lifetime: Double?,
+        angularVelocity: Vector3 = Vector3.ZERO,
+        orientation: DoubleArray = doubleArrayOf(1.0, 0.0, 0.0, 0.0),
     ) {
         require(!idToSlot.containsKey(id)) { "particle $id already exists" }
         val slot = if (freeSlots.isNotEmpty()) freeSlots.removeLast() else allocateSlot()
@@ -296,6 +355,8 @@ class ParticleStore(private val onWarning: (String) -> Unit = { System.err.print
         posX[slot] = position.x; posY[slot] = position.y; posZ[slot] = position.z
         velX[slot] = velocity.x; velY[slot] = velocity.y; velZ[slot] = velocity.z
         accX[slot] = 0.0; accY[slot] = 0.0; accZ[slot] = 0.0
+        angX[slot] = angularVelocity.x; angY[slot] = angularVelocity.y; angZ[slot] = angularVelocity.z
+        rotW[slot] = orientation[0]; rotX[slot] = orientation[1]; rotY[slot] = orientation[2]; rotZ[slot] = orientation[3]
 
         massArr[slot] = mass
         radiusArr[slot] = radius ?: Double.NaN
@@ -359,6 +420,8 @@ class ParticleStore(private val onWarning: (String) -> Unit = { System.err.print
         posX.add(0.0); posY.add(0.0); posZ.add(0.0)
         velX.add(0.0); velY.add(0.0); velZ.add(0.0)
         accX.add(0.0); accY.add(0.0); accZ.add(0.0)
+        angX.add(0.0); angY.add(0.0); angZ.add(0.0)
+        rotW.add(1.0); rotX.add(0.0); rotY.add(0.0); rotZ.add(0.0)
         massArr.add(0.0)
         radiusArr.add(Double.NaN)
         spawnTimeArr.add(0.0)
