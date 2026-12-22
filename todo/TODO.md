@@ -7167,11 +7167,39 @@ in each line's size note. Vortex smoke rings is the suggested first one.
         gravity, springs form/yield/break past h, honey slumps slower than
         water and nothing passes the floor, sticky walls hold honey and
         slime and not water), `StickyFluidSceneTest`.
-      - Gaps: a thin stream doesn't break into drops (Rayleigh-Plateau):
-        two or three particles across, a column in zero gravity retracts
-        into one blob instead; that needs finer particles. Slime that's
-        soft enough to drip slumps when dropped (a stiffer one keeps its
-        shape but never drips).
+      - Earlier gaps, now done (below): a thin stream not breaking into
+        drops, and slime either dripping or keeping its shape, not both.
+- [x] **Drops and slime** (§5.5, `sticky-drops`, 2026-12-22):
+      - **Stream**: `StickyFluid.Setup.STREAM` pours from a hexagonal
+        nozzle (`nozzleRings` 1: seven particles) a layer each time the last
+        has moved a spacing, at `nozzleSpeed` 1 m/s, into a drain at 5 cm
+        that removes what reaches it. Gravity thins the jet as it falls and
+        it pinches off: measured over 4 s, the jet holds together 0.29 m on
+        average and drops are falling in 62 of 80 looks. Faster or thicker
+        jets (1.1 m/s, or 2 rings at 0.4 m/s) reach the drain unbroken
+        about half the time; the zero-gravity column (not retested) still
+        retracts. `streamAndDrops()` and `streamLength()` measure it.
+      - **Slime**: the fall from the shelf was the whole sheet peeling off
+        (all 784 at once) before the slime itself gave - stickiness 20000
+        let go first. At 60000 it holds, and the slime creeps. It's now a
+        Maxwell fluid: springs 50000, plasticity 25/s, no yield. Measured:
+        first drip at 5.8 s on a strand to the floor (0.99 m), 445 of 784
+        fallen by 15 s with a film left; dropped, the top stands at 0.094 m
+        a second after landing (old slime 0.054, water 0.029; block 0.18).
+        The trade-off between them is the Maxwell one - creep rate goes as
+        plasticity over stiffness - so stiffer and faster together helped
+        up to about 50000, then flattened out. Any yield (≥ 0.5%) only
+        delayed the drip, and 3% stopped it.
+      - **Scene**: `setup` gains `stream`, with a `drops` readout.
+      - **Tests**: `ViscoelasticFluidTest` +2 (slime drips after 2 s on a
+        strand over 0.5 m with a film left, and dropped stands 2.5x water's
+        and 1.5x the old slime's; the poured water stream has drops in most
+        looks and holds under 0.6 m on average), the spring test pinned to
+        its own yield and rate; `StickyFluidSceneTest` +1 (stream).
+      - **Viewer**: the server keeps real time in every setup (11-15 ms a
+        frame for the slime drop), but the headless browser's surface does
+        not: slime drop shows at 0.28 of real time (main's slime: 0.48),
+        drip and stream at 1.0. The taller mound is the heavier surface.
 - [x] **Rolling grains** (§12.5/§9.3, `rolling-grains`, 2026-12-21; scene
       `rollingGrains`):
       - **Store**: angular velocity and an orientation quaternion per

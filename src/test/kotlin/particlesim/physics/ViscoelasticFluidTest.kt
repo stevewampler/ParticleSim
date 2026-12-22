@@ -62,7 +62,7 @@ class ViscoelasticFluidTest {
         val store = ParticleStore(); val groups = Groups()
         val a = store.create(position = Vector3.ZERO).also { groups.add("f", it) }
         val b = store.create(position = Vector3(s, 0.0, 0.0)).also { groups.add("f", it) }
-        val slime = StickyFluid.SLIME.copy(stiffness = 0.0, nearStiffness = 0.0, linearViscosity = 0.0, quadraticViscosity = 0.0)
+        val slime = StickyFluid.SLIME.copy(stiffness = 0.0, nearStiffness = 0.0, linearViscosity = 0.0, quadraticViscosity = 0.0, yieldRatio = 0.1, plasticity = 3.0)
         val fluid = ViscoelasticFluid("f", s, slime, gravity = Vector3.ZERO)
         fluid.step(store, groups, 0.001)
         assertTrue(fluid.hasSpring(a, b))
@@ -96,14 +96,51 @@ class ViscoelasticFluidTest {
     }
 
     @Test
-    fun `sticky walls hold honey and slime up a while, water falls straight off`() {
-        val water = StickyFluid(StickyFluid.WATER); val honey = StickyFluid(StickyFluid.HONEY); val slime = StickyFluid(StickyFluid.SLIME)
-        repeat(30) { water.step(); honey.step(); slime.step() }
+    fun `sticky walls hold honey up a while, water falls straight off`() {
+        val water = StickyFluid(StickyFluid.WATER); val honey = StickyFluid(StickyFluid.HONEY)
+        repeat(30) { water.step(); honey.step() }
         assertTrue(water.fallen() > 0.9 * water.ids.size, "${water.fallen()} water fallen in half a second")
         assertTrue(honey.fallen() < 0.1 * honey.ids.size, "${honey.fallen()} honey fallen")
-        // Slime hangs in a long strand before it goes.
-        var longest = 0.0
-        repeat(30) { slime.step(); longest = maxOf(longest, slime.hangingDepth()) }
-        assertTrue(longest > 0.15, "slime hung ${"%.2f".format(longest)} m")
+    }
+
+    @Test
+    fun `slime under a shelf creeps into a long strand and drips, leaving a film - and dropped, keeps its shape`() {
+        val drip = StickyFluid(StickyFluid.SLIME)
+        var firstDrip = -1.0; var longest = 0.0
+        while (drip.time < 10.0) {
+            drip.step()
+            longest = maxOf(longest, drip.hangingDepth())
+            if (firstDrip < 0 && drip.fallen() > 20) firstDrip = drip.time
+        }
+        assertTrue(firstDrip > 2.0, "not peeled straight off: first drip at ${"%.2f".format(firstDrip)} s")
+        assertTrue(drip.fallen() > 0.2 * drip.ids.size, "it drips: ${drip.fallen()} fallen in 10 s")
+        assertTrue(drip.fallen() < 0.8 * drip.ids.size, "a film stays: ${drip.fallen()} fallen")
+        assertTrue(longest > 0.5, "on a strand ${"%.2f".format(longest)} m long")
+
+        // Dropped, it lands in a mound - over half again as tall as water's puddle and twice the
+        // height of springs that give way fast (the old slime: stiffness 1500, plasticity 3).
+        fun top(material: ViscoelasticFluid.Material): Double {
+            val f = StickyFluid(material, StickyFluid.Setup.DROP)
+            while (f.time < 1.5) f.step()
+            return f.ids.maxOf { f.store.position(it).y }
+        }
+        val slime = top(StickyFluid.SLIME); val water = top(StickyFluid.WATER)
+        val soft = top(StickyFluid.SLIME.copy(springStiffness = 1500.0, yieldRatio = 0.1, plasticity = 3.0, stickiness = 20000.0))
+        assertTrue(slime > 0.08 && slime > 2.5 * water && slime > 1.5 * soft, "tops a second after landing: slime $slime, soft slime $soft, water $water")
+    }
+
+    @Test
+    fun `a stream of water poured from a nozzle pinches off into drops below it`() {
+        val f = StickyFluid(StickyFluid.WATER, StickyFluid.Setup.STREAM)
+        repeat(60) { f.step() }
+        var withDrops = 0; var length = 0.0; var samples = 0
+        repeat(60) {
+            repeat(3) { f.step() }
+            if (f.streamAndDrops().second.isNotEmpty()) withDrops++
+            length += f.streamLength(); samples++
+        }
+        assertTrue(withDrops > samples / 2, "drops falling in $withDrops of $samples looks")
+        assertTrue(length / samples < 0.6, "the jet holds together ${"%.2f".format(length / samples)} m on average, not to the drain")
+        assertTrue(f.ids.all { f.store.position(it).y >= StickyFluid.DRAIN_Y }, "the drain takes what reaches it")
     }
 }

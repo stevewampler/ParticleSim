@@ -699,8 +699,14 @@ optionally sticky - liquid near one is pulled onto it, so it hangs from
 a ceiling. Neighbours come from the shared spatial grid (§9.3); the
 relaxation is Gauss-Seidel in the group's order on one thread, and
 springs are kept in the order they formed, so the result is fixed (§11).
-The `stickyFluid` scene (§9.6): a layer under a shelf or a block dropped
-in a box.
+The `stickyFluid` scene (§9.6): a layer under a shelf, a block dropped
+in a box, or a stream poured from a nozzle (new requirement, 2026-12-22)
+into a drain that takes the liquid away - particles made and removed as
+it runs (§14) - whose water jet pinches off into drops below it. **Slime**
+is a Maxwell fluid: stiff springs that give way with no yield, but slowly,
+so it's elastic over a fraction of a second and flows over seconds - it
+creeps into a strand and drips from a shelf it holds hard enough not to
+peel off whole, and dropped, it lands in a mound rather than splatting.
 
 ### 5.6 Flocking
 
@@ -2598,7 +2604,9 @@ turbulence divergence-free, at its RMS, smooth in space and changing over
 its eddy time, §5.2; a sticky liquid's surface tension rounding a cube
 into a ball with no gravity, its springs forming at neighbours' distance,
 yielding past the yield ratio and breaking past `h`, honey slumping slower
-than water, and sticky walls holding honey and slime up, §5.5). A custom emitter's
+than water, sticky walls holding honey up, slime dripping from a shelf
+on a long strand after seconds yet keeping its shape dropped, and a
+poured water stream pinching into drops, §5.5). A custom emitter's
 checkpoint (§9.5, §14.1) is tested end to end: run, capture, write and
 read back, restore into a fresh one, and both carry on identically to the
 bit. These

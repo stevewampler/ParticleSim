@@ -20,8 +20,10 @@ import particlesim.render.SceneRegistry
  * Options, each starting again: `liquid` (water, honey, slime) and `setup` - `drip`, a layer stuck
  * under a shelf (water falls straight off in drops, honey hangs a second and then pours, slime
  * stretches into a long strand and lets go), or `drop`, a block dropped into a box (water
- * splashes and spreads, honey splats and stays put, slime lands in one wobbling piece).
- * Readouts: time, how much has fallen from the shelf, and slime's springs.
+ * splashes and spreads, honey splats and stays put, slime lands in one wobbling piece), or
+ * `stream`, poured from a nozzle into a drain (water's jet holds together a few tenths of a metre
+ * and then pinches into drops; honey and slime fall in a rope).
+ * Readouts: time, how much has fallen from the shelf, the drops in the air, and slime's springs.
  */
 class StickyFluidScene : DemoScene {
     private inner class Built(val liquidName: String, val setupName: String) {
@@ -30,6 +32,7 @@ class StickyFluidScene : DemoScene {
             StickyFluid.Setup.DRIP -> square(StickyFluid.SHELF_Y, SHELF_HALF) + square(0.0, FLOOR_HALF)
             StickyFluid.Setup.DROP -> square(0.0, StickyFluid.BOX_HALF) + square(BOX_TOP, StickyFluid.BOX_HALF) +
                 listOf(-1.0, 1.0).flatMap { sx -> listOf(-1.0, 1.0).map { sz -> post(sx, sz) } }
+            StickyFluid.Setup.STREAM -> square(StickyFluid.NOZZLE_Y + StickyFluid.SPACING, NOZZLE_HALF) + square(StickyFluid.DRAIN_Y, DRAIN_HALF)
         }
         val registry = SceneRegistry.build(groups = fluid.groups, lights = LIGHTS)
 
@@ -64,7 +67,7 @@ class StickyFluidScene : DemoScene {
         val b = built
         val f = b.fluid
         return SceneFrame(
-            camera = if (f.setup == StickyFluid.Setup.DRIP) DRIP_CAMERA else DROP_CAMERA,
+            camera = if (f.setup == StickyFluid.Setup.DROP) DROP_CAMERA else DRIP_CAMERA,
             connections = b.outline,
             connectionStyles = b.outline.associateWith { FRAME_STYLE },
             visibleIds = emptySet(),
@@ -78,6 +81,7 @@ class StickyFluidScene : DemoScene {
             readouts = listOfNotNull(
                 SceneReadout(TIME_READOUT, "s", f.time),
                 if (f.setup == StickyFluid.Setup.DRIP) SceneReadout(FALLEN_READOUT, "%", 100.0 * f.fallen() / f.ids.size, note = "of the layer, fallen from the shelf") else null,
+                if (f.setup == StickyFluid.Setup.STREAM) SceneReadout(DROPS_READOUT, "", f.streamAndDrops().second.size.toDouble(), note = "pinched off the stream, falling") else null,
                 if (f.material.springStiffness > 0) SceneReadout(SPRINGS_READOUT, "", f.fluid.springCount.toDouble(), note = "between neighbours: form, stretch, give and snap") else null,
             ),
             registry = b.registry,
@@ -89,17 +93,20 @@ class StickyFluidScene : DemoScene {
         val LIQUIDS = linkedMapOf("water" to StickyFluid.WATER, "honey" to StickyFluid.HONEY, "slime" to StickyFluid.SLIME)
         const val DEFAULT_LIQUID = "slime"
         const val SETUP_OPTION = "setup"
-        val SETUPS = linkedMapOf("drip" to StickyFluid.Setup.DRIP, "drop" to StickyFluid.Setup.DROP)
+        val SETUPS = linkedMapOf("drip" to StickyFluid.Setup.DRIP, "drop" to StickyFluid.Setup.DROP, "stream" to StickyFluid.Setup.STREAM)
         const val DEFAULT_SETUP = "drip"
         const val TIME_READOUT = "time"
         const val FALLEN_READOUT = "fallen"
         const val SPRINGS_READOUT = "springs"
+        const val DROPS_READOUT = "drops"
 
         /** The surface's blobs, in particle spacings. */
         const val SURFACE_RADIUS = 1.3
         const val SHELF_HALF = 0.25
         const val FLOOR_HALF = 0.6
         const val BOX_TOP = 0.3
+        const val NOZZLE_HALF = 0.06
+        const val DRAIN_HALF = 0.25
         val COLORS = mapOf(
             "water" to Color(0.25, 0.5, 0.9),
             "honey" to Color(0.85, 0.55, 0.1),

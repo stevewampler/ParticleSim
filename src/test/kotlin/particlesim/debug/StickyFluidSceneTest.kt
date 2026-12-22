@@ -33,4 +33,16 @@ class StickyFluidSceneTest {
         assertEquals(listOf("time"), frame.readouts.map { it.name })
         assertEquals(12, frame.connections.size, "the box")
     }
+
+    @Test
+    fun `the stream setup pours from a nozzle and counts the drops`() {
+        val scene = StickyFluidScene()
+        scene.handleControl(SceneControlMessage.SetSceneOption("setup", "stream"), 0.0)
+        scene.handleControl(SceneControlMessage.SetSceneOption("liquid", "water"), 0.0)
+        repeat(60) { scene.step(it * scene.dt) }
+        val frame = scene.frame(1.0)
+        assertTrue(frame.liquid!!.ids.isNotEmpty(), "poured")
+        assertEquals(listOf("time", "drops"), frame.readouts.map { it.name })
+        assertEquals(8, frame.connections.size, "the nozzle and the drain")
+    }
 }
