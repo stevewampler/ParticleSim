@@ -89,7 +89,28 @@ class MolecularDynamics(
             history.addLast(travelX + travelY + travelZ)
             if (history.size > PHASE_WINDOW) history.removeFirst()
         }
+        if (steps % PRESSURE_EVERY == 0L) {
+            pressures.addLast(pressure())
+            if (pressures.size > PRESSURE_SAMPLES) pressures.removeFirst()
+        }
     }
+
+    /** [pressure] every [PRESSURE_EVERY] steps, the last [PRESSURE_WINDOW] τ's worth. */
+    private val pressures = ArrayDeque<Double>()
+
+    /**
+     * The pressure in the box now, ε/σ³ - the virial's: `P = (Σ m v² + W) / 3V`, `W` the
+     * Lennard-Jones virial ([LennardJones.virial]). With a droplet in its vapour it's the vapour's
+     * pressure, the droplet's own pushing and pulling cancelling across it.
+     */
+    fun pressure(): Double {
+        val twiceKinetic = ids.sumOf { val v = store.velocity(it); store.mass(it) * v.dot(v) }
+        return (twiceKinetic + lennardJones.virial(store, groups)) / (3 * box.size.x * box.size.y * box.size.z)
+    }
+
+    /** [pressure] averaged over the last [PRESSURE_WINDOW] τ (or since the start), ε/σ³: one
+     * moment's swings by its own size for so few atoms. */
+    fun averagePressure(): Double = if (pressures.isEmpty()) pressure() else pressures.average()
 
     /** The atoms' kinetic energy, ε. */
     fun kineticEnergy(): Double = ids.sumOf { val v = store.velocity(it); 0.5 * store.mass(it) * v.dot(v) }
@@ -139,5 +160,12 @@ class MolecularDynamics(
         const val PHASE_WINDOW = 10
         /** σ an atom must travel in [PHASE_WINDOW] to count as liquid. */
         const val LIQUID_TRAVEL = 0.7
+        /** Steps between [pressure]'s samples for [averagePressure]: ten a τ. */
+        const val PRESSURE_EVERY = 20L
+        /** τ [averagePressure] averages over. */
+        const val PRESSURE_WINDOW = 10
+        private const val PRESSURE_SAMPLES = (PRESSURE_WINDOW * STEPS_PER_TAU / PRESSURE_EVERY).toInt()
+        /** ε/σ³ for argon in bar: 119.8 K · k over (0.3405 nm)³. */
+        const val PRESSURE_BAR = 1.380649e-23 * EPSILON_K / (3.405e-10 * 3.405e-10 * 3.405e-10) / 1e5
     }
 }

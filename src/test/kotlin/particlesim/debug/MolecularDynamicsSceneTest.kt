@@ -15,7 +15,7 @@ class MolecularDynamicsSceneTest {
         val frame = scene.frame(scene.dt)
         assertEquals(381, frame.visibleIds!!.size)
         assertEquals(12, frame.connections.size, "the box's edges")
-        assertEquals(listOf("time", "temperature", "crystal", "liquid", "vapour", "energy"), frame.readouts.map { it.name })
+        assertEquals(listOf("time", "temperature", "crystal", "liquid", "vapour", "energy", "pressure"), frame.readouts.map { it.name })
         assertEquals(381.0, frame.readouts[2].value, "a crystal to begin with")
         assertEquals(36.0, frame.controls.single().value, 1e-9)
         assertTrue(frame.registry!!.forces.keys.containsAll(listOf("Lennard-Jones", "heat bath")))
