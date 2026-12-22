@@ -495,6 +495,26 @@ targeted for visualization.
   (§9.3), so the same cloud can be split into thousands of macroparticles
   (the weight scaled to keep its charge, the softening its spacing).
 
+- **Vortex particles** (new requirement, 2026-12-21): an inviscid flow
+  carried by its vorticity. Each particle of a group carries a vorticity
+  strength `α` (a vector, kept by the method by id), and the velocity
+  anywhere is the Biot-Savart law's sum over them, softened over a core
+  `σ` (the Rosenhead-Moore kernel): `u(x) = (1/4π) Σ αⱼ × (x − xⱼ) /
+  (|x − xⱼ|² + σ²)^{3/2}`. The particles don't accelerate: each step sets
+  their velocity to the flow's and moves them (second-order Runge-Kutta),
+  and the flow stretches their vorticity, `dα/dt = (α · ∇) u`, from the
+  same sum's gradient. Tracers (smoke) go wherever the flow takes them. It
+  has the shape of softened gravity's sum, so it's summed by the same
+  Barnes-Hut tree (§9.3), each cell carrying its strengths' sum at their
+  centre weighted by their size - for the tracers; the particles' flow on
+  each other is summed exactly by default, as the tree's slightly
+  unsymmetric errors seed waves that, with no viscosity, break rings up.
+  A wall is the method of images: each particle mirrored behind it with
+  its strength reflected, so nothing flows through. Each target's sum is
+  its own, so runs of them share the thread pool with the same result for
+  any thread count (§11). The `smokeRings` scene (§9.6): one ring, two
+  leapfrogging, or one spreading on a wall.
+
 ### 5.3 Custom forces `[stretch]`
 Expression-defined force fields for cases not covered above, plus the
 plugin escape hatch from §4.1 for arbitrary JVM logic.
@@ -2463,6 +2483,11 @@ integrator's accuracy (§13.1).
   with the reactions' centre under its centre of mass, and tips when its
   centre of mass passes over the support outline's edge - the load that
   does it is the moment balance about that edge.
+- **Kelvin's ring speed**: a thin vortex ring (§5.2) of circulation `Γ`,
+  radius `R` and core `σ` travels at `Γ/(4πR)(ln(8R/σ) − 1)` - the
+  constant is the core's, 1 for this kernel, found by summing over a
+  finely divided ring. It keeps its radius and its impulse `½ Σ x × α`
+  as it goes, and the stretching matches the flow's gradient.
 - **Energy/momentum conservation**: promotes the runtime diagnostic
   already required in §11/§13.5 from *logged* to *asserted* — a closed
   spring-only system without damping should conserve energy within a
