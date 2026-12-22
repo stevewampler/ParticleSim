@@ -5,6 +5,7 @@ import particlesim.core.ParticleStore
 import particlesim.core.ScalarExpr
 import particlesim.core.Vector3
 import particlesim.physics.BeamBending
+import particlesim.physics.ColumnShear
 import particlesim.physics.MomentJoints
 import particlesim.physics.Truss
 import particlesim.surface.Triangle
@@ -64,15 +65,15 @@ class BracedFrame(
 ) {
     /** What holds the frame up sideways: X-braced outside walls, or rigid beam-to-column joints
      * ([MomentJoints]) with no wall braces at all - in steel, or in reinforced concrete. */
-    enum class Lateral { BRACED, MOMENT, CONCRETE }
+    enum class Lateral { BRACED, MOMENT, CONCRETE, OLD_CONCRETE }
 
     /** Whether joints, not braces, hold it up sideways. */
     val isMomentFrame: Boolean get() = lateral != Lateral.BRACED
-    private val concrete = lateral == Lateral.CONCRETE
+    private val concrete = lateral == Lateral.CONCRETE || lateral == Lateral.OLD_CONCRETE
     private val floorLoad = if (concrete) CONCRETE_FLOOR_LOAD else FLOOR_LOAD
     /** What each column's mid-height node weighs: a steel frame's is the floors' mass shifted onto
      * it (so the total doesn't change), a concrete frame's the column's own concrete. */
-    private val columnPieceMass = when (lateral) { Lateral.BRACED -> if (bentColumns) BRACED_COLUMN_NODE_MASS else 0.0; Lateral.MOMENT -> STEEL_COLUMN_NODE_MASS; Lateral.CONCRETE -> CONCRETE_COLUMN_MASS }
+    private val columnPieceMass = when (lateral) { Lateral.BRACED -> if (bentColumns) BRACED_COLUMN_NODE_MASS else 0.0; Lateral.MOMENT -> STEEL_COLUMN_NODE_MASS; Lateral.CONCRETE, Lateral.OLD_CONCRETE -> CONCRETE_COLUMN_MASS }
     /** Whether the steel columns' mid-height nodes take their mass from the floors. */
     private val steelColumnNodes = lateral == Lateral.MOMENT || (lateral == Lateral.BRACED && bentColumns)
 
@@ -194,7 +195,7 @@ class BracedFrame(
         for (level in 1..STOREYS) {
             val braceArea = wallBraceArea(level)
             // Columns up to this level (a moment frame's in two pieces, through its column node).
-            val columnArea = when (lateral) { Lateral.BRACED -> COLUMN_AREA; Lateral.MOMENT -> MOMENT_COLUMN_AREA; Lateral.CONCRETE -> CONCRETE_COLUMN_AREA }
+            val columnArea = when (lateral) { Lateral.BRACED -> COLUMN_AREA; Lateral.MOMENT -> MOMENT_COLUMN_AREA; Lateral.CONCRETE, Lateral.OLD_CONCRETE -> CONCRETE_COLUMN_AREA }
             for (ix in 0..BAYS_X) for (iz in 0..BAYS_Z) {
                 val m = columnNode(ix, iz, level)
                 if (m == null) member(node[ix][iz][level - 1], node[ix][iz][level], columnArea, Part.COLUMN, level)
@@ -319,6 +320,37 @@ class BracedFrame(
         bendStoreys = storeyOf
         bendPieces = pieces
     }
+    /**
+     * A concrete frame's columns failing in shear, then losing their load ([ColumnShear]): each
+     * column of each storey, its joints at both ends and its bend. ACI 318's strength with the
+     * frame's ties - a modern frame's close hoops ([MODERN_TIES]: stronger in shear than in bending,
+     * so it never fails this way) or a 1960s frame's ties ([OLD_TIES]: weaker, so it does); after
+     * shear failure, Elwood and Moehle's drift for its axial load. Null for steel.
+     */
+    val columnShear: ColumnShear? = if (!concrete) null else {
+        val ties = if (lateral == Lateral.OLD_CONCRETE) OLD_TIES else MODERN_TIES
+        val strength = ColumnShear.aciShearStrength(CONCRETE_STRENGTH, CONCRETE_COLUMN_WIDTH, CONCRETE_COLUMN_WIDTH, CONCRETE_COLUMN_EFFECTIVE_DEPTH, ties.area, ties.yieldStress, ties.spacing)
+        val drift = ColumnShear.elwoodMoehleDrift(ties.area, ties.yieldStress, CONCRETE_COLUMN_CORE, ties.spacing)
+        val m = mid!!
+        val j = joints!!.joints
+        val list = ArrayList<ColumnShear.Column>()
+        var bend = 0
+        for (ix in 0..BAYS_X) for (iz in 0..BAYS_Z) for (storey in 1..STOREYS) {
+            val bottom = node[ix][iz][storey - 1]; val c = m[ix][iz][storey - 1]; val top = node[ix][iz][storey]
+            list += ColumnShear.Column(
+                bottom, c, top,
+                bottomJoints = j.indices.filter { j[it].a == c && j[it].node == bottom },
+                topJoints = j.indices.filter { j[it].a == c && j[it].node == top },
+                bend = bend++,
+                lower = memberIndex.getValue(bottom to c), upper = memberIndex.getValue(c to top),
+                shearStrength = strength, axialFailureDrift = drift, plasticMoment = CONCRETE_COLUMN_PLASTIC_MOMENT,
+            )
+        }
+        ColumnShear(truss, joints, bending!!, list)
+    }
+    /** Each [columnShear] column's storey. */
+    val shearStoreys: List<Int> = if (columnShear == null) emptyList() else (0..BAYS_X).flatMap { (0..BAYS_Z).flatMap { (1..STOREYS).toList() } }
+
     val parts: List<Part> = partList
     val storeys: List<Int> = storeyList
 
@@ -458,6 +490,26 @@ class BracedFrame(
         const val CONCRETE_COLUMN_PLASTIC_MOMENT = 2.5e6
         const val CONCRETE_FRACTURE_ROTATION = 0.05
         const val CONCRETE_FLOOR_LOAD = 800.0
+        /** m: the concrete columns' side, their depth to the far bars, and their core (to the ties' centres). */
+        const val CONCRETE_COLUMN_WIDTH = 0.7
+        const val CONCRETE_COLUMN_EFFECTIVE_DEPTH = 0.64
+        const val CONCRETE_COLUMN_CORE = 0.6
+
+        /** A column's ties: each set's legs' area across a crack (m²), their yield stress, and their spacing (m). */
+        data class Ties(val area: Double, val yieldStress: Double, val spacing: Double)
+        /**
+         * A special moment frame's hoops (ACI 318-19 §18.7.5): four legs of 13 mm bar, Grade 60,
+         * every 100 mm - Vs 1.39 MN; with Vc, about 2 MN at the ground storey, against the 1.4 MN
+         * its bending can drive (2 Mₚ / h).
+         */
+        val MODERN_TIES = Ties(4 * 129e-6, 420e6, 0.1)
+        /**
+         * A 1960s frame's ties, sized for gravity alone: two legs of 10 mm bar, Grade 40 (280 MPa),
+         * every 300 mm (ACI 318-63's limit, the column's 16 bar diameters) - Vs 85 kN; with Vc,
+         * about 0.7 MN, half what bending drives, so it fails in shear before it hinges. The
+         * sections and bars are otherwise the modern frame's.
+         */
+        val OLD_TIES = Ties(2 * 71e-6, 280e6, 0.3)
         const val CONCRETE_COLUMN_MASS = CONCRETE_COLUMN_AREA * STOREY * 2400.0
 
         /** The share of each bay's slab a bent beam's mid-span node carries ([bentBeams]) - a

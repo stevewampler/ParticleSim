@@ -895,6 +895,15 @@ building is braced steel, a steel moment frame, or a reinforced concrete
 moment frame. The concrete frame uses cracked stiffness per ACI 318
 (columns 0.70 Ig, beams 0.35 Ig). Its bars carry tension and its concrete
 crushes in compression, and its hinges lose strength at 0.05 rad (ASCE 41).
+Its columns can fail in shear (new requirement, 2026-12-22): a column's
+shear is what its end moments drive through it, each end capped at the
+column's plastic moment, checked along each face against ACI 318's
+`Vc + Vs` at its present axial load. A column failed in shear carries no
+moment, but stands until its storey has drifted past Elwood and Moehle's
+drift for its axial load; then it lets go of it. A modern frame's close
+hoops make it stronger in shear than in bending, so it never fails this
+way; a fifth choice, a 1960s concrete frame - the same sections and bars,
+with ties sized for gravity alone - fails in shear first.
 
 ## 7. Surfaces
 

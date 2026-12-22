@@ -285,4 +285,31 @@ class EarthquakeTest {
         /** The moment frame's first sway period, s. */
         const val MOMENT_PERIOD = 0.81
     }
+
+    @Test
+    fun `a 1960s concrete frame's columns fail in shear before they hinge, and it comes down at 0,3 g - the modern frame's never do`() {
+        fun run(g: Double, lateral: BracedFrame.Lateral, until: Double, each: (Earthquake) -> Unit = {}): Earthquake {
+            val e = Earthquake(peakAcceleration = g, weakStorey = false, lateral = lateral)
+            var t = 0.0
+            while (t < until) { e.step(t); t += Earthquake.DT; each(e) }
+            return e
+        }
+        // Lightly shaken, it's undamaged.
+        assertEquals(0 to 0, run(0.1, BracedFrame.Lateral.OLD_CONCRETE, 16.0).shearFailures())
+        // At 0.3 g the first column to go fails in shear with neither end hinged; the load it sheds
+        // fails the rest, they lose their axial load, and the storeys come down.
+        var firstHinged: Boolean? = null
+        val old = run(0.3, BracedFrame.Lateral.OLD_CONCRETE, 16.0) { e ->
+            val cs = e.frame.columnShear!!
+            if (firstHinged == null) cs.columns.indices.firstOrNull { cs.hasFailedInShear(it) }?.let { c ->
+                firstHinged = (cs.columns[c].bottomJoints + cs.columns[c].topJoints).any { e.frame.joints!!.plasticRotation(it) > 0.0 }
+            }
+        }
+        assertEquals(false, firstHinged, "the first shear failure came before either end hinged")
+        val (sheared, dropped) = old.shearFailures()
+        assertTrue(sheared > 100 && dropped > 50, "$sheared sheared, $dropped dropped")
+        assertTrue(old.frame.roofHeight() < 10.0, "roof at ${old.frame.roofHeight()} m")
+        // The modern frame's close hoops: no shear failure at 0.3 g.
+        assertEquals(0 to 0, run(0.3, BracedFrame.Lateral.CONCRETE, 16.0).shearFailures())
+    }
 }
