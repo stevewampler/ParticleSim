@@ -121,6 +121,7 @@ class Demolition(
         val surface = Surface(frame.bays.filter { frame.isIntact(it) }.flatMap { it.triangles }, name = "floors")
         return SurfaceCollisionSystem(listOf(
             SurfaceCollisionRule(FRAME_GROUP, surface, restitution = 0.0, staticFriction = 0.5, kineticFriction = 0.4, skipOwnTriangles = true),
+            SurfaceCollisionRule(FREED_BEAM_GROUP, surface, restitution = 0.0, staticFriction = 0.5, kineticFriction = 0.4),
             SurfaceCollisionRule(DEBRIS_GROUP, surface, restitution = 0.2, staticFriction = 0.6, kineticFriction = 0.5),
             SurfaceCollisionRule(DUST_GROUP, surface, restitution = 0.0),
         ))
@@ -221,6 +222,10 @@ class Demolition(
                     truss.cut(pieces.first); truss.cut(pieces.second)
                     if (parts[pieces.first] == BracedFrame.Part.BEAM) snapped++ else columnsBroken++
                 } else if (!bending.isReleased(i) && (truss.isTorn(pieces.first) || truss.isTorn(pieces.second))) bending.release(i)
+                // A broken beam's middle - with the slab it carried, whose bays have broken - lands on
+                // the floors below like any other node.
+                val mid = bending.bends[i].mid
+                if (bending.isReleased(i) && parts[pieces.first] == BracedFrame.Part.BEAM && !midFreed[i]) { midFreed[i] = true; groups.add(FREED_BEAM_GROUP, mid) }
             }
         }
         if (joltBreaks) for (m in beams) if (!truss.isTorn(m)) {
@@ -251,6 +256,7 @@ class Demolition(
     private val jolt = DoubleArray(frameNodes.size)
     private val beams = members.indices.filter { parts[it] == BracedFrame.Part.BEAM }
     private val bendHandled = BooleanArray(frame.bendPieces.size)
+    private val midFreed = BooleanArray(frame.bendPieces.size)
 
     /** How many beams have snapped under the slab they carry: broken at their hinge, or (with
      * [joltBreaks]) jolted. */
@@ -480,5 +486,7 @@ class Demolition(
         const val FRAME_GROUP = BracedFrame.FRAME_GROUP
         const val BASE_GROUP = BracedFrame.BASE_GROUP
         const val BEAM_NODE_GROUP = BracedFrame.BEAM_NODE_GROUP
+        /** Broken beams' middles: meeting the floors now their own bays have gone. */
+        const val FREED_BEAM_GROUP = "broken beam middles"
     }
 }

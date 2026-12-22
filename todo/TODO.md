@@ -7445,11 +7445,17 @@ in each line's size note. Vortex smoke rings is the suggested first one.
         cuts both pieces (in bend order), so tearing, dust and broken bays
         follow as for any torn member. `snapped` counts beams,
         `columnsBroken` columns.
+      - A broken beam's middle, carrying its share of slab, joins `broken
+        beam middles`, which meets the floors: in its own group it had
+        fallen through the intact bays below (imploded, the freed middles
+        of levels 3-4 ended 0.9 m up against their corners' 1.2-1.6 m;
+        now 1.3 m). It changed the pile little (11 pieces to 13).
       - **Measured** (12 s after the charges, against the jolt rule): at
-        0.05 rad the imploded pile is 11 pieces (52), 54 beams broken (186),
-        38 bays whole (22), the roof at 10.6 m (5.2 - a quarter of the
-        height, in the usual fifth to a third). Toppled, 6 pieces (1), the
-        roof 1.5 m. At 0.1 and 0.2 rad the floors hardly broke (implode 6-9
+        0.05 rad the imploded pile is 13 pieces (52), 50 beams broken (186),
+        43 bays whole (22), the roof at 11.2 m (5.2 - about a third of the
+        height, in the usual fifth to a third). Toppled, 12 pieces (1), 56
+        columns broken, the roof 1.3 m. Bending is less destructive than the
+        jolt rule was. At 0.1 and 0.2 rad the floors hardly broke (implode 6-9
         pieces, roof near 11 m); the jolt rule added to bending gave 19-38
         pieces. The jolt rule stays (`joltBreaks`), off.
       - Speed: about 1.6 times the cost a step after the charges (the
