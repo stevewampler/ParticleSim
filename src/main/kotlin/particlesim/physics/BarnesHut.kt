@@ -67,37 +67,61 @@ class BarnesHutGravity(
     }
 
     /**
-     * An octree over the [members]' positions, in flat arrays. Each node covers a range of [order]
-     * (the members sorted into it, octant by octant), and is a leaf - its particles summed directly
-     * - at [LEAF_SIZE] or fewer, or [MAX_DEPTH] deep (particles on top of each other).
+     * An octree over points [x], [y], [z] weighted [m], in flat arrays. Each node covers a range of
+     * [order] (the points sorted into it, octant by octant), and is a leaf - its points summed
+     * directly - at [LEAF_SIZE] or fewer, or [MAX_DEPTH] deep (points on top of each other). Each
+     * node knows its total weight and its centre of weight; with [strengths] (a vector per point,
+     * three arrays), their sum over the node too - e.g. vortex particles' vorticity
+     * ([VortexParticles]), whose sum can cancel, weighted by its size for the centre.
      */
-    internal class Octree(store: ParticleStore, members: List<Int>) {
-        private val n = members.size
-        private val x = DoubleArray(n); private val y = DoubleArray(n); private val z = DoubleArray(n)
-        private val m = DoubleArray(n)
-        private val order = IntArray(n) { it }
+    internal class Octree(
+        internal val x: DoubleArray, internal val y: DoubleArray, internal val z: DoubleArray,
+        internal val m: DoubleArray,
+        private val strengths: Array<DoubleArray>? = null,
+    ) {
+        private val n = x.size
+        internal val order = IntArray(n) { it }
         private val scratch = IntArray(n)
 
         private var nodes = 0
         private var cx = DoubleArray(64); private var cy = DoubleArray(64); private var cz = DoubleArray(64)
-        private var half = DoubleArray(64)
-        private var mass = DoubleArray(64)
-        private var comX = DoubleArray(64); private var comY = DoubleArray(64); private var comZ = DoubleArray(64)
-        private var start = IntArray(64); private var end = IntArray(64)
-        private var firstChild = IntArray(64); private var children = IntArray(64)
+        internal var half = DoubleArray(64); private set
+        internal var mass = DoubleArray(64); private set
+        internal var comX = DoubleArray(64); private set
+        internal var comY = DoubleArray(64); private set
+        internal var comZ = DoubleArray(64); private set
+        /** Each node's sum of [strengths] (empty without them). */
+        internal var sumX = DoubleArray(if (strengths != null) 64 else 0); private set
+        internal var sumY = DoubleArray(if (strengths != null) 64 else 0); private set
+        internal var sumZ = DoubleArray(if (strengths != null) 64 else 0); private set
+        internal var start = IntArray(64); private set
+        internal var end = IntArray(64); private set
+        internal var firstChild = IntArray(64); private set
+        internal var children = IntArray(64); private set
 
         init {
             var minX = Double.POSITIVE_INFINITY; var minY = minX; var minZ = minX
             var maxX = Double.NEGATIVE_INFINITY; var maxY = maxX; var maxZ = maxX
-            for ((k, id) in members.withIndex()) {
-                val p = store.position(id)
-                x[k] = p.x; y[k] = p.y; z[k] = p.z; m[k] = store.mass(id)
-                minX = minOf(minX, p.x); minY = minOf(minY, p.y); minZ = minOf(minZ, p.z)
-                maxX = maxOf(maxX, p.x); maxY = maxOf(maxY, p.y); maxZ = maxOf(maxZ, p.z)
+            for (k in 0 until n) {
+                minX = minOf(minX, x[k]); minY = minOf(minY, y[k]); minZ = minOf(minZ, z[k])
+                maxX = maxOf(maxX, x[k]); maxY = maxOf(maxY, y[k]); maxZ = maxOf(maxZ, z[k])
             }
             val h = max(max(maxX - minX, maxY - minY), max(maxZ - minZ, 1e-300)) / 2 * (1 + 1e-9)
             val root = newNode((minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2, h, 0, n)
             build(root, 0)
+        }
+
+        companion object {
+            /** The [members]' positions, weighted by their masses. */
+            operator fun invoke(store: ParticleStore, members: List<Int>): Octree {
+                val n = members.size
+                val x = DoubleArray(n); val y = DoubleArray(n); val z = DoubleArray(n); val m = DoubleArray(n)
+                for ((k, id) in members.withIndex()) {
+                    val s = store.slotOf(id)
+                    x[k] = store.xAt(s); y[k] = store.yAt(s); z[k] = store.zAt(s); m[k] = store.massAt(s)
+                }
+                return Octree(x, y, z, m)
+            }
         }
 
         private fun newNode(x0: Double, y0: Double, z0: Double, h: Double, s: Int, e: Int): Int {
@@ -113,6 +137,7 @@ class BarnesHutGravity(
             cx = cx.copyOf(size); cy = cy.copyOf(size); cz = cz.copyOf(size); half = half.copyOf(size)
             mass = mass.copyOf(size); comX = comX.copyOf(size); comY = comY.copyOf(size); comZ = comZ.copyOf(size)
             start = start.copyOf(size); end = end.copyOf(size); firstChild = firstChild.copyOf(size); children = children.copyOf(size)
+            if (strengths != null) { sumX = sumX.copyOf(size); sumY = sumY.copyOf(size); sumZ = sumZ.copyOf(size) }
         }
 
         private fun octant(k: Int, node: Int): Int =
@@ -125,6 +150,11 @@ class BarnesHutGravity(
             mass[node] = mt
             if (mt != 0.0) { comX[node] = sx / mt; comY[node] = sy / mt; comZ[node] = sz / mt }
             else { comX[node] = cx[node]; comY[node] = cy[node]; comZ[node] = cz[node] }
+            if (strengths != null) {
+                var ax = 0.0; var ay = 0.0; var az = 0.0
+                for (a in s until e) { val k = order[a]; ax += strengths[0][k]; ay += strengths[1][k]; az += strengths[2][k] }
+                sumX[node] = ax; sumY[node] = ay; sumZ[node] = az
+            }
             if (e - s <= LEAF_SIZE || depth >= MAX_DEPTH) return
             // Sort the range into octants (a counting sort, stable: the same tree every time).
             val counts = IntArray(8)
@@ -205,7 +235,7 @@ class BarnesHutGravity(
             return count
         }
 
-        private fun inside(node: Int, px: Double, py: Double, pz: Double): Boolean {
+        internal fun inside(node: Int, px: Double, py: Double, pz: Double): Boolean {
             val h = half[node]
             return kotlin.math.abs(px - cx[node]) <= h && kotlin.math.abs(py - cy[node]) <= h && kotlin.math.abs(pz - cz[node]) <= h
         }

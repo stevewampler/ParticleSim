@@ -7067,14 +7067,44 @@ Bigger projects:
 Four ideas for physics the engine doesn't model yet, smallest step first
 in each line's size note. Vortex smoke rings is the suggested first one.
 
-- [ ] **Vortex smoke rings** (§5.2/§9.3): each particle carries a vorticity
-      vector, and the velocity it induces moves the particles around it
-      (Biot–Savart, the same shape of sum as gravity, so the Barnes-Hut
-      octree can carry it). Needs: a vorticity array in `ParticleStore`, a
-      step that sets velocity from the induced field rather than
-      accelerating it, a vortex-stretching term, and a softened kernel.
-      Analytic test: Kelvin's speed for a thin ring. Demos: one ring,
-      leapfrogging rings, a ring hitting a wall. Size: medium.
+- [x] **Vortex smoke rings** (§5.2/§9.3, `vortex-rings`, 2026-12-21; scene
+      `smokeRings`):
+      - **`VortexParticles`**: Biot-Savart over the particles with the
+        Rosenhead-Moore core, the vortex-stretching term from the same sum's
+        gradient (closed form), RK2 midpoint steps that set velocity rather
+        than accelerate, smoke tracers carried along, and a wall by the
+        method of images. Each target's sum is independent, so 16 fixed runs
+        share the pool.
+      - **Vorticity is the method's, not `ParticleStore`'s**: kept by id in
+        its own primitive arrays, as `Flocking` keeps its bank angles. A
+        store array would have meant a checkpoint format change and shared
+        code for one method's state.
+      - **The tree, generalised**: `BarnesHutGravity.Octree` now builds from
+        arrays and, given a vector per point, sums them per node (gravity's
+        arithmetic is unchanged). Smoke uses it at θ 0.3 (under 0.5% rms; 1.1% at
+        0.5 - a ring's strengths cancel in a cell, so the monopole is
+        weaker). The particles on each other are summed exactly: with the
+        tree, two leapfrogging rings blew up after four passes (its errors
+        aren't symmetric, seeding waves that grow with no viscosity);
+        exactly, seven passes in 15 s and still steady.
+      - **Kelvin's speed**: the constant for this core is 1, not the uniform
+        core's 1/4 - a sum over a finely divided ring gives 1.000 at σ/R
+        0.02. A ring R 0.3 m, σ 0.06 m, Γ 0.4 m²/s travels at 0.283 m/s
+        (Kelvin: 0.285), its radius steady to 0.1 mm over 15 s.
+      - **Scene**: `rings` one / leapfrog / wall; 2500 smoke puffs a ring;
+        the camera follows. 1-2 ms a step, two steps a frame, no lag.
+      - **Tests**: `VortexParticlesTest` (Kelvin's speed and its
+        `ln(8R/σ) − 1` over two radii, the tree's error, stretching against
+        the flow's gradient, a ring keeping speed/radius/impulse/Σα, nothing
+        through a wall and a ring there slowing and growing, the pool),
+        `VortexRingsTest` (smoke staying with the ring, three leapfrog
+        passes in 12 s with the smaller passing through, spreading on the
+        wall), `VortexRingsSceneTest`.
+      - Gaps: inviscid - a ring at a wall spreads for ever instead of
+        rebounding (that needs the wall's boundary layer), and nothing
+        diffuses its core; a ring's particles aren't redistributed, so once
+        a ring at a wall has grown past a few times its size its particles
+        are farther apart than its core and its flow turns lumpy.
 - [ ] **Molecular dynamics: melting and boiling** (§5.1/§12.4): Lennard-Jones
       atoms on the shared spatial grid with a cutoff, and a live-editable
       temperature to watch a crystal melt and a liquid boil. Needs: periodic

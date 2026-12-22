@@ -83,6 +83,7 @@ fun main(args: Array<String>) {
         "plasma" to { MagneticMirrorScene() },
         "stickyFluid" to { StickyFluidScene() },
         "rollingGrains" to { RollingGrainsScene() },
+        "smokeRings" to { VortexRingsScene() },
     )
     val requestedScene = args.getOrNull(0)
     if (requestedScene != null && requestedScene !in factories) {
