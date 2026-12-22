@@ -1483,11 +1483,52 @@ function fillFishLayer(items) {
   mesh.boundingSphere = null;
 }
 
+// A ball glyph (frame.ballGlyphs): a lit sphere with a dark band round its equator and a dark
+// spot at each pole, turned to its particle's orientation, so a rolling grain visibly rolls.
+const ballGeometry = (() => {
+  const g = new THREE.SphereGeometry(1, 12, 9);
+  const pos = g.attributes.position;
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i), x = pos.getX(i);
+    const shade = Math.abs(y) < 0.25 || Math.abs(x) > 0.85 ? 0.35 : 1.0;
+    colors[3 * i] = shade; colors[3 * i + 1] = shade; colors[3 * i + 2] = shade;
+  }
+  g.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  return g;
+})();
+const ballMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.8, metalness: 0.0 });
+
+// Fills the ball layer: each item { p, radius, color, q: [w, x, y, z] }.
+function fillBallLayer(items) {
+  const mesh = dotLayer("ball", ballMaterial, items.length, ballGeometry);
+  const ids = mesh.userData.dotIds;
+  ids.length = items.length;
+  items.forEach((item, i) => {
+    dotPosition.set(item.p.x, item.p.y, item.p.z);
+    dotScale.setScalar(item.radius || BASE_DOT_RADIUS);
+    dotQuaternion.set(item.q[1], item.q[2], item.q[3], item.q[0]);
+    dotMatrix.compose(dotPosition, dotQuaternion, dotScale);
+    mesh.setMatrixAt(i, dotMatrix);
+    if (typeof item.color === "number") dotColor.setHex(item.color);
+    else dotColor.setRGB(item.color.r, item.color.g, item.color.b);
+    mesh.setColorAt(i, dotColor);
+    ids[i] = item.p.id;
+  });
+  dotQuaternion.identity(); // the plain dots share it, unturned
+  mesh.count = items.length;
+  mesh.visible = items.length > 0;
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  mesh.boundingSphere = null;
+}
+
 // Every visible particle's dot for this frame. A dot is red while dragged (wins over a custom
 // color - you're moving it, you should see that clearly), else its wire color (opaque if the
 // scene asked for solid colors, glowing otherwise), else the default yellow.
-function updateDots(visible, sphereRadii, particleColorMap, solid, birdGlyphs = new Map(), fishGlyphs = new Map()) {
-  lastDotArgs = [visible, sphereRadii, particleColorMap, solid, birdGlyphs, fishGlyphs];
+function updateDots(visible, sphereRadii, particleColorMap, solid, birdGlyphs = new Map(), fishGlyphs = new Map(), ballGlyphs = new Map()) {
+  lastDotArgs = [visible, sphereRadii, particleColorMap, solid, birdGlyphs, fishGlyphs, ballGlyphs];
+  const ballItems = [];
   const solidItems = [];
   const glowItems = [];
   const birdItems = [];
@@ -1502,7 +1543,9 @@ function updateDots(visible, sphereRadii, particleColorMap, solid, birdGlyphs = 
     const custom = particleColorMap.get(p.id);
     const roll = birdGlyphs.get(p.id);
     const yaw = fishGlyphs.get(p.id);
-    if (yaw !== undefined) fishItems.push({ p, radius, yaw, color: p.id === draggedParticleId ? DRAGGED_DOT_COLOR : (custom ?? DEFAULT_DOT_COLOR) });
+    const q = ballGlyphs.get(p.id);
+    if (q !== undefined) ballItems.push({ p, radius, q, color: p.id === draggedParticleId ? DRAGGED_DOT_COLOR : (custom ?? DEFAULT_DOT_COLOR) });
+    else if (yaw !== undefined) fishItems.push({ p, radius, yaw, color: p.id === draggedParticleId ? DRAGGED_DOT_COLOR : (custom ?? DEFAULT_DOT_COLOR) });
     else if (roll !== undefined) birdItems.push({ p, radius, roll, color: p.id === draggedParticleId ? DRAGGED_DOT_COLOR : (custom ?? DEFAULT_DOT_COLOR) });
     else if (p.id === draggedParticleId) solidItems.push({ p, radius, color: DRAGGED_DOT_COLOR });
     else if (custom && solid) solidItems.push({ p, radius, color: custom });
@@ -1513,6 +1556,7 @@ function updateDots(visible, sphereRadii, particleColorMap, solid, birdGlyphs = 
   fillDotLayer("glow", glowDotMaterial, glowItems);
   fillBirdLayer(birdItems);
   fillFishLayer(fishItems);
+  fillBallLayer(ballItems);
 }
 
 // The particle a raycast hit on a dot belongs to, or undefined for anything else.
@@ -2041,7 +2085,7 @@ function applyFrame(frame) {
   updateLiquid(frame.liquid, byId, particleColorMap);
   const visible = [...visibleIdSet].map((id) => byId.get(id)).filter(Boolean);
 
-  updateDots(visible, sphereRadii, particleColorMap, frame.solidParticleColors, frame.birdGlyphs, frame.fishGlyphs);
+  updateDots(visible, sphereRadii, particleColorMap, frame.solidParticleColors, frame.birdGlyphs, frame.fishGlyphs, frame.ballGlyphs);
 
   // §10.3's per-surface polyline toggle: a connection whose endpoints are both vertices of a
   // mesh's own triangulation, adjacent within one of that triangle's three edges, *is* one of
@@ -2828,12 +2872,19 @@ function decodeFrame(buffer) {
     for (let i = 0; i < liquidCount; i++) { ids[i] = view.getInt32(offset, true); offset += 4; }
     liquid = { color, radius, opacity, ids };
   }
+  // Ball glyphs: particles drawn as a banded ball turned to their orientation [w, x, y, z].
+  const ballGlyphCount = view.getInt32(offset, true); offset += 4;
+  const ballGlyphs = new Map();
+  for (let i = 0; i < ballGlyphCount; i++) {
+    ballGlyphs.set(view.getInt32(offset, true), [0, 4, 8, 12].map((k) => view.getFloat32(offset + 4 + k, true)));
+    offset += 20;
+  }
 
   return {
     t, step, particles, connections, camera: cam, spheres, particleColors, meshes, arrowGroups, visibleIds, registry,
     colliders, events, availableScenes, activeScene, lights, hiddenByDefaultGroups, connectionStyles, shownByDefaultArrows,
     skyColor, solidParticleColors, trailSeconds, options, lineLegend, rest, suggestedDeformation, controls,
-    puffs, skyHorizonColor, readouts, birdGlyphs, fishGlyphs, liquid,
+    puffs, skyHorizonColor, readouts, birdGlyphs, fishGlyphs, liquid, ballGlyphs,
   };
 }
 

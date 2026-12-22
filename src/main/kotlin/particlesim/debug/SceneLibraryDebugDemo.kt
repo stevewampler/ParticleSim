@@ -81,6 +81,7 @@ fun main(args: Array<String>) {
         "bacteria" to { BacteriaScene() },
         "foam" to { FoamScene() },
         "plasma" to { MagneticMirrorScene() },
+        "rollingGrains" to { RollingGrainsScene() },
     )
     val requestedScene = args.getOrNull(0)
     if (requestedScene != null && requestedScene !in factories) {
@@ -164,6 +165,7 @@ fun main(args: Array<String>) {
                 birdGlyphs = frame.birdGlyphs,
                 fishGlyphs = frame.fishGlyphs,
                 liquid = frame.liquid,
+                ballGlyphs = frame.ballGlyphs,
             )
         } catch (e: Exception) {
             System.err.println("scene loop error on '${library.activeName}': $e")

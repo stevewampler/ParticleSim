@@ -7088,14 +7088,34 @@ in each line's size note. Vortex smoke rings is the suggested first one.
       stickiness. Needs: a position-relaxation pass beside the force step,
       and a neighbour spring list that grows and shrinks each step. Size:
       medium to large.
-- [ ] **Rolling grains** (§12.5/§9.3): particles get angular velocity and a
-      moment of inertia, so contact friction turns them, plus rolling
-      resistance. Fixes two noted gaps: the hourglass heap stands steeper
-      than sand, and the tire can't roll. Demo: a rotating drum or an
-      angle-of-repose pile. Needs: new arrays in `ParticleStore`, torque
-      from friction in every contact rule, and orientation in the frame
-      stream. Touches the collision code every scene uses, so check the
-      golden files and bit-for-bit tests. Size: biggest.
+- [x] **Rolling grains** (§12.5/§9.3, `rolling-grains`, 2026-12-21; scene
+      `rollingGrains`):
+      - **Store**: angular velocity and an orientation quaternion per
+        particle, cleared on create, zeroed by sleep, carried by
+        `restoreParticle` and the checkpoint (format version 2). The
+        integrator turns spinning particles exactly through `ω dt`.
+      - **Contacts**: `rolling`/`rollingResistance` on
+        `ParticleCollisionRule` and `ParticleColliderRule`, off by
+        default (every existing scene unchanged). Friction against the
+        contact point's slip with effective inverse mass `3.5 Σ 1/m`,
+        spinning both sides; resistance against the relative roll.
+        Sleep counts spin (rim speed) as motion.
+      - **Viewer**: `SceneFrame.ballGlyphs` - banded balls turned to
+        their orientation, sent at the end of the frame.
+      - **`RollingGrains`**: 1500 grains poured at 400/s onto a table
+        0.4 m across; grains that roll off its edge are gone. Measured
+        once settled: sliding 26°, rolling (no resistance) 14-22° with
+        235 off the table, rolling + resistance 0.3 at 32-33°. 1 ms a
+        step; the viewer about real time.
+      - **Tests**: `RollingContactTest` (5/7 rolling speed, 5/7 g sin θ
+        down an incline, resistance's 5/7 μ_r g and holding angle,
+        two-particle momentum/angular momentum/no slip, orientation,
+        sleep, restore), `SpinCheckpointTest`, `RollingGrainsTest`,
+        `RollingGrainsSceneTest`.
+      - **Gaps**: the hourglass doesn't use rolling yet (its tuning and
+        golden numbers would move); the tire's "can't roll" is ring
+        friction, not particle spin, so untouched; surface and segment
+        contacts don't spin particles.
 
 ## Galaxy collision (`galaxyCollision`, §5.2/§9.6, 2026-12-03)
 - [x] **`SourceGravity`** (§5.2): heavy sources pull light targets, which pull

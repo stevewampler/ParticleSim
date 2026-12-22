@@ -39,6 +39,12 @@ data class ParticleCollisionRule(
     /** Coulomb's limit on [staticFriction] - see [ParticleColliderRule.staticLimit]. Against the
      * contact's whole normal impulse over the step's passes so far. */
     val staticLimit: Double = Double.POSITIVE_INFINITY,
+    /** Rolling contacts (§12.5) - see [ParticleColliderRule.rolling]: friction at the contact
+     * point, spinning both particles. Off by default. */
+    val rolling: Boolean = false,
+    /** Rolling resistance (§12.5), with [rolling] - see [ParticleColliderRule.rollingResistance];
+     * against the two particles' relative roll, with their contact's reduced radius. */
+    val rollingResistance: Double = 0.0,
 )
 
 /**
@@ -397,8 +403,18 @@ class ParticleCollisionSystem(
         val impulse = deltaRelVel / invMassSum
         pairs.normalImpulse[k0] += abs(impulse)
 
-        // Same invMassSum scalar applies to any direction (no rotational inertia anywhere in
-        // this engine), so friction reuses it exactly like the normal impulse above.
+        if (rule.rolling) {
+            rollingFriction(store, pairs, k0, nx, ny, nz, relVel, rx, ry, rz, isResting, abs(impulse), invMassA, invMassB, rule)
+            val ax = store.vxAt(sa); val ay = store.vyAt(sa); val az = store.vzAt(sa)
+            val bx = store.vxAt(sb); val by = store.vyAt(sb); val bz = store.vzAt(sb)
+            store.setVelocityAt(sa, ax + nx * impulse * invMassA, ay + ny * impulse * invMassA, az + nz * impulse * invMassA)
+            store.setVelocityAt(sb, bx - nx * impulse * invMassB, by - ny * impulse * invMassB, bz - nz * impulse * invMassB)
+            correct(store, sa, sb, nx, ny, nz, penetration, rule, invMassA, invMassB, invMassSum)
+            return
+        }
+
+        // Without rolling, the same invMassSum scalar applies to any direction (no rotational
+        // inertia), so friction reuses it exactly like the normal impulse above.
         val tx = rx - nx * relVel; val ty = ry - ny * relVel; val tz = rz - nz * relVel
         val tangentialSpeed = sqrt(tx * tx + ty * ty + tz * tz)
         var fx = 0.0; var fy = 0.0; var fz = 0.0
@@ -430,11 +446,92 @@ class ParticleCollisionSystem(
         store.setVelocityAt(sa, vax + jx * invMassA, vay + jy * invMassA, vaz + jz * invMassA)
         store.setVelocityAt(sb, vbx - jx * invMassB, vby - jy * invMassB, vbz - jz * invMassB)
 
+        correct(store, sa, sb, nx, ny, nz, penetration, rule, invMassA, invMassB, invMassSum)
+    }
+
+    private fun correct(
+        store: ParticleStore, sa: Int, sb: Int, nx: Double, ny: Double, nz: Double, penetration: Double,
+        rule: ParticleCollisionRule, invMassA: Double, invMassB: Double, invMassSum: Double,
+    ) {
         val correction = penetration * rule.correctionFactor
         val ca = correction * (invMassA / invMassSum)
         val cb = correction * (invMassB / invMassSum)
         store.setPositionAt(sa, store.xAt(sa) + nx * ca, store.yAt(sa) + ny * ca, store.zAt(sa) + nz * ca)
         store.setPositionAt(sb, store.xAt(sb) - nx * cb, store.yAt(sb) - ny * cb, store.zAt(sb) - nz * cb)
+    }
+
+    /**
+     * Friction for a [ParticleCollisionRule.rolling] contact, applied to both particles' velocity
+     * and spin: against the slip at the contact point, `(v_a - v_b) - (r_a ω_a + r_b ω_b)×n`.
+     * A tangential impulse `j` there changes the slip by `j (1/m_a + 1/m_b + r_a²/I_a + r_b²/I_b)`
+     * = `3.5 j (1/m_a + 1/m_b)` for solid spheres, and spins each by `Δω = ∓r/I n×j`. Then
+     * rolling resistance: an angular impulse against their relative roll, at most
+     * `rollingResistance · r_a r_b/(r_a + r_b) · N`. Coulomb's limits use this pass's normal
+     * impulse [pressed] together with the step's earlier ones, as [respond] does.
+     */
+    private fun rollingFriction(
+        store: ParticleStore, pairs: PairList, k0: Int, nx: Double, ny: Double, nz: Double,
+        relVel: Double, rx: Double, ry: Double, rz: Double, isResting: Boolean, pressed: Double,
+        invMassA: Double, invMassB: Double, rule: ParticleCollisionRule,
+    ) {
+        val sa = pairs.sa[k0]; val sb = pairs.sb[k0]
+        val ra = store.radiusAt(sa); val rb = store.radiusAt(sb)
+        val wax = store.wxAt(sa); val way = store.wyAt(sa); val waz = store.wzAt(sa)
+        val wbx = store.wxAt(sb); val wby = store.wyAt(sb); val wbz = store.wzAt(sb)
+        // (r_a ω_a + r_b ω_b) × n
+        val sx = ra * wax + rb * wbx; val sy = ra * way + rb * wby; val sz = ra * waz + rb * wbz
+        val slipX = rx - nx * relVel - (sy * nz - sz * ny)
+        val slipY = ry - ny * relVel - (sz * nx - sx * nz)
+        val slipZ = rz - nz * relVel - (sx * ny - sy * nx)
+        val slipSpeed = sqrt(slipX * slipX + slipY * slipY + slipZ * slipZ)
+        val invEff = ROLLING_SLIP * (invMassA + invMassB)
+        var j = 0.0 // the friction impulse's size, against the slip
+        if (slipSpeed > 1e-9) {
+            val stopImpulse = slipSpeed / invEff
+            if (isResting) {
+                if (rule.staticFriction > 0.0) {
+                    j = rule.staticFriction.coerceIn(0.0, 1.0) * stopImpulse
+                    if (rule.staticLimit != Double.POSITIVE_INFINITY) {
+                        j = min(j, (rule.staticLimit * pairs.normalImpulse[k0] - pairs.frictionImpulse[k0]).coerceAtLeast(0.0))
+                        pairs.frictionImpulse[k0] += j
+                    }
+                }
+            } else if (rule.kineticFriction > 0.0) {
+                j = min((rule.kineticFriction * pairs.normalImpulse[k0] - pairs.frictionImpulse[k0]).coerceAtLeast(0.0), stopImpulse)
+                pairs.frictionImpulse[k0] += j
+            }
+        }
+        // The impulse on a, F = -j slip/|slip|; b takes -F.
+        val k = if (j > 0.0) -j / slipSpeed else 0.0
+        val fx = slipX * k; val fy = slipY * k; val fz = slipZ * k
+        val vax = store.vxAt(sa); val vay = store.vyAt(sa); val vaz = store.vzAt(sa)
+        val vbx = store.vxAt(sb); val vby = store.vyAt(sb); val vbz = store.vzAt(sb)
+        store.setVelocityAt(sa, vax + fx * invMassA, vay + fy * invMassA, vaz + fz * invMassA)
+        store.setVelocityAt(sb, vbx - fx * invMassB, vby - fy * invMassB, vbz - fz * invMassB)
+        // n × F: each particle's contact point lies at ∓r n, so both spin by -(2.5/(m r)) n×F.
+        val cx = ny * fz - nz * fy; val cy = nz * fx - nx * fz; val cz = nx * fy - ny * fx
+        val ka = if (ra > 0.0) SPHERE_SPIN * invMassA / ra else 0.0
+        val kb = if (rb > 0.0) SPHERE_SPIN * invMassB / rb else 0.0
+        var ax = wax - cx * ka; var ay = way - cy * ka; var az = waz - cz * ka
+        var bx = wbx - cx * kb; var by = wby - cy * kb; var bz = wbz - cz * kb
+
+        // Rolling resistance against the relative roll, perpendicular to n.
+        val invIa = if (ra > 0.0) SPHERE_SPIN * invMassA / (ra * ra) else 0.0
+        val invIb = if (rb > 0.0) SPHERE_SPIN * invMassB / (rb * rb) else 0.0
+        if (rule.rollingResistance > 0.0 && invIa + invIb > 0.0 && ra + rb > 0.0) {
+            var ox = ax - bx; var oy = ay - by; var oz = az - bz
+            val on = ox * nx + oy * ny + oz * nz
+            ox -= nx * on; oy -= ny * on; oz -= nz * on
+            val roll = sqrt(ox * ox + oy * oy + oz * oz)
+            if (roll > 1e-12) {
+                val angular = min(rule.rollingResistance * (ra * rb / (ra + rb)) * pressed, roll / (invIa + invIb))
+                val u = angular / roll
+                ax -= ox * u * invIa; ay -= oy * u * invIa; az -= oz * u * invIa
+                bx += ox * u * invIb; by += oy * u * invIb; bz += oz * u * invIb
+            }
+        }
+        store.setAngularVelocityAt(sa, ax, ay, az)
+        store.setAngularVelocityAt(sb, bx, by, bz)
     }
 }
 

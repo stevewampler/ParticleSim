@@ -98,6 +98,10 @@ data class SceneFrame(
     /** A liquid drawn as a surface through its particles, not as dots - e.g. [DamBreakScene]'s
      * water. Its particles are left out of the dots whatever [visibleIds] says. */
     val liquid: particlesim.render.LiquidSurface? = null,
+    /** Particles drawn as a lit ball with a dark band, turned to the particle's orientation
+     * (§12.5's rolling contacts) instead of a plain dot, so you can see it roll; sized like a
+     * dot and colored by [particleColors]. E.g. [RollingGrainsScene]'s grains. */
+    val ballGlyphs: Set<Int> = emptySet(),
     /** Particles drawn as lit, translucent smoke puffs ([particlesim.render.Puff]) rather than
      * dots - leave them out of [visibleIds] so they don't also get a dot. */
     val puffs: Map<Int, particlesim.render.Puff> = emptyMap(),

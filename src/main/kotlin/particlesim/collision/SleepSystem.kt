@@ -66,7 +66,9 @@ class SleepSystem(
             if (!groups.isEnabled(group)) continue
             for (id in groups.membersOf(group)) {
                 if (store.isAsleep(id)) continue
-                if (store.velocity(id).length() < restSpeed && maySleep(store, id)) {
+                // A rolling particle (§12.5) spinning in place isn't at rest: its rim's speed counts too.
+                val spin = store.angularVelocity(id).length() * (store.radius(id) ?: 0.0)
+                if (store.velocity(id).length() < restSpeed && spin < restSpeed && maySleep(store, id)) {
                     val rest = store.restTime(id) + dt
                     store.setRestTime(id, rest)
                     if (rest >= restDuration) store.sleep(id)

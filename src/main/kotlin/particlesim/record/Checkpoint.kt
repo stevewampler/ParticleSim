@@ -20,6 +20,9 @@ data class CheckpointParticle(
     val radius: Double?,
     val spawnTime: Double,
     val lifetime: Double?,
+    /** Spin (§12.5): rad/s, and a unit quaternion `[w, x, y, z]`. */
+    val angularVelocity: Vector3 = Vector3.ZERO,
+    val orientation: List<Double> = listOf(1.0, 0.0, 0.0, 0.0),
 )
 
 /**
@@ -85,6 +88,8 @@ fun captureCheckpoint(
             radius = store.radius(id),
             spawnTime = store.spawnTime(id),
             lifetime = store.lifetime(id),
+            angularVelocity = store.angularVelocity(id),
+            orientation = store.orientation(id).toList(),
         )
     }
     val groupMembership = groupNames.associateWith { name -> groups.membersOf(name).toList() }
@@ -123,7 +128,7 @@ fun applyCheckpoint(
     sleep: SleepSystem? = null,
 ) {
     for (p in checkpoint.particles) {
-        store.restoreParticle(p.id, p.position, p.velocity, p.mass, p.radius, p.spawnTime, p.lifetime)
+        store.restoreParticle(p.id, p.position, p.velocity, p.mass, p.radius, p.spawnTime, p.lifetime, p.angularVelocity, p.orientation.toDoubleArray())
     }
     store.advanceNextIdTo(checkpoint.nextId)
     for ((groupName, ids) in checkpoint.groupMembership) {

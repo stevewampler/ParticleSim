@@ -1153,7 +1153,7 @@ a recorded point (§9.4, `[stretch]`).
   (§9.2) — reuses the recording's existing periodic sync point rather than
   a second independent schedule.
 - **What's captured**: full per-particle state (id, position, velocity,
-  radius, `spawnTime`, `lifetime`), current group membership (§4.2 — this
+  spin - angular velocity and orientation, §12.5 - radius, `spawnTime`, `lifetime`), current group membership (§4.2 — this
   is dynamic and can't be rederived from the static YAML/Kotlin definition
   alone, since emitters mutate it at runtime), the set of already-broken
   spring/damper connections (§5.4 — a one-way runtime mutation not present
@@ -2095,6 +2095,22 @@ main lever for performance.
   towers. An opt-in `staticLimit` caps it at that times the contact's
   normal impulse, so a particle holds only on slopes gentler than
   `atan(staticLimit)`: an angle of repose. Unlimited by default.
+- **Rolling contacts** (new requirement, 2026-12-21): opt-in per rule
+  (`rolling`, on particle-particle and particle-collider rules; off by
+  default, so every scene without it is unchanged bit for bit). Particles
+  are solid spheres (`I = 2/5 m r²`) with an angular velocity and an
+  orientation (a unit quaternion, turned exactly through `ω dt` each
+  step; §9.3's store keeps both, §9.5's checkpoint carries them).
+  Friction then acts against the *slip* at the contact point, `Δv -
+  (r_a ω_a + r_b ω_b) × n`, with effective inverse mass `3.5 (1/m_a +
+  1/m_b)`, and spins both particles; between particles it conserves
+  momentum and angular momentum. `rollingResistance` μ_r adds a torque
+  against the relative roll of at most `μ_r · r_a r_b/(r_a + r_b) · N`
+  - rough, angular grains - so a ball holds on slopes gentler than
+  `atan(μ_r)`. A sleeping particle (§12.7) stops spinning, and one
+  spinning in place isn't at rest. The viewer draws such particles as
+  banded balls turned to their orientation (`ballGlyphs`, §9.1's frame).
+  Not yet on surface or segment contacts.
 - **A wall solved with the passes** (new requirement, 2026-12-17): the
   passes can run a caller's step after each one - e.g. a wall's contacts
   for the particles near it - so a chain of contacts ending at the wall
@@ -2463,6 +2479,13 @@ integrator's accuracy (§13.1).
   with the reactions' centre under its centre of mass, and tips when its
   centre of mass passes over the support outline's edge - the load that
   does it is the moment balance about that edge.
+- **Rolling** (§12.5): a ball thrown sliding along the floor ends up
+  rolling at 5/7 of its speed; one on an incline rolls down at
+  `5/7 g sin θ` where a sliding one would hold; rolling resistance μ_r
+  slows a rolling ball at `5/7 μ_r g` and holds one below `atan(μ_r)`;
+  friction between two particles conserves momentum and angular
+  momentum and leaves no slip; poured grain with μ_r = 0.3 heaps at
+  28-38°, free-rolling grain rolls off the table.
 - **Energy/momentum conservation**: promotes the runtime diagnostic
   already required in §11/§13.5 from *logged* to *asserted* — a closed
   spring-only system without damping should conserve energy within a

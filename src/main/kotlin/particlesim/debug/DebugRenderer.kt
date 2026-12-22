@@ -79,6 +79,7 @@ class DebugRenderer(
         birdGlyphs: Map<Int, Double> = emptyMap(),
         fishGlyphs: Map<Int, Double> = emptyMap(),
         liquid: particlesim.render.LiquidSurface? = null,
+        ballGlyphs: Set<Int> = emptySet(),
     ) {
         // Fills in a default-region arrow group (§10.2) for any named UniformFieldForce the
         // registry carries that arrowGroups didn't already cover - this is the single call site
@@ -100,7 +101,7 @@ class DebugRenderer(
                 allArrowGroups, visibleIds, registry, colliders.filter { it.active && it !is RevolvedWallCollider }, events, availableScenes, activeScene, lights,
                 hiddenByDefaultGroups, connectionStyles, shownByDefaultArrows, skyColor, solidParticleColors,
                 accelerations, trailSeconds, options, lineLegend, restPositions, deformationScale, controls,
-                puffs, skyHorizonColor, readouts, birdGlyphs, fishGlyphs, liquid,
+                puffs, skyHorizonColor, readouts, birdGlyphs, fishGlyphs, liquid, ballGlyphs,
             ),
         )
     }
