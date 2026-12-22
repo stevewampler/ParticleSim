@@ -8428,6 +8428,11 @@ in each line's size note. Vortex smoke rings is the suggested first one.
         step about 10⁻¹² s, a thousand times shorter, even with electrons
         made 25 times heavier. It needs electron sub-cycling or an
         implicit (particle-in-cell) method.
+      - **No scene shows it yet**: nothing in the `plasma` scene uses
+        `Coulomb`. A standalone plasma-oscillation setup would work, but the
+        tested ball costs about 30 ms a step, and a smaller one (a few
+        hundred charges each) has too few particles inside its soft edge
+        to oscillate cleanly.
 
 ## Bacteria (`bacteria`, §5.6/§14/§9.6, 2026-12-05)
 - [x] **`Bacteria`** (`examples/Bacteria.kt`): a 200 µm square culture
