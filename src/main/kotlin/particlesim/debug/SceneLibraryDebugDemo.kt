@@ -81,6 +81,7 @@ fun main(args: Array<String>) {
         "bacteria" to { BacteriaScene() },
         "foam" to { FoamScene() },
         "plasma" to { MagneticMirrorScene() },
+        "stickyFluid" to { StickyFluidScene() },
         "rollingGrains" to { RollingGrainsScene() },
     )
     val requestedScene = args.getOrNull(0)
