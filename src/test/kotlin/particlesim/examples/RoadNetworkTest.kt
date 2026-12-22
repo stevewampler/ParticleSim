@@ -127,6 +127,39 @@ class RoadNetworkTest {
         assertTrue(heldAt in 15.0..19.0, "went when the arrow came: $heldAt s")
     }
 
+    @Test
+    fun `at a signal with no arrow a left turner pulls into the junction to wait, and goes when the oncoming traffic stops`() {
+        // Phase 1 (both streets) green from 0 to 10 s, amber and all red to 15 s; the turner has no
+        // arrow, and a steady stream comes the other way, 2 s apart, all through the green.
+        val layout = RoadLayout()
+        val east = layout.road("eastbound", PathBuilder(-200.0, 1.75, 0.0).straight(188.0).build(), doubleArrayOf(0.0), 14.0)
+        val west = layout.road("westbound", PathBuilder(200.0, -1.75, PI).straight(188.0).build(), doubleArrayOf(0.0), 14.0)
+        val beyond = layout.road("westbound beyond", PathBuilder(-12.0, -1.75, PI).straight(188.0).build(), doubleArrayOf(0.0), 14.0)
+        val north = layout.road("northbound", PathBuilder(1.75, -12.0, -PI / 2).straight(188.0).build(), doubleArrayOf(0.0), 14.0)
+        val straight = layout.connect(west, 0, beyond, 0)
+        val left = layout.connect(east, 0, north, 0)
+        left.yieldsTo += straight
+        val sig = layout.signal("s", 10.0, 10.0, offset = 15.0)
+        east.signal = sig; east.phase = 1
+        west.signal = sig; west.phase = 1
+        val oncoming = (0 until 8).map { CarStart(west, 0, 160.0 - 28.0 * it, speed = 14.0) }
+        val net = RoadNetwork(layout, 0, starts = listOf(CarStart(east, 0, 170.0, speed = 8.0)) + oncoming, integrator = Integrator())
+        var waitingInside = false; var crossedAt = -1.0
+        net.run(20.0) { n ->
+            if (n.road(0) === left && abs(n.speed(0)) < 0.05 && n.time < 10.0) {
+                waitingInside = true
+                assertTrue(n.s[0] <= left.length * RoadNetwork.WAIT_IN_JUNCTION + 0.01, "waits short of the oncoming lane: ${n.s[0]} m in")
+            }
+            if (crossedAt < 0 && n.road(0) === left && n.s[0] > left.length * RoadNetwork.WAIT_IN_JUNCTION + 0.5) {
+                crossedAt = n.time
+                assertTrue(n.carsIn(straight, 0).isEmpty(), "nobody coming through as it crosses")
+            }
+        }
+        assertTrue(waitingInside, "pulled into the junction while the stream went by")
+        assertTrue(crossedAt in 10.0..15.0, "crossed after the oncoming green ended, before the cross street went: $crossedAt s")
+        assertTrue(net.road(0) === north, "and went on")
+    }
+
     /** A two-lane ring road, one road joined to itself. */
     private fun ring(speedLimit: Double = 25.0): Pair<RoadLayout, Road> {
         val layout = RoadLayout()
@@ -332,21 +365,23 @@ class RoadNetworkTest {
 
         val net = city.network
         val lefts = city.teeLefts.toSet()
-        val last = IntArray(net.cars) { net.roadOf[it] }
+        // A turner may pull into the junction to wait; it crosses the oncoming lane once past its waiting point.
+        val crossed = BooleanArray(net.cars)
         var turns = 0; var longest = 0.0
         val used = HashSet<Road>()
         net.run(300.0) { n ->
             for (i in 0 until n.cars) {
                 val r = n.road(i)
                 used += r
-                if (r in lefts && last[i] != r.index) {
+                if (r !in lefts) { crossed[i] = false; continue }
+                if (!crossed[i] && n.s[i] > r.length * RoadNetwork.WAIT_IN_JUNCTION + 0.5) {
+                    crossed[i] = true
                     turns++
                     for (k in r.yieldsTo) {
                         val on = n.carsIn(k, 0).filter { it != i }
                         assertTrue(on.isEmpty(), "car $i turned left with ${on.size} oncoming on ${k.name} at ${n.time}")
                     }
                 }
-                last[i] = n.roadOf[i]
             }
             longest = maxOf(longest, n.longestStop())
         }

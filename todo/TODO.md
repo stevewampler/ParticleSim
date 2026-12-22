@@ -8306,10 +8306,24 @@ in each line's size note. Vortex smoke rings is the suggested first one.
       at 250 cars, no console errors. Tests: `BinaryFrameTest` +1 (round
       trip, a dead particle's dropped), `TrafficSceneTest` (a glyph per
       vehicle, 4.5 and 12 m, each along its lane).
+- [x] **Left turners wait in the junction** (`traffic-signals`,
+      2026-12-22): at a signal, on green, the first permitted left turner
+      pulls in and waits 0.35 of the way along its connector
+      (`WAIT_IN_JUNCTION`) for its gap, clearing when the oncoming traffic
+      stops; one at a time (the connector must be empty to pull in).
+      Measured over 5 min, 2 seeds, against waiting at the line: at 250
+      cars the longest stop drops from 105/209 s to 105/122 (fixed) and
+      from 204/187 to 90/120 (actuated), mean speed and junction entries
+      up a little fixed, down 0.4 km/h actuated; at 150 and 350 it's mixed
+      (worst stops longer in 3 of 8 runs). Tests: `RoadNetworkTest` +1 (a
+      steady oncoming stream: the turner waits inside, short of the
+      oncoming lane, and crosses in the amber with nobody coming); the
+      two-way loop test now checks the moment a turner crosses, not when
+      it pulls in.
 - [ ] Gaps:
       - Left turns are protected only at the crossroads, permitted only at
-        the tees; turners don't wait in the junction. Under actuation they
-        wait longest.
+        the tees. Under actuation the tees' lefts still have the longest
+        stops at 350 cars.
       - No ramp metering.
       - Routed at 250 and 350 cars, 7-20% of drivers don't reach their
         first destination in 10 min (unsolved): the south-east corner, where

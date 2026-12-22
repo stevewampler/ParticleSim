@@ -860,7 +860,11 @@ straight-on connectors has a car on it, and nobody heading into them would
 reach their line within a critical gap (4.5 s, after the Highway Capacity
 Manual's 4.1 s for a left turn). Oncoming drivers who are stopping at their
 own line don't count, nor does anyone queued behind them, so turners clear
-when the oncoming traffic stops for the amber. A connector can also have a
+when the oncoming traffic stops for the amber. At a signal, on green, the
+first turner pulls into the junction while the oncoming stream goes by and
+waits there, a third of the way along its connector, short of the oncoming
+lanes (new requirement, 2026-12-22) - past its line, so it clears on the
+amber even if the light changes - and one more only once it's gone. A connector can also have a
 phase of its own at the signal of the road it leaves - a turn arrow: the
 town's crossroads gives each street's left turns a protected arrow, from a
 left-only lane, before the street goes straight on. The town's loop is

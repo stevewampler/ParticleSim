@@ -659,8 +659,10 @@ class RoadNetwork(
             }
             Signal.Light.GREEN -> amberChoice[i] = 0
         }
-        // Give way: a turn across oncoming traffic waits, near the line, for a gap.
-        if (link.road.yieldsTo.isNotEmpty() && distance < YIELD_DECIDE && !clearToTurn(link.road)) return true
+        // Give way: a turn across oncoming traffic waits, near the line, for a gap - or, at a signal
+        // with the junction free, pulls into it to wait there (see [ahead]), one car at a time.
+        if (link.road.yieldsTo.isNotEmpty() && distance < YIELD_DECIDE && !clearToTurn(link.road) &&
+            (signal == null || laneList(link.road.index, 0).isNotEmpty())) return true
         if (signal == null) return false
         // Don't block the box: room past the junction for this car.
         return !roomPast(i, link)
@@ -719,6 +721,14 @@ class RoadNetwork(
         if (j >= 0) {
             val g = s[j] - length[j] - at
             if (g < gapAhead) { gapAhead = g; speedAhead = speed(j) }
+            return
+        }
+        // A turner that's pulled into the junction waits a way in for its gap - past the signal now,
+        // so when the oncoming traffic stops for its amber it clears.
+        if (road.isConnector && road.yieldsTo.isNotEmpty() && at < road.length * WAIT_IN_JUNCTION && !clearToTurn(road)) {
+            if (own) stopsAtEnd[i] = true
+            val g = road.length * WAIT_IN_JUNCTION - at
+            if (g < gapAhead) { gapAhead = g; speedAhead = 0.0 }
             return
         }
         var dist = road.length - at
@@ -1128,6 +1138,8 @@ class RoadNetwork(
         const val YIELD_LOOK = 90.0
         /** m: a turning driver starts looking for its gap this far from the line. */
         const val YIELD_DECIDE = 30.0
+        /** How far along its connector a turner that's pulled into a signalled junction waits for its gap. */
+        const val WAIT_IN_JUNCTION = 0.35
         // MOBIL
         const val POLITENESS = 0.3
         const val CHANGE_THRESHOLD = 0.2
