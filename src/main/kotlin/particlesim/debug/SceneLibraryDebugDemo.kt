@@ -81,6 +81,7 @@ fun main(args: Array<String>) {
         "bacteria" to { BacteriaScene() },
         "foam" to { FoamScene() },
         "plasma" to { MagneticMirrorScene() },
+        "molecules" to { MolecularDynamicsScene() },
     )
     val requestedScene = args.getOrNull(0)
     if (requestedScene != null && requestedScene !in factories) {
