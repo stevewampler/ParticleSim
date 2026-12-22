@@ -832,7 +832,14 @@ in acceleration net of the cost to the drivers behind, and safe for the one
 cut in front of). Each picks its next road by weights as it comes onto a
 road, so it has that road to get into lane, and gives up and goes another
 way if it can't; a driver stuck at a lane's end is let in. Signals are fixed
-time with amber and all-red. Amber is decided once, and a driver who goes on
+time with amber and all-red - or **actuated** (new requirement, 2026-12-22):
+a detector zone before each stop line, where any car calls its phase and a
+car moving through holds the green a passage time more, between a minimum
+and a maximum green; the green ends on a gap or at its maximum, only if
+another phase is called (resting in green otherwise), and uncalled phases
+are skipped. A stopped car doesn't hold the green, so a queue that can't
+get out past the junction doesn't waste it. The controller runs serially
+in the network between steps, its state the network's. Amber is decided once, and a driver who goes on
 the amber may still go only while the junction is all red. Nobody enters a
 junction without room beyond it. A connector can give way to others: a left
 turn across oncoming traffic waits at its line until none of the oncoming

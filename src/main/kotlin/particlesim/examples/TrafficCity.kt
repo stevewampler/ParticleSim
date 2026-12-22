@@ -34,6 +34,8 @@ class TrafficCity(
     lorryFraction: Double = RoadNetwork.DEFAULT_LORRY_FRACTION,
     seed: Long = 1,
     integrator: Integrator = Integrator(executor = Integrator.sharedPool),
+    /** Signals actuated by detectors ([Signal.Actuation]) rather than fixed time. */
+    val actuated: Boolean = false,
 ) {
     val layout = RoadLayout()
     private val two = doubleArrayOf(-LANE / 2, LANE / 2)
@@ -227,6 +229,13 @@ class TrafficCity(
 
     val highway: Set<Road> = setOf(merge, highwayEast, exit, highwayWest)
     /** Cars start more thinly spread on the highway, where they run faster and need more room. */
+    init {
+        if (actuated) {
+            centre.actuation = Signal.Actuation(CROSSROADS_MIN_GREEN, CROSSROADS_MAX_GREEN)
+            for (tee in listOf(northJunction, eastJunction, southJunction, westJunction)) tee.actuation = Signal.Actuation(TEE_MIN_GREEN, TEE_MAX_GREEN)
+        }
+    }
+
     val network = RoadNetwork(layout, cars, lorryFraction, seed, integrator, startSpacing = { if (it in highway) HIGHWAY_START_SPACING else RoadNetwork.SLOT })
 
     /** Roads ending at a signal. */
@@ -281,6 +290,12 @@ class TrafficCity(
         const val EAST_GREEN = 20.0
         const val NORTH_ARROW = 7.0
         const val NORTH_GREEN = 14.0
+        /** Actuated: the crossroads' phases (east arrows, east, north arrows, north) and the tees'
+         * (the loop, the street) at least and at most this long green. */
+        val CROSSROADS_MIN_GREEN = doubleArrayOf(4.0, 8.0, 4.0, 8.0)
+        val CROSSROADS_MAX_GREEN = doubleArrayOf(12.0, 30.0, 12.0, 25.0)
+        val TEE_MIN_GREEN = doubleArrayOf(10.0, 6.0)
+        val TEE_MAX_GREEN = doubleArrayOf(40.0, 20.0)
         val CLOCKWISE_NAMES = listOf("clockwise, north-east", "clockwise, south-east", "clockwise, south-west", "clockwise, north-west")
         val ANTICLOCKWISE_NAMES = listOf("anticlockwise, north (by the on-ramp)", "anticlockwise, north-west", "anticlockwise, south-west",
             "anticlockwise, south (the off-ramp's lane)", "anticlockwise, south-east", "anticlockwise, north-east")

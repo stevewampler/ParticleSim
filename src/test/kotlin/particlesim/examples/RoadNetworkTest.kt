@@ -169,6 +169,57 @@ class RoadNetworkTest {
         assertTrue(worst > -0.1, "no overlap: $worst")
     }
 
+    /** A signalled crossing of two one-way roads, actuated: eastbound on phase 0, northbound on
+     * phase 1, each at least 5 s and at most 30 s green. Eastbound cars at [east] (from its start;
+     * its road is 800 m) at 12 m/s; one northbound car waiting at its line if [northWaiting]. */
+    private fun actuatedCrossing(east: List<Double>, northWaiting: Boolean): Triple<RoadNetwork, Signal, Road> {
+        val layout = RoadLayout()
+        val eb = layout.road("eastbound", PathBuilder(-812.0, 0.0, 0.0).straight(800.0).build(), doubleArrayOf(0.0), 14.0)
+        val ebBeyond = layout.road("eastbound beyond", PathBuilder(12.0, 0.0, 0.0).straight(300.0).build(), doubleArrayOf(0.0), 14.0)
+        val nb = layout.road("northbound", PathBuilder(0.0, 212.0, -PI / 2).straight(200.0).build(), doubleArrayOf(0.0), 14.0)
+        val nbBeyond = layout.road("northbound beyond", PathBuilder(0.0, -12.0, -PI / 2).straight(300.0).build(), doubleArrayOf(0.0), 14.0)
+        layout.connect(eb, 0, ebBeyond, 0); layout.connect(nb, 0, nbBeyond, 0)
+        val sig = layout.signal("s", 20.0, 20.0)
+        sig.actuation = Signal.Actuation(doubleArrayOf(5.0, 5.0), doubleArrayOf(30.0, 30.0), passage = 2.5)
+        eb.signal = sig; eb.phase = 0
+        nb.signal = sig; nb.phase = 1
+        val starts = east.map { CarStart(eb, 0, it, speed = 12.0) } + if (northWaiting) listOf(CarStart(nb, 0, nb.length - 3.0)) else emptyList()
+        return Triple(RoadNetwork(layout, 0, starts = starts, integrator = Integrator()), sig, nb)
+    }
+
+    @Test
+    fun `an actuated signal with nobody coming the other way turns after its minimum green, and rests in green with no calls`() {
+        val (net, sig, nb) = actuatedCrossing(east = emptyList(), northWaiting = true)
+        var greenAt = -1.0
+        net.run(20.0) { n -> if (greenAt < 0 && n.light(sig, 1) == Signal.Light.GREEN) greenAt = n.time }
+        // 5 s minimum, 3 s amber, 2 s all red: green for the waiting car at 10 s - fixed time would be 25 s.
+        assertEquals(10.0, greenAt, 0.05)
+        assertTrue(net.road(0) !== nb, "the waiting car went")
+        // Nobody calls the other phase, so it stays green.
+        net.run(60.0)
+        assertEquals(Signal.Light.GREEN, net.light(sig, 1))
+        assertEquals(0.0, net.redFor(sig, 1))
+        assertTrue(net.redFor(sig, 0) > 60.0, "the other way red since its amber: ${net.redFor(sig, 0)} s")
+    }
+
+    @Test
+    fun `steady arrivals hold an actuated green to its maximum, and once they stop it gaps out`() {
+        // A car every 20 m at 12 m/s - every 1.7 s, under the 2.5 s passage time - for over 40 s.
+        val (busy, sig, _) = actuatedCrossing(east = (0 until 35).map { 790.0 - 20.0 * it }, northWaiting = true)
+        var amberAt = -1.0
+        busy.run(40.0) { n -> if (amberAt < 0 && n.light(sig, 0) == Signal.Light.AMBER) amberAt = n.time }
+        assertEquals(30.0, amberAt, 0.05, "maxed out")
+        // Three cars, then nobody: green ends a passage time after the last has gone through.
+        val (light, sig2, _) = actuatedCrossing(east = listOf(760.0, 740.0, 720.0), northWaiting = true)
+        var lastDetected = -1.0; var amber2 = -1.0
+        light.run(40.0) { n ->
+            if ((0 until 3).any { n.road(it).name == "eastbound" && 800.0 - n.s[it] < Signal.Actuation(doubleArrayOf(), doubleArrayOf()).detector }) lastDetected = n.time
+            if (amber2 < 0 && n.light(sig2, 0) == Signal.Light.AMBER) amber2 = n.time
+        }
+        assertTrue(amber2 > 5.0 && amber2 < 15.0, "gapped out at $amber2 s, before the 30 s maximum")
+        assertEquals(lastDetected + 2.5, amber2, 0.1, "a passage time after the last car left the zone at $lastDetected s")
+    }
+
     @Test
     fun `a driver stops short of a red light and goes on green`() {
         val layout = RoadLayout()

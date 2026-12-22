@@ -31,7 +31,7 @@ class TrafficSceneTest {
     @Test
     fun `cars restarts it, lane changes and camera don't, and the camera can follow a car`() {
         val scene = TrafficScene()
-        assertEquals(listOf("250", "on", "map"), scene.frame(0.0).options.map { it.selected })
+        assertEquals(listOf("250", "fixed time", "on", "map"), scene.frame(0.0).options.map { it.selected })
         val store = scene.store
         scene.handleControl(SceneControlMessage.SetSceneOption("lane changes", "off"), 0.0)
         scene.handleControl(SceneControlMessage.SetSceneOption("camera", "follow a car"), 0.0)
@@ -41,7 +41,15 @@ class TrafficSceneTest {
         assertTrue((pose.lookAt - first).length() < 40.0 && pose.position.y > first.y + 5)
         scene.handleControl(SceneControlMessage.SetSceneOption("cars", "150"), 0.0)
         assertNotSame(store, scene.store)
-        assertEquals(listOf("150", "off", "follow a car"), scene.frame(0.0).options.map { it.selected })
+        assertEquals(listOf("150", "fixed time", "off", "follow a car"), scene.frame(0.0).options.map { it.selected })
         assertEquals(150, scene.frame(0.0).connectionStyles.values.count { it.name == "car" || it.name == "lorry" })
+        // Actuated signals restart it too, and the lights read from the network.
+        val before = scene.store
+        scene.handleControl(SceneControlMessage.SetSceneOption("signals", "actuated"), 0.0)
+        assertNotSame(before, scene.store)
+        repeat(1000) { scene.step(it * scene.dt) }
+        val frame = scene.frame(20.0)
+        assertEquals(listOf("150", "actuated", "off", "follow a car"), frame.options.map { it.selected })
+        assertTrue(frame.visibleIds!!.map { frame.particleColors.getValue(it) }.any { it == TrafficScene.GREEN_LIGHT })
     }
 }

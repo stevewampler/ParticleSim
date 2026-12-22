@@ -8227,10 +8227,39 @@ in each line's size note. Vortex smoke rings is the suggested first one.
         more than 15 lefts into the streets, none starting with a car on a
         connector it gives way to, and nobody stuck. `TrafficSceneTest`
         amended.
+- [x] **Actuated signals** (`traffic-signals`, 2026-12-22):
+      - **`Signal.Actuation`**: a 35 m detector zone before each stop line;
+        any car in it calls its phase, a car moving through it holds the
+        green 2.5 s more; minimum and maximum greens per phase. A green
+        ends on a gap or at its maximum, only if another phase is called;
+        uncalled phases are skipped. The state (phase served, stage, when
+        each phase's amber ended) is the `RoadNetwork`'s, run serially
+        before each step; `RoadNetwork.light`/`redFor` read it, or the
+        fixed-time plan. The scene's signal heads read it from there.
+      - **Stopped cars don't extend.** Counting presence, a queue that
+        couldn't get out (the road past the junction full) held its green to
+        the maximum: cycles stretched to about 100 s (69 fixed) and the
+        longest stop at 150 cars went 62 → 161 s.
+      - **Town** (`TrafficCity(actuated = true)`): the crossroads' arrows
+        4-12 s, streets 8-30 / 8-25 s; the tees' loop 10-40 s, street 6-20 s.
+        Measured over 5 min, three seeds each, against fixed time: mean
+        speed about 1 km/h higher at 150, 250 and 350 cars; total stopped
+        time 2-3% lower; junction entries 2-5% higher; but the longest stop
+        worse in the busier town (250: 131-204 s against 99-209; 350:
+        154-210 against 133-183). The worst waits are the tees' permitted
+        lefts, with the loop's green running long under steady oncoming
+        traffic; a 28 s loop maximum split the difference.
+      - **Scene**: `signals` fixed time / actuated, restarting.
+      - **Tests**: `RoadNetworkTest` +2 (a lone car on the other road gets
+        green at 10 s - minimum, amber, all red - and with no calls the
+        signal rests in green; steady arrivals max out at 30 s, and a short
+        platoon gaps out a passage time after its last car), and
+        `TrafficSceneTest` (the option).
 - [ ] Gaps:
       - Left turns are protected only at the crossroads, permitted only at
-        the tees; turners don't wait in the junction.
-      - Signals are fixed time, with no actuation or ramp metering.
+        the tees; turners don't wait in the junction. Under actuation they
+        wait longest.
+      - No ramp metering.
       - Routes are random at each fork, not origin to destination.
       - Cars are drawn as capsules, not car bodies.
 

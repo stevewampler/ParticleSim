@@ -226,11 +226,28 @@ class Road(
 }
 
 /**
- * Fixed-time traffic signals at one junction: phases served in turn, each green for its time in
- * [greens], then amber for [AMBER] s, then all red for [ALL_RED] s while the junction clears.
- * [offset] shifts the cycle (to stagger neighbouring junctions).
+ * Traffic signals at one junction: phases served in turn, each green for its time in [greens], then
+ * amber for [AMBER] s, then all red for [ALL_RED] s while the junction clears. [offset] shifts the
+ * cycle (to stagger neighbouring junctions). That's fixed time; with [actuation] set, the
+ * [RoadNetwork] runs the signal from what its detectors see instead (see [Actuation]), and its
+ * lights are read from the network ([RoadNetwork.light]) - [light] and [redFor] here are the
+ * fixed-time plan.
  */
 class Signal(val name: String, val greens: DoubleArray, val offset: Double = 0.0) {
+    /**
+     * Vehicle-actuated control (as in the US's Traffic Signal Timing Manual, ch. 5): a detector zone
+     * [detector] m long before each stop line. Any car in it calls its phase. A phase's green lasts
+     * at least [minGreen] s; after that it goes on while cars keep coming - each car moving through
+     * the zone holds it [passage] s more - and ends once none has for [passage] s (a gap-out) or at
+     * [maxGreen] s (a max-out). A stopped car doesn't hold it: a queue that can't get out past the
+     * junction isn't using its green. It ends only if another phase has a call; with none it rests
+     * in green. Phases nobody calls are skipped.
+     */
+    class Actuation(val minGreen: DoubleArray, val maxGreen: DoubleArray, val passage: Double = 2.5, val detector: Double = 35.0)
+
+    /** Null: fixed time. */
+    var actuation: Actuation? = null
+
     enum class Light { GREEN, AMBER, RED }
     val cycle = greens.sum() + greens.size * (AMBER + ALL_RED)
 
@@ -497,9 +514,9 @@ class RoadNetwork(
         val link = goesTo(road, lane, plan[i]) ?: road.links[lane].firstOrNull() ?: return true
         val signal = road.signal
         val phase = link.road.movementPhase ?: road.phase
-        if (signal != null) when (signal.light(phase, time)) {
+        if (signal != null) when (light(signal, phase)) {
             // Through the red only if it chose to go on the amber, and only while the junction is all red.
-            Signal.Light.RED -> if (amberChoice[i] != 1 || signal.redFor(phase, time) > Signal.ALL_RED) { amberChoice[i] = 2; return true }
+            Signal.Light.RED -> if (amberChoice[i] != 1 || redFor(signal, phase) > Signal.ALL_RED) { amberChoice[i] = 2; return true }
             Signal.Light.AMBER -> {
                 if (amberChoice[i] == 0) amberChoice[i] = if (v * v / (2 * AMBER_BRAKING) < distance - 1.0) 2 else 1
                 if (amberChoice[i] == 2) return true
@@ -669,6 +686,7 @@ class RoadNetwork(
     }
 
     fun step(t: Double) {
+        runSignals()
         decideLaneChanges()
         for (i in 0 until cars) noise[i] = NOISE * random.nextGaussian()
         computeAccelerations()
@@ -831,6 +849,76 @@ class RoadNetwork(
 
     /** How many cars have set off toward each road through a junction (by road index). */
     val entered = IntArray(roads.size)
+
+    // ---- signals ----
+
+    /** Per signal (by its index in the layout): the phase being served, its stage (0 green, 1
+     * amber, 2 all red) and when that started; per phase, when its amber last ended and when a car
+     * was last in its detector zone - actuated signals only. */
+    private val signals = layout.signals
+    private val servedPhase = IntArray(signals.size)
+    private val stage = IntArray(signals.size)
+    private val stageStart = DoubleArray(signals.size)
+    private val amberEnded = Array(signals.size) { DoubleArray(signals[it].greens.size) { Double.NEGATIVE_INFINITY } }
+    private val lastDetected = Array(signals.size) { DoubleArray(signals[it].greens.size) { Double.NEGATIVE_INFINITY } }
+    private val called = Array(signals.size) { BooleanArray(signals[it].greens.size) }
+    private val signalIndex = HashMap<Signal, Int>().also { m -> signals.forEachIndexed { k, sig -> m[sig] = k } }
+    /** Approaches into each signal: the roads ending at it. */
+    private val approaches = signals.map { sig -> roads.filter { it.signal === sig } }
+
+    /** [signal]'s light for [phase] now - from its actuated state, or its fixed-time plan. */
+    fun light(signal: Signal, phase: Int): Signal.Light {
+        if (signal.actuation == null) return signal.light(phase, time)
+        val k = signalIndex.getValue(signal)
+        if (servedPhase[k] != phase) return Signal.Light.RED
+        return when (stage[k]) { 0 -> Signal.Light.GREEN; 1 -> Signal.Light.AMBER; else -> Signal.Light.RED }
+    }
+
+    /** How long [phase] of [signal] has been red: 0 unless red, from the end of its amber. */
+    fun redFor(signal: Signal, phase: Int): Double {
+        if (signal.actuation == null) return signal.redFor(phase, time)
+        if (light(signal, phase) != Signal.Light.RED) return 0.0
+        return time - amberEnded[signalIndex.getValue(signal)][phase]
+    }
+
+    /** The phase an actuated [signal] is serving (or changing from), and how long it's been green: 0
+     * unless green. */
+    fun servedPhase(signal: Signal): Int = servedPhase[signalIndex.getValue(signal)]
+    fun greenFor(signal: Signal): Double { val k = signalIndex.getValue(signal); return if (stage[k] == 0) time - stageStart[k] else 0.0 }
+
+    /** Detectors, then each actuated signal's next move - serially, signal by signal, in the layout's order. */
+    private fun runSignals() {
+        for ((k, sig) in signals.withIndex()) {
+            val act = sig.actuation ?: continue
+            java.util.Arrays.fill(called[k], false)
+            for (r in approaches[k]) for (l in 0 until r.lanes) for (i in laneList(r.index, l)) {
+                if (r.length - s[i] > act.detector) continue
+                val link = goesTo(r, l, plan[i]) ?: r.links[l].firstOrNull() ?: continue
+                val phase = link.road.movementPhase ?: r.phase
+                called[k][phase] = true
+                // Only a car on the move holds the green: a queue that can't get out (the road past
+                // the junction full) isn't using it.
+                if (speed(i) > STOPPED) lastDetected[k][phase] = time
+            }
+            val p = servedPhase[k]
+            val since = time - stageStart[k]
+            when (stage[k]) {
+                0 -> {
+                    val anyOther = called[k].indices.any { it != p && called[k][it] }
+                    val gapOut = time - lastDetected[k][p] >= act.passage
+                    if (anyOther && since >= act.minGreen[p] && (gapOut || since >= act.maxGreen[p])) { stage[k] = 1; stageStart[k] = time }
+                }
+                1 -> if (since >= Signal.AMBER - 1e-9) { stage[k] = 2; stageStart[k] = time; amberEnded[k][p] = time }
+                else -> if (since >= Signal.ALL_RED - 1e-9) {
+                    // On to the next phase with a call, in order (back to this one if none has).
+                    val n = sig.greens.size
+                    var next = p
+                    for (d in 1..n) { val q = (p + d) % n; if (called[k][q]) { next = q; break } }
+                    servedPhase[k] = next; stage[k] = 0; stageStart[k] = time
+                }
+            }
+        }
+    }
 
     // ---- readouts ----
 
