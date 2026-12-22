@@ -403,6 +403,21 @@ targeted for visualization.
   speed (Culick's `√(2γ/ρh)`), which fall back under Stokes drag and are
   gone where they land. The straw that blows them is an emitter in all but
   name (§14.1).
+- **Lennard-Jones atoms** (new requirement, 2026-12-21): every pair in a
+  group within a cutoff feels `U(r) = 4ε[(σ/r)¹² − (σ/r)⁶]` - a steep
+  repulsion close in, a weak attraction farther out, at rest at
+  `2^(1/6) σ`. Cut off at `2.5 σ` and shifted to zero there, so a pair
+  crossing the cutoff changes no one's energy. Neighbours come from the
+  shared spatial grid (§9.3, §12.4), cells a cutoff across. Optionally in
+  **periodic boundaries**: a box whose opposite faces are the same place,
+  each pair as far apart as their nearest images (the box at least two
+  cutoffs across), and a particle leaving through one face coming back
+  through the other. The grid then also holds shifted copies of the
+  particles within a cutoff of a face, so the search itself is unchanged.
+  Each chunk sums the whole force on its own share of the particles, so
+  the result is the same for any thread count (§11). With a heat bath
+  (§5.2) it makes the `molecules` scene (§9.6): an argon cluster that
+  melts into a droplet when warmed and boils away when hot.
 
 ### 5.2 Field forces (applied to a group of particles)
 - **Uniform gravity**: constant acceleration vector (e.g. `[0, -9.8, 0]`),
@@ -494,6 +509,14 @@ targeted for visualization.
   isn't valid for it (§9.3, §12.4). It's summed by a Barnes-Hut tree
   (§9.3), so the same cloud can be split into thousands of macroparticles
   (the weight scaled to keep its charge, the softening its spacing).
+- **Heat bath** (new requirement, 2026-12-21): holds a group at a
+  temperature, live-editable, by Langevin dynamics - a drag `−γmv` and a
+  random Gaussian kick `√(2γmkT/dt)` in each direction, which on average
+  balance at `3/2 kT` of kinetic energy a particle. `γ` sets how tightly;
+  at 0 it does nothing and the group keeps its own energy. The kicks are
+  drawn from a stream seeded by the step and the particle's id, so they
+  don't depend on visiting order or thread count (§11). Used with
+  Lennard-Jones atoms (§5.1) in the `molecules` scene (§9.6).
 
 - **Vortex particles** (new requirement, 2026-12-21): an inviscid flow
   carried by its vorticity. Each particle of a group carries a vorticity
@@ -2533,6 +2556,14 @@ integrator's accuracy (§13.1).
   constant is the core's, 1 for this kernel, found by summing over a
   finely divided ring. It keeps its radius and its impulse `½ Σ x × α`
   as it goes, and the stretching matches the flow's gradient.
+- **Lennard-Jones pair**: two atoms at `2^(1/6) σ` stay at rest; pulled
+  2% apart they swing about it at the well's curvature, period
+  `2π√(μ/U'')` with `U'' = 57.15 ε/σ²`. The force is the shifted
+  potential's slope, zero past the cutoff, and across a periodic box's
+  face a pair feels its nearest images.
+- **Equipartition**: a heat bath (§5.2) brings particles - free, or a
+  Lennard-Jones liquid - to `3/2 kT` each; with it off, the liquid keeps
+  its energy (wobbling, not drifting).
 - **Energy/momentum conservation**: promotes the runtime diagnostic
   already required in §11/§13.5 from *logged* to *asserted* — a closed
   spring-only system without damping should conserve energy within a

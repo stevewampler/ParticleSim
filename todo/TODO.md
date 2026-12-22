@@ -7105,12 +7105,38 @@ in each line's size note. Vortex smoke rings is the suggested first one.
         diffuses its core; a ring's particles aren't redistributed, so once
         a ring at a wall has grown past a few times its size its particles
         are farther apart than its core and its flow turns lumpy.
-- [ ] **Molecular dynamics: melting and boiling** (§5.1/§12.4): Lennard-Jones
-      atoms on the shared spatial grid with a cutoff, and a live-editable
-      temperature to watch a crystal melt and a liquid boil. Needs: periodic
-      boundaries (minimum-image distances, a wrapping grid) and a
-      thermostat. Analytic tests: a pair resting at 2^(1/6) σ, equipartition
-      temperature, energy kept with the thermostat off. Size: smallest.
+- [x] **Molecular dynamics: melting and boiling** (§5.1/§5.2,
+      `molecular-dynamics`, 2026-12-21; scene `molecules`):
+      - **`LennardJones`** (§5.1): the 12-6 potential cut off at 2.5 σ and
+        shifted to zero there; neighbours from the shared `SpatialGrid`,
+        cells a cutoff across. Each chunk sums the whole force on its own
+        share of the atoms. `potentialEnergy`, `neighbourCounts`.
+      - **`PeriodicBox`**: wrap, nearest image. The grid isn't changed: it
+        also holds each atom's copies shifted across the box, those within a
+        cutoff of a face, so the neighbour search is the plain one.
+      - **`LangevinThermostat`** (§5.2): drag and random kicks, seeded by
+        step and id; temperature and damping editable.
+      - **`MolecularDynamics`**: 381 argon atoms, a ball cut from an fcc
+        crystal, in a periodic box 24 σ across, reduced units (ε/k 119.8 K,
+        τ 2.15 ps), 0.005 τ steps. Phases: vapour at 2 or fewer neighbours
+        within 1.5 σ, liquid having travelled over 0.7 σ in the last 10 τ.
+      - **Measured** (120 τ runs): crystal at 36 K (about 10 surface atoms
+        hop); the surface melts from 50 K, a droplet by 60 K (bulk argon:
+        84 K - a small cluster melts lower); it evaporates steadily
+        above that, a third gone in 120 τ at 84 K and two thirds at 96 K; at
+        120 K it's all vapour in 60 τ. 0.2 ms a step; the viewer keeps up at 13 ps/s (20 steps a frame).
+      - **Scene**: atoms coloured by phase in a drawn box; a live
+        `temperature` control (10-250 K), `heat bath` on/off, `speed`.
+        Readouts: time, temperature, crystal/liquid/vapour, energy.
+      - **Tests**: `LennardJonesTest` (rest distance and the small swings'
+        period, force as the slope and the cutoff, nearest images across
+        the box, energy kept with no heat bath, equipartition with and
+        without forces, the pool changing nothing), `MolecularDynamicsTest`
+        (crystal, melt and boil; energy held and atoms wrapped with no
+        bath), `MolecularDynamicsSceneTest`.
+      - Gaps: no pressure readout (the virial); the vapour is the box's,
+        so a smaller box would reach a liquid-vapour balance rather than
+        boil dry.
 - [x] **Sticky fluid: honey, slime, droplets** (§5.5, `sticky-fluid`,
       2026-12-21; scene `stickyFluid`):
       - **`ViscoelasticFluid`**: Clavet et al. 2005 - gravity and sticky

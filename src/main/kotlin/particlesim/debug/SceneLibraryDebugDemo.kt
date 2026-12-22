@@ -84,6 +84,7 @@ fun main(args: Array<String>) {
         "stickyFluid" to { StickyFluidScene() },
         "rollingGrains" to { RollingGrainsScene() },
         "smokeRings" to { VortexRingsScene() },
+        "molecules" to { MolecularDynamicsScene() },
     )
     val requestedScene = args.getOrNull(0)
     if (requestedScene != null && requestedScene !in factories) {
