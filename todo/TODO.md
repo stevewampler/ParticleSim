@@ -7651,8 +7651,9 @@ in each line's size note. Vortex smoke rings is the suggested first one.
         frame's sections and bars with gravity-only ties (2 × 10 mm, Grade
         40, every 300 mm: Vn 0.5-0.7 MN against the 1.4 MN its bending can
         drive); the modern frame's hoops (4 × 13 mm, Grade 60, every 100
-        mm: about 2 MN) keep it from shear failure - its results are bit
-        for bit what they were at 0.3, 0.6, 1.0 and 1.5 g.
+        mm: about 2 MN) keep it from shear failure - its summary numbers
+        (roof, drift, hinges, fractures) are what they were at 0.6, 1.0 and
+        1.5 g.
       - **Measured** (seed 1, three ways, no weak storey): the 1960s frame
         is undamaged at 0.1 g (peak V/Vn 0.64) and 0.15 g (0.98); at 0.2 g
         and above it comes down entirely - the first column fails in shear
@@ -7668,11 +7669,13 @@ in each line's size note. Vortex smoke rings is the suggested first one.
         +1 (the 1960s frame undamaged at 0.1 g, at 0.3 g its first shear
         failure before either end hinged and it down below 10 m; the modern
         frame none at 0.3 g).
-      - **Local buckling not done**: at every recorded case the steel
-        moment frame's joints turn at most 0.004 rad plastically (1.0 g),
-        a tenth or less of where a W-section's flanges start to buckle, so
-        it would change nothing short of collapse; and ASCE 41-17's
-        parameters (Table 9-7.1) couldn't be checked from here.
+      - **Local buckling not done**: a steel joint fractures at 0.03 rad
+        (welded connections), before a W-section's flanges would start to
+        buckle, so a strength-loss backbone at the joints would never act;
+        without a weak storey the joints turn at most 0.004 rad at 1 g
+        anyway. It could matter at the columns' mid-height hinges, which
+        don't fracture. ASCE 41-17's parameters (Table 9-7.1) couldn't be
+        checked from here.
 - [ ] Gaps:
       - No local (flange or web) buckling (see above).
       - A hinge's set is fixed in space, so it is approximate once a
