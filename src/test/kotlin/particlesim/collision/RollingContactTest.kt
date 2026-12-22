@@ -138,4 +138,20 @@ class RollingContactTest {
         assertEquals(Vector3.ZERO, store.angularVelocity(fresh))
         assertTrue(doubleArrayOf(1.0, 0.0, 0.0, 0.0).contentEquals(store.orientation(fresh)))
     }
+
+    @Test
+    fun `a resting rolling contact with no static limit stops the slip and stays finite`() {
+        // Touching the floor, not pressing into it, sliding slowly: a resting contact with no
+        // normal impulse at all - where an unlimited static limit once gave ∞ · 0.
+        val store = ParticleStore(); val groups = Groups()
+        val id = store.create(position = Vector3(0.0, r - 0.001, 0.0), velocity = Vector3(0.005, 0.0, 0.0), radius = ScalarExpr.of(r)).also { groups.add("g", it) }
+        val floor = PlaneCollider(VectorExpr.of(Vector3.ZERO), Vector3(0.0, 1.0, 0.0))
+        CollisionSystem(listOf(ParticleColliderRule("g", floor, restitution = 0.0, staticFriction = 1.0, rolling = true)))
+            .resolve(store, groups, 0.0, 0.001)
+        val v = store.velocity(id); val w = store.angularVelocity(id)
+        assertTrue(v.x.isFinite() && v.y.isFinite() && v.z.isFinite() && w.z.isFinite(), "v $v, ω $w")
+        // Static friction 1 takes the whole slip in one step: it rolls, v = -ω r.
+        assertEquals(0.005 * 5 / 7, v.x, 1e-12)
+        assertEquals(-v.x / r, w.z, 1e-9)
+    }
 }

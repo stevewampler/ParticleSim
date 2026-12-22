@@ -38,17 +38,20 @@ import kotlin.random.Random
  *   packed grain's density, and `C` about 0.58, `k` about 1.5. The `− k d` is the empty annulus
  *   at the edge of the opening, about a grain wide, that grain doesn't flow through.
  *
- * How close it gets: through the medium neck (4 grains) about 135 grains a second, steady until
- * the last fifth (Beverloo: 145); through the wide (5 grains) about 275 (337), easing off from
- * halfway. The heap below stands as a cone, steeper than sand's (these grains can't roll).
+ * How close it gets, the grains rolling: through the medium neck (4 grains) about 149 grains a
+ * second (Beverloo: 145); through the wide (5 grains) about 304 (337); through the narrow (3
+ * grains) about 53 (41). The heap below stands at sand's angle of repose, 32-35° on the silo's
+ * floor - the grains roll (§12.5) against rough sand's rolling resistance. Sliding without
+ * turning ([rolling] off), it stands at 57°.
  *
  * **Jamming.** An opening only a few grains across jams: grains wedge into an arch over it and
  * the flow stops for good ([jammed]; an hourglass that has jammed isn't turned over). An arch
  * stands on the glass, so once the flow pauses ([ARCHING_AFTER]) the glass meets the grain at the
  * neck after every contact pass, not once after them all; once it has stopped
  * ([STALL_SLEEP]), the grain over the neck carries the support sweep and may sleep, so the arch
- * stands still. The tight neck (2 grains) jams within a few seconds, usually; a real one of
- * three grains would jam within a few hundred grains, but here 2.5 and 3 keep flowing.
+ * stands still. The tight neck (2 grains) jams within a few seconds, usually (5 seeds of 6); a
+ * real one of three grains would jam within a few hundred grains, but here 2.5 and 3 keep
+ * flowing.
  *
  * Grain only behaves like grain, not a liquid, with four things in the contacts:
  * - stiff grain contacts (6 passes pushing out 80% of an overlap a pass, [CONTACT_PASSES],
@@ -79,6 +82,15 @@ class Hourglass(
     val grainCount: Int = DEFAULT_GRAINS,
     val releaseTime: Double = RELEASE_TIME,
     seed: Long = 1L,
+    /** Rolling contacts (§12.5): friction spins the grains, and [rollingResistance] resists the
+     * roll - rough sand's. Without it (`false`), the grains slide but never turn, and the heap
+     * below stands far steeper than sand's (57° on the silo's floor, against 35° rolling). */
+    val rolling: Boolean = true,
+    val rollingResistance: Double = if (rolling) ROLLING_RESISTANCE else 0.0,
+    val staticLimit: Double = STATIC_LIMIT,
+    /** Neck diameters over the neck free of the support sweep ([FLOW_ZONE], [SLIDING_FLOW_ZONE]). */
+    val flowZone: Double = if (rolling) FLOW_ZONE else SLIDING_FLOW_ZONE,
+    val contactPasses: Int = CONTACT_PASSES,
     /** The shared thread pool by default, for the forces and the contacts' pair search: the
      * result is the same with or without it (§9.3). */
     private val executor: java.util.concurrent.ExecutorService? = Integrator.sharedPool,
@@ -146,7 +158,7 @@ class Hourglass(
 
     private val colliders: List<Collider> = listOfNotNull(wall, floor, lid.takeIf { vessel == Vessel.HOURGLASS }, plug)
     private val collisions = CollisionSystem(
-        colliders.map { ParticleColliderRule(GRAIN_GROUP, it, restitution = RESTITUTION, correctionFactor = WALL_CORRECTION, staticFriction = 1.0, kineticFriction = FRICTION, staticLimit = STATIC_LIMIT) },
+        colliders.map { ParticleColliderRule(GRAIN_GROUP, it, restitution = RESTITUTION, correctionFactor = WALL_CORRECTION, staticFriction = 1.0, kineticFriction = FRICTION, staticLimit = staticLimit, rolling = rolling, rollingResistance = rollingResistance) },
         restVelocity = REST_CLAMP_SPEED, restPenetration = REST_CLAMP_PENETRATION,
     )
     /** The glass again for the grain at the neck ([NECK_GROUP]), after every pass of the grain
@@ -154,13 +166,13 @@ class Hourglass(
      * glass, and its grains' push on it is only met - and friction there can only hold - if the
      * two are solved together. Once after the passes, the arch's feet slid down the glass. */
     private val neckGlass = CollisionSystem(
-        listOf(ParticleColliderRule(NECK_GROUP, wall, restitution = RESTITUTION, correctionFactor = WALL_CORRECTION, staticFriction = 1.0, kineticFriction = FRICTION, staticLimit = STATIC_LIMIT)),
+        listOf(ParticleColliderRule(NECK_GROUP, wall, restitution = RESTITUTION, correctionFactor = WALL_CORRECTION, staticFriction = 1.0, kineticFriction = FRICTION, staticLimit = staticLimit, rolling = rolling, rollingResistance = rollingResistance)),
         restVelocity = REST_CLAMP_SPEED, restPenetration = REST_CLAMP_PENETRATION,
     )
     private val grainCollisions = ParticleCollisionSystem(
-        listOf(ParticleCollisionRule(GRAIN_GROUP, restitution = RESTITUTION, correctionFactor = CORRECTION, staticFriction = 1.0, kineticFriction = FRICTION, staticLimit = STATIC_LIMIT)),
+        listOf(ParticleCollisionRule(GRAIN_GROUP, restitution = RESTITUTION, correctionFactor = CORRECTION, staticFriction = 1.0, kineticFriction = FRICTION, staticLimit = staticLimit, rolling = rolling, rollingResistance = rollingResistance)),
         restVelocity = REST_CLAMP_SPEED, restPenetration = REST_CLAMP_PENETRATION,
-        iterations = CONTACT_PASSES, wakeSpeed = WAKE_SPEED, executor = executor,
+        iterations = contactPasses, wakeSpeed = WAKE_SPEED, executor = executor,
     )
     /** Puts grain that has come to rest to sleep (§12.7), at speeds scaled to these grains. */
     val sleep = SleepSystem(listOf(GRAIN_GROUP), restSpeed = REST_SPEED, wakeSpeed = WAKE_SPEED) { s, id ->
@@ -253,11 +265,11 @@ class Hourglass(
      * all of it while the plug is in, then all but the grain just over the opening, which must
      * be free to flow. */
     private fun carriesSupport(y: Double) =
-        !released || stalled || y < neckHeight - SLEEP_CLEARANCE || y > neckHeight + FLOW_ZONE * neckDiameter
+        !released || stalled || y < neckHeight - SLEEP_CLEARANCE || y > neckHeight + flowZone * neckDiameter
 
-    /** Whether grain at height [y] is at the neck, where arches form: within [FLOW_ZONE] neck
+    /** Whether grain at height [y] is at the neck, where arches form: within [ARCH_ZONE] neck
      * widths above it, or one below. */
-    private fun atNeck(y: Double) = y > neckHeight - neckDiameter && y < neckHeight + FLOW_ZONE * neckDiameter
+    private fun atNeck(y: Double) = y > neckHeight - neckDiameter && y < neckHeight + ARCH_ZONE * neckDiameter
 
     /** Turns the hourglass over: every grain mirrored top to bottom about the neck. */
     fun turnOver(t: Double) {
@@ -266,6 +278,9 @@ class Hourglass(
             val v = store.velocity(id)
             store.setPosition(id, Vector3(p.x, 2 * neckHeight - p.y, p.z))
             store.setVelocity(id, Vector3(v.x, -v.y, v.z))
+            // Spin is an axial vector: mirrored top to bottom, its y part stays and the rest turn.
+            val w = store.angularVelocity(id)
+            if (w != Vector3.ZERO) store.setAngularVelocity(id, Vector3(-w.x, w.y, -w.z))
         }
         sleep.wakeAll(store)
         turns++
@@ -297,6 +312,15 @@ class Hourglass(
 
     /** Beverloo's law's flow rate through this neck, grains a second. */
     fun beverlooRate(): Double = beverlooRate(neckDiameter)
+
+    /** The slope of the heap below the neck, degrees - its outline fitted as
+     * [RollingGrains.heapSlope] does, inside the glass (the outer ring, against it, left out). */
+    fun heapAngle(): Double {
+        val reach = (if (vessel == Vessel.HOURGLASS) BULB_RADIUS else Double.POSITIVE_INFINITY) - 2 * GRAIN_RADIUS
+        val below = grains().map { store.position(it) to (store.radius(it) ?: GRAIN_RADIUS) }
+            .filter { (p, _) -> p.y < neckHeight - NECK_LENGTH && kotlin.math.hypot(p.x, p.z) < reach }
+        return RollingGrains.heapSlope(below)
+    }
 
     companion object {
         /** A grain 2 cm across falling 3 m/s moves under half its radius a step. */
@@ -360,8 +384,16 @@ class Hourglass(
          * sweep stops the push of grain above from reaching grain below, which right over the
          * opening throttles the flow to a fifth of Beverloo's; everywhere else it takes away
          * the head of pressure a deep pack otherwise builds (see [ParticleCollisionSystem.propagateSupport]),
-         * which made the flow fall off as the level dropped, like water's. */
-        const val FLOW_ZONE = 1.5
+         * which made the flow fall off as the level dropped, like water's. For rolling grains,
+         * which flow more freely: at 1.5 they ran at 1.34 times Beverloo's rate, at 0.8 at his. */
+        const val FLOW_ZONE = 0.8
+        /** [FLOW_ZONE] for grains that slide but don't roll: 1.5 brings them to 0.92 of Beverloo's. */
+        const val SLIDING_FLOW_ZONE = 1.5
+        /** Neck diameters above the neck within which grain may be part of an arch over it, and
+         * meets the glass after every contact pass once the flow pauses ([NECK_GROUP]). */
+        const val ARCH_ZONE = 1.5
+        /** Rolling resistance (§12.5): rough sand's, holding a heap at about 35°. */
+        const val ROLLING_RESISTANCE = 0.3
         /** The contacts' resting clamp, scaled to these grains. */
         const val REST_CLAMP_SPEED = 0.01
         const val REST_CLAMP_PENETRATION = 0.005

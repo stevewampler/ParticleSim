@@ -139,14 +139,31 @@ class ParticleCollisionSystem(
     fun propagateSupport(store: ParticleStore, up: Vector3, supports: (lowerId: Int) -> Boolean = { true }) {
         for (pairs in lastPairs) {
             if (pairs == null || pairs.size == 0) continue
+            // Only pairs that touch can change: the sweep moves no particle, so which touch is
+            // settled before it starts, and leaving the rest out of the sort changes nothing.
+            var touching = IntArray(pairs.size); var m = 0
+            for (k in 0 until pairs.size) {
+                // The very test the loop below makes (upper minus lower, or the other way: the same
+                // distance), so exactly the pairs it would have gone on with.
+                val sa = pairs.sa[k]; val sb = pairs.sb[k]
+                val rA = store.radiusAt(sa); val rB = store.radiusAt(sb)
+                if (rA.isNaN() || rB.isNaN()) continue
+                val dx = store.xAt(sa) - store.xAt(sb); val dy = store.yAt(sa) - store.yAt(sb); val dz = store.zAt(sa) - store.zAt(sb)
+                val dist = sqrt(dx * dx + dy * dy + dz * dz)
+                if (dist > 1e-12 && dist < rA + rB) touching[m++] = k
+            }
+            if (m == 0) continue
+            touching = touching.copyOf(m)
             // Each pair at the height of its lower end, lowest first; ties in pair order (§11).
-            val height = DoubleArray(pairs.size) { k ->
+            val height = DoubleArray(m) { i ->
+                val k = touching[i]
                 val ha = store.xAt(pairs.sa[k]) * up.x + store.yAt(pairs.sa[k]) * up.y + store.zAt(pairs.sa[k]) * up.z
                 val hb = store.xAt(pairs.sb[k]) * up.x + store.yAt(pairs.sb[k]) * up.y + store.zAt(pairs.sb[k]) * up.z
                 min(ha, hb)
             }
             val order = ascending(height)
-            for (k in order) {
+            for (i in order) {
+                val k = touching[i]
                 var upper = pairs.sa[k]; var lower = pairs.sb[k]
                 var upperId = pairs.a[k]
                 var lowerId = pairs.b[k]
@@ -404,11 +421,8 @@ class ParticleCollisionSystem(
         pairs.normalImpulse[k0] += abs(impulse)
 
         if (rule.rolling) {
-            rollingFriction(store, pairs, k0, nx, ny, nz, relVel, rx, ry, rz, isResting, abs(impulse), invMassA, invMassB, rule)
-            val ax = store.vxAt(sa); val ay = store.vyAt(sa); val az = store.vzAt(sa)
-            val bx = store.vxAt(sb); val by = store.vyAt(sb); val bz = store.vzAt(sb)
-            store.setVelocityAt(sa, ax + nx * impulse * invMassA, ay + ny * impulse * invMassA, az + nz * impulse * invMassA)
-            store.setVelocityAt(sb, bx - nx * impulse * invMassB, by - ny * impulse * invMassB, bz - nz * impulse * invMassB)
+            rollingFriction(store, pairs, k0, nx, ny, nz, relVel, rx, ry, rz, isResting, impulse, invMassA, invMassB, rule,
+                vax, vay, vaz, vbx, vby, vbz)
             correct(store, sa, sb, nx, ny, nz, penetration, rule, invMassA, invMassB, invMassSum)
             return
         }
@@ -471,9 +485,11 @@ class ParticleCollisionSystem(
      */
     private fun rollingFriction(
         store: ParticleStore, pairs: PairList, k0: Int, nx: Double, ny: Double, nz: Double,
-        relVel: Double, rx: Double, ry: Double, rz: Double, isResting: Boolean, pressed: Double,
+        relVel: Double, rx: Double, ry: Double, rz: Double, isResting: Boolean, impulse: Double,
         invMassA: Double, invMassB: Double, rule: ParticleCollisionRule,
+        vax: Double, vay: Double, vaz: Double, vbx: Double, vby: Double, vbz: Double,
     ) {
+        val pressed = abs(impulse)
         val sa = pairs.sa[k0]; val sb = pairs.sb[k0]
         val ra = store.radiusAt(sa); val rb = store.radiusAt(sb)
         val wax = store.wxAt(sa); val way = store.wyAt(sa); val waz = store.wzAt(sa)
@@ -501,13 +517,12 @@ class ParticleCollisionSystem(
                 pairs.frictionImpulse[k0] += j
             }
         }
-        // The impulse on a, F = -j slip/|slip|; b takes -F.
+        // The impulse on a, F = -j slip/|slip|; b takes -F. With the normal impulse, one write.
         val k = if (j > 0.0) -j / slipSpeed else 0.0
         val fx = slipX * k; val fy = slipY * k; val fz = slipZ * k
-        val vax = store.vxAt(sa); val vay = store.vyAt(sa); val vaz = store.vzAt(sa)
-        val vbx = store.vxAt(sb); val vby = store.vyAt(sb); val vbz = store.vzAt(sb)
-        store.setVelocityAt(sa, vax + fx * invMassA, vay + fy * invMassA, vaz + fz * invMassA)
-        store.setVelocityAt(sb, vbx - fx * invMassB, vby - fy * invMassB, vbz - fz * invMassB)
+        val jx = nx * impulse + fx; val jy = ny * impulse + fy; val jz = nz * impulse + fz
+        store.setVelocityAt(sa, vax + jx * invMassA, vay + jy * invMassA, vaz + jz * invMassA)
+        store.setVelocityAt(sb, vbx - jx * invMassB, vby - jy * invMassB, vbz - jz * invMassB)
         // n × F: each particle's contact point lies at ∓r n, so both spin by -(2.5/(m r)) n×F.
         val cx = ny * fz - nz * fy; val cy = nz * fx - nx * fz; val cz = nx * fy - ny * fx
         val ka = if (ra > 0.0) SPHERE_SPIN * invMassA / ra else 0.0

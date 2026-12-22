@@ -7880,11 +7880,35 @@ in each line's size note. Vortex smoke rings is the suggested first one.
         run exactly. `ParticleCollisionPassesTest` +1: `afterEachPass` runs
         after each pass and sees its corrections. `HourglassSceneTest`
         unchanged.
+- [x] **Rolling grains** (§12.5, `hourglass-rolling`, 2026-12-22): rolling
+      contacts on by default (grain on grain and on the glass), rolling
+      resistance 0.3; a `grains` scene option (rolling / sliding). Rolling
+      grain flowed at 1.34 Beverloo through the old flow zone (1.5 neck
+      widths free of the support sweep), so rolling has its own, 0.8;
+      the arch zone stays 1.5 (`ARCH_ZONE`, split out - shrinking it with
+      the flow zone stopped the tight neck jamming). Measured, rolling:
+      medium neck 149 grains/s (Beverloo 145, 1.03), wide 304 (337, 0.90),
+      narrow 53 (41, 1.29); the silo's floor heap 32-35° (sliding: 57°);
+      the tight neck jams 5 of 6 seeds. `turnOver` mirrors spin too.
+      `HourglassTest` +1 (heap angle, rolling vs sliding),
+      `HourglassSceneTest` +1 (the option).
+- [x] **Contact speed** (shared): the rolling contact path writes each
+      velocity once; the support sweep sorts only the pairs that touch
+      (exactly the ones it went on with before, so every scene is
+      unchanged bit for bit). A NaN in a resting rolling contact on a
+      collider with no static limit (∞ · 0) fixed; `RollingContactTest` +1.
+- [x] **Tried and dropped: contact passes in slabs.** Even, then odd
+      slabs side by side, deterministic for any thread count; with spinning
+      worker threads, steps went 3.2 to 2.3 ms and the viewer 0.64 to 0.80
+      of real time. But the changed order weakened the arches: the tight
+      neck jammed 3 of 6 seeds rather than 5. A step of 1/500 s instead of
+      1/600: 0 of 3 jammed, and flow 1.19 Beverloo. Neither kept.
 - [ ] Gaps: a real neck of 3 grains jams within a few hundred grains;
-      here only 2 does. The flow is somewhat under Beverloo's (0.8-0.9 of
-      it). The viewer runs at about 0.87 of real time; fewer passes or a
-      larger step would reach it, at Beverloo's agreement. The heap's
-      slope is steeper than sand's (the grains can't roll).
+      here only 2 does (rolling or not). The viewer runs at about 0.67 of
+      real time rolling, 0.75 sliding (2026-12-22, this machine): a frame's
+      ten steps take about 30 ms server-side against a 16.7 ms budget,
+      two thirds of it the six contact passes, which run one contact after
+      another.
 
 ## Cloth tearing (`clothTearing`, §5.4/§7.2/§12.7/§14.3/§9.6, 2026-12-05)
 - [x] **Surface-vertex destruction** (§14.3): `ParticleReferences`

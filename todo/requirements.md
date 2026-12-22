@@ -2175,7 +2175,8 @@ main lever for performance.
   `atan(μ_r)`. A sleeping particle (§12.7) stops spinning, and one
   spinning in place isn't at rest. The viewer draws such particles as
   banded balls turned to their orientation (`ballGlyphs`, §9.1's frame).
-  Not yet on surface or segment contacts.
+  Not yet on surface or segment contacts. The hourglass (§9.6) rolls its
+  grains by default: its heap stands at sand's angle rather than 57°.
 - **A wall solved with the passes** (new requirement, 2026-12-17): the
   passes can run a caller's step after each one - e.g. a wall's contacts
   for the particles near it - so a chain of contacts ending at the wall

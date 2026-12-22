@@ -24,7 +24,9 @@ import kotlin.math.sin
  * runs. An hourglass that has stopped flowing is turned over and runs again.
  *
  * Options, each starting again: `vessel` (hourglass / silo) and `neck` (wide 5 grains, medium 4,
- * narrow 3, tight 2 across - tight usually jams within a few seconds, an arch holding over it).
+ * narrow 3, tight 2 across - tight usually jams within a few seconds, an arch holding over it)
+ * and `grains` (rolling, as sand does - §12.5 - or sliding without turning, whose heap stands far
+ * steeper).
  * Readouts: grains through the neck, the flow rate over the last second (with
  * Beverloo's law's rate for this neck alongside - see [Hourglass] for how close it comes), the
  * grain's depth above the neck, how many grains are asleep (§12.7: the heap below, at rest and
@@ -34,8 +36,8 @@ import kotlin.math.sin
  * The glass is drawn see-through; the beads at their own size in sand colours.
  */
 class HourglassScene : DemoScene {
-    private inner class Built(val vessel: Hourglass.Vessel, val neck: Hourglass.Neck) {
-        val hourglass = Hourglass(vessel, neck.grains)
+    private inner class Built(val vessel: Hourglass.Vessel, val neck: Hourglass.Neck, val rolling: Boolean = true) {
+        val hourglass = Hourglass(vessel, neck.grains, rolling = rolling)
         private val store = hourglass.store
         val glass = revolve(hourglass.profile, "glass")
         val meshes: List<SurfaceRenderer> = buildList {
@@ -82,8 +84,9 @@ class HourglassScene : DemoScene {
             return
         }
         if (message is SceneControlMessage.SetSceneOption) when (message.name) {
-            VESSEL_OPTION -> VESSELS[message.choice]?.let { built = Built(it, built.neck); startT = t }
-            NECK_OPTION -> NECKS[message.choice]?.let { built = Built(built.vessel, it); startT = t }
+            VESSEL_OPTION -> VESSELS[message.choice]?.let { built = Built(it, built.neck, built.rolling); startT = t }
+            NECK_OPTION -> NECKS[message.choice]?.let { built = Built(built.vessel, it, built.rolling); startT = t }
+            GRAINS_OPTION -> GRAINS[message.choice]?.let { built = Built(built.vessel, built.neck, it); startT = t }
         }
     }
 
@@ -105,6 +108,7 @@ class HourglassScene : DemoScene {
             options = listOf(
                 SceneOption(VESSEL_OPTION, VESSELS.keys.toList(), VESSELS.entries.first { it.value == built.vessel }.key),
                 SceneOption(NECK_OPTION, NECKS.keys.toList(), NECKS.entries.first { it.value == built.neck }.key),
+                SceneOption(GRAINS_OPTION, GRAINS.keys.toList(), GRAINS.entries.first { it.value == built.rolling }.key),
             ),
             readouts = listOfNotNull(
                 if (!h.released) SceneReadout(OPENS_READOUT, "s", h.releaseTime - local) else null,
@@ -123,6 +127,9 @@ class HourglassScene : DemoScene {
         const val VESSEL_OPTION = "vessel"
         val VESSELS = linkedMapOf("hourglass" to Hourglass.Vessel.HOURGLASS, "silo" to Hourglass.Vessel.SILO)
         const val NECK_OPTION = "neck"
+        /** Whether the grains roll (§12.5) or only slide, starting again. */
+        const val GRAINS_OPTION = "grains"
+        val GRAINS = linkedMapOf("rolling" to true, "sliding" to false)
         val NECKS = linkedMapOf("wide" to Hourglass.Neck.WIDE, "medium" to Hourglass.Neck.MEDIUM, "narrow" to Hourglass.Neck.NARROW, "tight" to Hourglass.Neck.TIGHT)
         const val OPENS_READOUT = "neck opens in"
         const val THROUGH_READOUT = "grains through"
