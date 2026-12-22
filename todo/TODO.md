@@ -7081,13 +7081,41 @@ in each line's size note. Vortex smoke rings is the suggested first one.
       boundaries (minimum-image distances, a wrapping grid) and a
       thermostat. Analytic tests: a pair resting at 2^(1/6) σ, equipartition
       temperature, energy kept with the thermostat off. Size: smallest.
-- [ ] **Sticky fluid: honey, slime, droplets** (§5.5/§5.4): Clavet et al.
-      2005's viscoelastic SPH. Near-density pressure gives surface tension
-      and droplets (the current SPH clamps pressure, so it has none), and
-      springs that form and break between neighbours give stretch and
-      stickiness. Needs: a position-relaxation pass beside the force step,
-      and a neighbour spring list that grows and shrinks each step. Size:
-      medium to large.
+- [x] **Sticky fluid: honey, slime, droplets** (§5.5, `sticky-fluid`,
+      2026-12-21; scene `stickyFluid`):
+      - **`ViscoelasticFluid`**: Clavet et al. 2005 - gravity and sticky
+        walls' pull, viscosity, prediction, springs (form, yield, break),
+        double density relaxation (Gauss-Seidel, group order), walls with
+        friction; velocity from the moves. Substeps on its own arrays, the
+        store read and written once a frame; one neighbour search a
+        substep from the shared `SpatialGrid` (cells 1.2 h); springs form
+        once a frame, keyed by their ids, ends kept as indices.
+      - **Changed from the paper**: the linear viscosity works on pairs
+        drawing apart as well as closing - closing only, a dropped block of
+        honey spread as fast as water. Rest density from a cubic lattice at
+        the spacing, h two spacings.
+      - **`StickyFluid`**: water, honey, slime; `DRIP` (a layer 4 deep
+        under a sticky shelf, 784 particles) and `DROP` (a 9³ block into a
+        box). Eight substeps a 1/60 s frame - the near pressure at the first
+        stiffness tried moved particles half a spacing a step and blew up.
+      - **Measured**: water falls off the shelf in half a second and
+        spreads; honey hangs a second, then pours in a rope over the next
+        (54% stays); slime stretches a strand 28 cm long, then lets go.
+        Dropped, honey splats to 5 cm and stays; slime lands in one piece.
+        5-11 ms a frame server-side.
+      - **Scene**: `liquid` water/honey/slime, `setup` drip/drop, drawn as
+        a liquid surface. In the headless browser it falls behind (honey
+        about 2.3x slow), as `damBreak` does (9 s behind in 10): it's the
+        viewer's surface, not the simulation.
+      - **Tests**: `ViscoelasticFluidTest` (a cube rounds up with no
+        gravity, springs form/yield/break past h, honey slumps slower than
+        water and nothing passes the floor, sticky walls hold honey and
+        slime and not water), `StickyFluidSceneTest`.
+      - Gaps: a thin stream doesn't break into drops (Rayleigh-Plateau):
+        two or three particles across, a column in zero gravity retracts
+        into one blob instead; that needs finer particles. Slime that's
+        soft enough to drip slumps when dropped (a stiffer one keeps its
+        shape but never drips).
 - [ ] **Rolling grains** (§12.5/§9.3): particles get angular velocity and a
       moment of inertia, so contact friction turns them, plus rolling
       resistance. Fixes two noted gaps: the hourglass heap stands steeper

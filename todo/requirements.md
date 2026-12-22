@@ -637,6 +637,28 @@ them (the dam break's far wall: a jet 3.4 m high with ε = 0, about a metre
 with ε = 0.03). It reuses the step's own neighbour lists and densities, so
 it costs about a third of the force pass, not a second one.
 
+**Sticky, stretchy liquids** (new requirement, 2026-12-21): Clavet,
+Beaudoin and Poulin 2005's viscoelastic particle fluid, for water, honey
+and slime - a stepper of its own, working on positions rather than forces:
+each step predicts the particles' positions, relaxes them, and takes their
+velocity from how far they went. **Double density relaxation**: a density
+and a *near* density from each particle's neighbours within `h`; the
+pressure goes negative where the liquid is thin and pulls it together -
+surface tension, so a blob rounds up - and the near pressure keeps
+neighbours apart. **Viscosity**: a pair loses some of its speed toward or
+away from each other, linearly (both ways - Clavet's only closing, which
+leaves a slumping heap unslowed) and quadratically (closing only).
+**Springs** for elasticity: they form between neighbours at their
+distance, give way plastically once stretched or squeezed past a yield
+ratio, and are gone once their rest length passes `h`, so a strand
+stretches and holds, then snaps. **Walls** are planes with friction,
+optionally sticky - liquid near one is pulled onto it, so it hangs from
+a ceiling. Neighbours come from the shared spatial grid (§9.3); the
+relaxation is Gauss-Seidel in the group's order on one thread, and
+springs are kept in the order they formed, so the result is fixed (§11).
+The `stickyFluid` scene (§9.6): a layer under a shelf or a block dropped
+in a box.
+
 ### 5.6 Flocking
 
 A named group can be given **self-propelled flocking** behaviour: each
@@ -2494,7 +2516,10 @@ couple, and with the sign of its power `M·α̇` flipping at the critical
 reduced velocity; drag in moving air pushing a still particle along the
 wind, and nothing on one moving with it; buoyancy fading with age;
 turbulence divergence-free, at its RMS, smooth in space and changing over
-its eddy time, §5.2). A custom emitter's
+its eddy time, §5.2; a sticky liquid's surface tension rounding a cube
+into a ball with no gravity, its springs forming at neighbours' distance,
+yielding past the yield ratio and breaking past `h`, honey slumping slower
+than water, and sticky walls holding honey and slime up, §5.5). A custom emitter's
 checkpoint (§9.5, §14.1) is tested end to end: run, capture, write and
 read back, restore into a fresh one, and both carry on identically to the
 bit. These
