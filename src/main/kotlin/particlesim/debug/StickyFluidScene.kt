@@ -22,7 +22,7 @@ import particlesim.render.SceneRegistry
  * stretches into a long strand and lets go), or `drop`, a block dropped into a box (water
  * splashes and spreads, honey splats and stays put, slime lands in one wobbling piece), or
  * `stream`, poured from a nozzle into a drain (water's jet holds together a few tenths of a metre
- * and then pinches into drops; honey and slime fall in a rope).
+ * and then pinches into drops; honey and slime break off at the nozzle in gobs).
  * Readouts: time, how much has fallen from the shelf, the drops in the air, and slime's springs.
  */
 class StickyFluidScene : DemoScene {

@@ -7179,6 +7179,8 @@ in each line's size note. Vortex smoke rings is the suggested first one.
         jets (1.1 m/s, or 2 rings at 0.4 m/s) reach the drain unbroken
         about half the time; the zero-gravity column (not retested) still
         retracts. `streamAndDrops()` and `streamLength()` measure it.
+        Honey and slime stay stable poured but don't make a rope: they break
+        off at the nozzle in gobs, two or three falling at once.
       - **Slime**: the fall from the shelf was the whole sheet peeling off
         (all 784 at once) before the slime itself gave - stickiness 20000
         let go first. At 60000 it holds, and the slime creeps. It's now a
