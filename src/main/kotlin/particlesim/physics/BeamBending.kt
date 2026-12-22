@@ -28,7 +28,8 @@ import kotlin.math.sqrt
  * **Failure**, while [failure] is on: past [Bend.plasticMoment] the bend turns at that moment, its
  * set following - a plastic hinge in the member, which stays bent once it's unloaded. That is the
  * member buckling or yielding between its ends; buckling of a flange or web (local buckling of
- * the section) is not modelled.
+ * the section) is not modelled. A hinge turned past [Bend.fractureRotation] fractures: the bend
+ * carries nothing more ([isFractured]), and it's for its owner to tear the member's pieces (§5.4).
  *
  * Deterministic under chunking (§9.3): bend `i` belongs to chunk `i mod chunkCount`; a hinge's set
  * is moved only in the chunk that owns it.
@@ -49,6 +50,8 @@ class BeamBending(
         /** m: each piece's length, `h`, for turning the bend into a moment. */
         val pieceLength: Double,
         val plasticMoment: Double? = null,
+        /** Radians of plastic rotation the hinge takes before the member fractures there. */
+        val fractureRotation: Double? = null,
     ) {
         init {
             require(a != mid && b != mid && a != b) { "a bend needs three different particles" }
@@ -57,8 +60,18 @@ class BeamBending(
 
         companion object {
             /** A bend in a member of flexural rigidity [ei] split into pieces [pieceLength] long. */
-            fun of(a: Int, mid: Int, b: Int, ei: Double, pieceLength: Double, plasticMoment: Double? = null) =
-                Bend(a, mid, b, 4 * ei / (pieceLength * pieceLength * pieceLength), pieceLength, plasticMoment)
+            fun of(a: Int, mid: Int, b: Int, ei: Double, pieceLength: Double, plasticMoment: Double? = null, fractureRotation: Double? = null) =
+                Bend(a, mid, b, 4 * ei / (pieceLength * pieceLength * pieceLength), pieceLength, plasticMoment, fractureRotation)
+
+            /**
+             * The middle of a simply supported span of flexural rigidity [ei], split in two pieces
+             * [pieceLength] long: stiffer than [of]'s `4 EI / h³` - `6 EI / h³`, so a load `P` at the
+             * middle sags it `P L³ / 48 EI` as the continuous beam does (with `4 EI / h³` two pieces
+             * sag 1.5 times that: the curvature under a point load isn't uniform). Its moment there is
+             * still `P L / 4`, so it hinges at `4 Mₚ / L`.
+             */
+            fun simplySupportedMiddle(a: Int, mid: Int, b: Int, ei: Double, pieceLength: Double, plasticMoment: Double? = null, fractureRotation: Double? = null) =
+                Bend(a, mid, b, 6 * ei / (pieceLength * pieceLength * pieceLength), pieceLength, plasticMoment, fractureRotation)
         }
     }
 
@@ -74,6 +87,11 @@ class BeamBending(
     private val setY = DoubleArray(bends.size)
     private val setZ = DoubleArray(bends.size)
     private val gone = BooleanArray(bends.size)
+    private val fractured = BooleanArray(bends.size)
+    private val fractureQ = DoubleArray(bends.size) { i -> bends[i].fractureRotation?.let { it * bends[i].pieceLength / 2 } ?: Double.POSITIVE_INFINITY }
+
+    /** Whether [bend]'s hinge has turned past its fracture rotation - it carries nothing more. */
+    fun isFractured(bend: Int): Boolean = fractured[bend]
 
     /** A bend with one of its particles among [ids] carries nothing more (§14.3). */
     override fun forgetParticles(ids: Set<Int>) {
@@ -131,6 +149,11 @@ class BeamBending(
                 // A hinge: the set moves along the bend just far enough to bring it back to the plastic moment.
                 val excess = (qLen - maxQ[i]) / qLen
                 setX[i] += o[0] * excess; setY[i] += o[1] * excess; setZ[i] += o[2] * excess
+                if (setX[i] * setX[i] + setY[i] * setY[i] + setZ[i] * setZ[i] > fractureQ[i] * fractureQ[i]) {
+                    fractured[i] = true; gone[i] = true
+                    i += chunkCount
+                    continue
+                }
                 o = elasticOffset(store, i)
                 qLen = sqrt(o[0] * o[0] + o[1] * o[1] + o[2] * o[2])
             }

@@ -134,4 +134,56 @@ class BeamBendingTest {
         store.setPosition(m, Vector3(1.0, 0.5, 0.0))
         assertTrue(forcesOf(bending, store).values.all { it == Vector3.ZERO })
     }
+
+    /** A beam [span] long, pinned at both ends, in two pieces, its middle node carrying [load] down. */
+    private fun simplySupported(span: Double, ei: Double, plasticMoment: Double?, load: Double, seconds: Double, failure: Boolean = true): Pair<ParticleStore, BeamBending> {
+        val store = ParticleStore(); val groups = Groups()
+        val h = span / 2
+        val a = store.create(position = Vector3(0.0, 0.0, 0.0), mass = ScalarExpr.of(100.0))
+        val m = store.create(position = Vector3(h, 0.0, 0.0), mass = ScalarExpr.of(100.0))
+        val b = store.create(position = Vector3(span, 0.0, 0.0), mass = ScalarExpr.of(100.0))
+        listOf(a, m, b).forEach { groups.add("beam", it) }
+        groups.add("pin", a); groups.add("roller", b); groups.add("middle", m)
+        val truss = Truss(store, listOf(Truss.Member(a, m, 1e9, 1.0), Truss.Member(m, b, 1e9, 1.0)))
+        val bending = BeamBending(store, listOf(BeamBending.Bend.simplySupportedMiddle(a, m, b, ei, h, plasticMoment, fractureRotation = 0.1)))
+        bending.failure = failure
+        val forces = listOf(truss, bending, ConstantForce("middle", Vector3(0.0, -load, 0.0)), Drag("middle", 6000.0)) // overdamped: a load put on at once would overshoot 0.95 of collapse
+        // Pinned at a, on a roller at b (free to slide along the beam: a span pinned at both ends
+        // would carry its load in tension once it sags, not bending).
+        val constraints = listOf(
+            FixedPosition.atCurrentPositions("pin", store, groups),
+            FixedAxis("roller", Vector3(0.0, 1.0, 0.0), store, groups),
+            FixedAxis("beam", Vector3(0.0, 0.0, 1.0), store, groups),
+        )
+        val integrator = Integrator()
+        var t = 0.0; val dt = 2e-4
+        while (t < seconds && !bending.isFractured(0)) { integrator.step(store, groups, forces, constraints, t, dt); t += dt }
+        return store to bending
+    }
+
+    @Test
+    fun `a simply supported beam in two pieces sags P L cubed over 48 EI under a load at its middle, and hinges at 4 Mp over L`() {
+        val span = 6.0; val ei = 1e5; val p = 1e3
+        val (store, bending) = simplySupported(span, ei, plasticMoment = null, load = p, seconds = 10.0)
+        val expected = p * span * span * span / (48 * ei)
+        assertEquals(expected, -store.position(1).y, 0.01 * expected)
+        assertEquals(p * span / 4, bending.moment(store, 0), 0.01 * p * span / 4)
+        // Plastic moment 1500 N·m: it holds 0.95 of 4 Mp / L (1000 N) elastically, and at 1.05 it hinges.
+        val (_, holds) = simplySupported(span, ei, plasticMoment = 1500.0, load = 950.0, seconds = 10.0)
+        assertTrue(!holds.hasHinged(0), "0.95 of the collapse load")
+        val (_, hinges) = simplySupported(span, ei, plasticMoment = 1500.0, load = 1050.0, seconds = 10.0)
+        assertTrue(hinges.hasHinged(0), "1.05 of it")
+    }
+
+    @Test
+    fun `a hinge turned past its fracture rotation fractures and carries nothing, but only with failure on`() {
+        // Past its collapse load the hinge turns until, at 0.1 rad, it fractures - and lets go.
+        val (store, bending) = simplySupported(6.0, 1e5, plasticMoment = 1500.0, load = 2000.0, seconds = 20.0)
+        assertTrue(bending.isFractured(0), "fractured")
+        assertTrue(bending.plasticRotation(0) in 0.1..0.11, "at ${bending.plasticRotation(0)} rad")
+        assertEquals(0.0, bending.moment(store, 0))
+        // Without failure it stays elastic, however far it's bent.
+        val (_, elastic) = simplySupported(6.0, 1e5, plasticMoment = 1500.0, load = 2000.0, seconds = 5.0, failure = false)
+        assertTrue(!elastic.isFractured(0) && !elastic.hasHinged(0))
+    }
 }
