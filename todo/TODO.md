@@ -8385,8 +8385,8 @@ in each line's size note. Vortex smoke rings is the suggested first one.
 - [ ] Gaps:
       - The tree is monopole only (no quadrupole terms), and rebuilt by
         every chunk every step.
-      - No electrons, so no neutral plasma, Debye shielding or two-stream
-        instabilities.
+      - Electrons aren't in the bottle (see "Ions and electrons" below), so
+        no Debye shielding or two-stream instabilities.
       - Only static applied fields; the cloud's own field is
         electrostatic, with no induced magnetic field.
       - Collisions are sped up, so collision and drift times are not to
@@ -8394,6 +8394,40 @@ in each line's size note. Vortex smoke rings is the suggested first one.
       - With space charge on, the viewer keeps up at 3 µs/s but falls
         behind at 10 µs/s (seen: 4 s behind after 8 s): at 300 protons the
         tree is no faster than the pair sum.
+
+- [x] **Ions and electrons: `Coulomb`** (`plasma-electrons`, 2026-12-22,
+      §5.2):
+      - `Coulomb(species)`: each species a group with its charge; like
+        charges repel, unlike attract. One Barnes-Hut tree (the shared
+        `BarnesHutGravity.Octree`) over all the charges; a far cell acts by
+        its net charge and its dipole about its centre, both softened as the
+        pairs are. θ 0.3 by default.
+      - **Tried first**: a tree per species, each cell as its charge at its
+        centre. In a neutral ball the force on an electron is a small
+        difference of pulls and pushes fifty times bigger, and each tree's
+        small relative error swamped it: the interior pull ranged 0.5-1.7
+        of the continuum's, and the ball didn't oscillate. With the dipole
+        unsoftened beside softened pairs it was biased (1.3-1.5).
+      - **Softening at the spacing**: a lattice of charges acts as a
+        continuum only if its softening is about its spacing - at a fifth
+        of it the force constant on an electron near a site was 0.14-47
+        times the continuum's.
+      - **Measured** (ball of radius 1, about 4200 ions and 4200 electrons
+        on a lattice 0.1 apart, electrons shifted 0.01): the interior pull
+        0.99 of the continuum's at θ 0.3 (each within 10%), 0.98 at 0.5
+        (each within 40-50%); the period 3-5% over `2π √3 / ωp` (the soft
+        edge). About 30 ms a step on the pool at θ 0.3.
+      - Tests: `CoulombTest` (2: θ 0 is the pair sum for mixed charges, on
+        1 or 4 chunks; the displaced ball's interior pull within 3% of the
+        continuum's, each within 20%, and its period within 7% of
+        `2π √3 / ωp`).
+      - **Not in the bottle (unsolved)**: an electron gyrates 1836 times
+        faster than a proton (about 170 rad a step at the scene's 1 ns,
+        against 0.1 for a proton), and at the cloud's density (about 10¹⁵
+        m⁻³ of real charges) its plasma frequency is about 10¹² rad/s - a
+        step about 10⁻¹² s, a thousand times shorter, even with electrons
+        made 25 times heavier. It needs electron sub-cycling or an
+        implicit (particle-in-cell) method.
 
 ## Bacteria (`bacteria`, §5.6/§14/§9.6, 2026-12-05)
 - [x] **`Bacteria`** (`examples/Bacteria.kt`): a 200 µm square culture

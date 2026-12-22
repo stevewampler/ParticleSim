@@ -509,6 +509,16 @@ targeted for visualization.
   isn't valid for it (§9.3, §12.4). It's summed by a Barnes-Hut tree
   (§9.3), so the same cloud can be split into thousands of macroparticles
   (the weight scaled to keep its charge, the softening its spacing).
+- **Charges of both signs** (new requirement, 2026-12-22): ions and
+  electrons together - `Coulomb`, each species a group with its charge -
+  attract each other and repel their own kind. One Barnes-Hut tree over all
+  the charges, a far cell standing in with its net charge and its dipole
+  about its centre, both softened as the pairs are: in a near-neutral
+  plasma the force on a charge is the small difference of large pulls and
+  pushes, so a cell acts mostly through how its charges are displaced. Its
+  check is the plasma oscillation: a ball of electrons displaced from its
+  ions oscillates as a whole at `ωp / √3`. Electrons aren't yet in the
+  `plasma` scene's bottle (see `todo/TODO.md`).
 - **Heat bath** (new requirement, 2026-12-21): holds a group at a
   temperature, live-editable, by Langevin dynamics - a drag `−γmv` and a
   random Gaussian kick `√(2γmkT/dt)` in each direction, which on average
