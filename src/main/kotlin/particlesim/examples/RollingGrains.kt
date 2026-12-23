@@ -109,30 +109,34 @@ class RollingGrains(
     /** The heap's height: its top grain's highest point. */
     fun height(): Double = ids.maxOfOrNull { store.position(it).y + (store.radius(it) ?: 0.0) } ?: 0.0
 
-    /**
-     * The heap's slope, degrees: the outline's - the highest grain in each ring around the
-     * centre, [RING] wide - fitted by least squares between a fifth and four fifths of
-     * the heap's height, so neither the rounded top nor the straggling foot counts.
-     */
-    fun angle(): Double {
-        val rings = HashMap<Int, Double>()
-        for (id in ids) {
-            val p = store.position(id)
-            val ring = (sqrt(p.x * p.x + p.z * p.z) / RING).toInt()
-            val top = p.y + (store.radius(id) ?: 0.0)
-            if (top > (rings[ring] ?: 0.0)) rings[ring] = top
-        }
-        val h = height()
-        val points = rings.filter { it.value in 0.2 * h..0.8 * h }.map { (it.key + 0.5) * RING to it.value }
-        if (points.size < 3) return 0.0
-        val mx = points.sumOf { it.first } / points.size; val my = points.sumOf { it.second } / points.size
-        val slope = points.sumOf { (it.first - mx) * (it.second - my) } / points.sumOf { (it.first - mx) * (it.first - mx) }
-        return Math.toDegrees(atan(-slope))
-    }
+    /** The heap's slope, degrees ([heapSlope]). */
+    fun angle(): Double = heapSlope(ids.map { store.position(it) to (store.radius(it) ?: GRAIN_RADIUS) })
 
     fun asleep(): Int = ids.count { store.isAsleep(it) }
 
     companion object {
+        /**
+         * The slope, degrees, of a heap of grains (centre, radius) standing round the y axis on a
+         * floor at height [floor]: the outline - each [RING]'s highest grain top - fitted by least
+         * squares between a fifth and four fifths of the heap's height, so neither the rounded
+         * top nor the foot counts.
+         */
+        fun heapSlope(grains: List<Pair<Vector3, Double>>, floor: Double = 0.0): Double {
+            val rings = HashMap<Int, Double>()
+            for ((p, r) in grains) {
+                val ring = (sqrt(p.x * p.x + p.z * p.z) / RING).toInt()
+                val top = p.y + r
+                if (top > (rings[ring] ?: Double.NEGATIVE_INFINITY)) rings[ring] = top
+            }
+            if (rings.isEmpty()) return 0.0
+            val lo = floor; val hi = rings.values.max()
+            val points = rings.filter { it.value in lo + 0.2 * (hi - lo)..lo + 0.8 * (hi - lo) }.map { (it.key + 0.5) * RING to it.value }
+            if (points.size < 3) return 0.0
+            val mx = points.sumOf { it.first } / points.size; val my = points.sumOf { it.second } / points.size
+            val slope = points.sumOf { (it.first - mx) * (it.second - my) } / points.sumOf { (it.first - mx) * (it.first - mx) }
+            return Math.toDegrees(atan(-slope))
+        }
+
         const val GROUP = "grain"
         const val DT = 1.0 / 600
         const val G = 9.81

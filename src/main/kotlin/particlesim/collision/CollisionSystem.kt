@@ -199,7 +199,8 @@ class CollisionSystem(
                 val f = rule.staticFriction.coerceIn(0.0, 1.0)
                 if (f > 0.0) {
                     val stop = slipSpeed * f / ROLLING_SLIP
-                    val limit = rule.staticLimit * pressed
+                    // Unlimited (the default) is no limit, even unpressed - not ∞ · 0.
+                    val limit = if (rule.staticLimit == Double.POSITIVE_INFINITY) Double.POSITIVE_INFINITY else rule.staticLimit * pressed
                     slip * (-min(stop, limit) / slipSpeed)
                 } else Vector3.ZERO
             } else if (rule.kineticFriction > 0.0) {

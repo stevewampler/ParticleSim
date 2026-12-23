@@ -6,8 +6,8 @@ import kotlin.test.assertTrue
 
 /** [Hourglass]: the grain settles and sleeps on the plug, then drains at a steady rate that
  * grows with the neck as Beverloo's law says, the heap below sleeps, an emptied hourglass is
- * turned over, a tight neck jams and stays jammed, a silo empties onto the floor, and the thread
- * pool changes nothing. */
+ * turned over, a tight neck jams and stays jammed, a silo empties onto the floor, rolling grain
+ * heaps at sand's angle where sliding grain stands steep, and the thread pool changes nothing. */
 class HourglassTest {
     private fun run(h: Hourglass, until: Double, from: Double = 0.0): Double {
         var t = from
@@ -103,5 +103,18 @@ class HourglassTest {
             assertEquals(single.store.position(b), pooled.store.position(a))
             assertEquals(single.store.isAsleep(b), pooled.store.isAsleep(a))
         }
+    }
+
+    @Test
+    fun `rolling grain heaps on the silo's floor at sand's angle of repose, sliding grain far steeper`() {
+        fun heap(rolling: Boolean): Double {
+            val h = Hourglass(vessel = Hourglass.Vessel.SILO, neckGrains = Hourglass.Neck.WIDE.grains, grainCount = 1500, rolling = rolling)
+            run(h, h.releaseTime + 9.0)
+            assertTrue(h.through() > 1400, "${h.through()} out of the silo")
+            return h.heapAngle()
+        }
+        val rolling = heap(true); val sliding = heap(false)
+        assertTrue(rolling in 28.0..40.0, "rolling heap at $rolling°")
+        assertTrue(sliding > rolling + 12, "sliding heap at $sliding°, rolling $rolling°")
     }
 }
