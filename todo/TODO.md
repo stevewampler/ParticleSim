@@ -7101,10 +7101,31 @@ in each line's size note. Vortex smoke rings is the suggested first one.
         passes in 12 s with the smaller passing through, spreading on the
         wall), `VortexRingsSceneTest`.
       - Gaps: inviscid - a ring at a wall spreads for ever instead of
-        rebounding (that needs the wall's boundary layer), and nothing
-        diffuses its core; a ring's particles aren't redistributed, so once
+        rebounding (that needs the wall's boundary layer; see below), and
+        nothing diffuses its core; a ring's particles aren't redistributed, so once
         a ring at a wall has grown past a few times its size its particles
         are farther apart than its core and its flow turns lumpy.
+- [ ] **A smoke ring rebounding at a wall** (timeboxed, unsolved,
+      2026-12-22; branch `smoke-ring-rebound`, notes only):
+      - Tried a no-slip wall that makes vorticity (Chorin's way): every 6
+        steps, at nodes 5 cm apart over the wall out to 1 m, the slip along
+        the wall `u_s` is cancelled by a strength `(n × u_s) × area` released
+        2.5 cm off the wall (its image, the same depth behind, doubles it
+        at the wall and cancels it in the flow). Each node feeds one
+        particle until it has drifted half a node away; wall particles
+        closer than that are merged.
+      - **It rebounds**: the ring's closest approach is x 0.353 at 7.4 s
+        (the wall at 0.5), and by 8.0 s it's back to 0.31 - the wall's
+        vorticity separates outside it and rolls up. With images alone it
+        never turns back (0.472 at 10 s, still closing).
+      - **But it blows up** at 8.3 s: the separated wall vorticity, rolled
+        up beside the ring, is stretched from 0.13 to 2.4 m⁴/s in 0.2 s and
+        takes the ring with it. Halving the step changes nothing (8.28 s),
+        so it's the model - inviscid stretching with the particles
+        disordered - not the step. Needs viscous diffusion (particle
+        strength exchange) or remeshing.
+      - **And it's slow**: 50-80 ms a step with about 2500 particles summed
+        exactly (2 ms without), and the tree (0.3) broke rings up before.
 - [x] **Molecular dynamics: melting and boiling** (§5.1/§5.2,
       `molecular-dynamics`, 2026-12-21; scene `molecules`):
       - **`LennardJones`** (§5.1): the 12-6 potential cut off at 2.5 σ and
