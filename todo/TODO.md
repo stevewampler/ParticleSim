@@ -8293,12 +8293,109 @@ in each line's size note. Vortex smoke rings is the suggested first one.
         more than 15 lefts into the streets, none starting with a car on a
         connector it gives way to, and nobody stuck. `TrafficSceneTest`
         amended.
+- [x] **Actuated signals** (`traffic-signals`, 2026-12-22):
+      - **`Signal.Actuation`**: a 35 m detector zone before each stop line;
+        any car in it calls its phase, a car moving through it holds the
+        green 2.5 s more; minimum and maximum greens per phase. A green
+        ends on a gap or at its maximum, only if another phase is called;
+        uncalled phases are skipped. The state (phase served, stage, when
+        each phase's amber ended) is the `RoadNetwork`'s, run serially
+        before each step; `RoadNetwork.light`/`redFor` read it, or the
+        fixed-time plan. The scene's signal heads read it from there.
+      - **Stopped cars don't extend.** Counting presence, a queue that
+        couldn't get out (the road past the junction full) held its green to
+        the maximum: cycles stretched to about 100 s (69 fixed) and the
+        longest stop at 150 cars went 62 → 161 s.
+      - **Town** (`TrafficCity(actuated = true)`): the crossroads' arrows
+        4-12 s, streets 8-30 / 8-25 s; the tees' loop 10-40 s, street 6-20 s.
+        Measured over 5 min, three seeds each, against fixed time: mean
+        speed about 1 km/h higher at 150, 250 and 350 cars; total stopped
+        time 2-3% lower; junction entries 2-5% higher; but the longest stop
+        worse in the busier town (250: 131-204 s against 99-209; 350:
+        154-210 against 133-183). The worst waits are the tees' permitted
+        lefts, with the loop's green running long under steady oncoming
+        traffic; a 28 s loop maximum split the difference.
+      - **Scene**: `signals` fixed time / actuated, restarting.
+      - **Tests**: `RoadNetworkTest` +2 (a lone car on the other road gets
+        green at 10 s - minimum, amber, all red - and with no calls the
+        signal rests in green; steady arrivals max out at 30 s, and a short
+        platoon gaps out a passage time after its last car), and
+        `TrafficSceneTest` (the option).
+- [x] **Origin-to-destination routes** (`traffic-signals`, 2026-12-22):
+      - **`RoadNetwork(destinationWeights = (from, to) -> weight)`**: each
+        driver draws a destination road (not a connector) for the trip from
+        where it is; at each fork `choose` takes `nextRoad[here][dest]`, a
+        table built once by Dijkstra back from each destination over
+        movements (along a road and through its connector, at the limits),
+        ties by road index. Arrived, it draws another; `tripsCompleted`,
+        `tripAge`, `tripFreeFlow`. A missed turn reroutes from wherever it
+        leads, with no extra code.
+      - **Town** (`TrafficCity(routes = true)`): destinations on the highway
+        or in town by length, 15% of trips crossing between them. A share by
+        length alone (half the trips into town) saturated the single exit:
+        cars missed it and lapped the highway, and the off-ramp lane jammed.
+      - **Gridlock.** Routed, three left-turn lanes round the south-east
+        block filled each other (the southbound street's left onto the
+        anticlockwise loop, its left into the westbound street, its left at
+        the crossroads back into southbound) and stood still for over 300 s.
+        A routed driver first at its line, stopped 60 s with no room past
+        the junction, now goes another way that has room
+        (`gridlockReroutes`). Unrouted runs are unchanged (bit for bit).
+      - **Tried and dropped**: routing by experienced times (each
+        movement's recent average, rebuilt every 30 s, at least as long as
+        drivers now waiting have waited) wasn't clearly better than the
+        fixed table - worst stops shorter at 150 and 350 cars, longer at
+        250 actuated, trips finished about the same - since a plan is made
+        on coming onto a road and a queued driver never sees the new costs.
+        A logit choice among ways (spread 10-40 s) was worse at every spread.
+      - **Measured** (10 min): at 150 cars 147-149 of 150 finish a trip, 540
+        trips at about 2.8-3.2x their free-flow time; at 250, 229-232 of
+        250; at 350, 281-299 of 350. With actuated signals the most finish
+        (232 and 299). Trips run about 3x free flow because all the
+        highway's traffic for the town comes in off the ramp at the
+        south-east corner and many routes there use the crossroads' left
+        arrows (4 cars a cycle).
+      - **Scene**: `routes` random turns / destinations, restarting; a
+        `trips` readout when routed.
+      - **Tests**: `RoadNetworkTest` +2 (the next-road table reaches every
+        destination from every road; at 150 cars over 10 min at least 145
+        reach a destination and over 450 trips finish), and the thread-pool
+        test runs routed and actuated too; `TrafficSceneTest` (the option).
+- [x] **Car bodies** (`traffic-signals`, 2026-12-22): `CarGlyph(heading,
+      length)` (`render`), `SceneFrame.carGlyphs`, through `BinaryFrame`
+      (`{ i32 id, f32 heading, f32 length }` after the ball glyphs) and the
+      viewer: boxes in metres - a car's body, glass cabin and wheels, a
+      lorry's cab and box - stretched to the length, back from the
+      particle (the front bumper), tinted by its colour. The heading is the
+      lane's tangent, so a stopped car points the right way. The traffic
+      scene drops its tail particles and capsules. Viewer: real time (1.0)
+      at 250 cars, no console errors. Tests: `BinaryFrameTest` +1 (round
+      trip, a dead particle's dropped), `TrafficSceneTest` (a glyph per
+      vehicle, 4.5 and 12 m, each along its lane).
+- [x] **Left turners wait in the junction** (`traffic-signals`,
+      2026-12-22): at a signal, on green, the first permitted left turner
+      pulls in and waits 0.35 of the way along its connector
+      (`WAIT_IN_JUNCTION`) for its gap, clearing when the oncoming traffic
+      stops; one at a time (the connector must be empty to pull in).
+      Measured over 5 min, 2 seeds, against waiting at the line: at 250
+      cars the longest stop drops from 105/209 s to 105/122 (fixed) and
+      from 204/187 to 90/120 (actuated), mean speed and junction entries
+      up a little fixed, down 0.4 km/h actuated; at 150 and 350 it's mixed
+      (worst stops longer in 3 of 8 runs). Tests: `RoadNetworkTest` +1 (a
+      steady oncoming stream: the turner waits inside, short of the
+      oncoming lane, and crosses in the amber with nobody coming); the
+      two-way loop test now checks the moment a turner crosses, not when
+      it pulls in.
 - [ ] Gaps:
       - Left turns are protected only at the crossroads, permitted only at
-        the tees; turners don't wait in the junction.
-      - Signals are fixed time, with no actuation or ramp metering.
-      - Routes are random at each fork, not origin to destination.
-      - Cars are drawn as capsules, not car bodies.
+        the tees. Under actuation the tees' lefts still have the longest
+        stops at 350 cars.
+      - No ramp metering.
+      - Routed at 250 and 350 cars, 7-20% of drivers don't reach their
+        first destination in 10 min (unsolved): the south-east corner, where
+        the off-ramp brings all the town's highway traffic in, is the
+        bottleneck. Drivers don't replan on the way.
+
 
 ## Foam (`foam`, §5.1/§14/§9.6, 2026-12-05)
 - [x] **`Foam`** (`examples/Foam.kt`): a straw blows 25 bubbles a second

@@ -127,6 +127,39 @@ class RoadNetworkTest {
         assertTrue(heldAt in 15.0..19.0, "went when the arrow came: $heldAt s")
     }
 
+    @Test
+    fun `at a signal with no arrow a left turner pulls into the junction to wait, and goes when the oncoming traffic stops`() {
+        // Phase 1 (both streets) green from 0 to 10 s, amber and all red to 15 s; the turner has no
+        // arrow, and a steady stream comes the other way, 2 s apart, all through the green.
+        val layout = RoadLayout()
+        val east = layout.road("eastbound", PathBuilder(-200.0, 1.75, 0.0).straight(188.0).build(), doubleArrayOf(0.0), 14.0)
+        val west = layout.road("westbound", PathBuilder(200.0, -1.75, PI).straight(188.0).build(), doubleArrayOf(0.0), 14.0)
+        val beyond = layout.road("westbound beyond", PathBuilder(-12.0, -1.75, PI).straight(188.0).build(), doubleArrayOf(0.0), 14.0)
+        val north = layout.road("northbound", PathBuilder(1.75, -12.0, -PI / 2).straight(188.0).build(), doubleArrayOf(0.0), 14.0)
+        val straight = layout.connect(west, 0, beyond, 0)
+        val left = layout.connect(east, 0, north, 0)
+        left.yieldsTo += straight
+        val sig = layout.signal("s", 10.0, 10.0, offset = 15.0)
+        east.signal = sig; east.phase = 1
+        west.signal = sig; west.phase = 1
+        val oncoming = (0 until 8).map { CarStart(west, 0, 160.0 - 28.0 * it, speed = 14.0) }
+        val net = RoadNetwork(layout, 0, starts = listOf(CarStart(east, 0, 170.0, speed = 8.0)) + oncoming, integrator = Integrator())
+        var waitingInside = false; var crossedAt = -1.0
+        net.run(20.0) { n ->
+            if (n.road(0) === left && abs(n.speed(0)) < 0.05 && n.time < 10.0) {
+                waitingInside = true
+                assertTrue(n.s[0] <= left.length * RoadNetwork.WAIT_IN_JUNCTION + 0.01, "waits short of the oncoming lane: ${n.s[0]} m in")
+            }
+            if (crossedAt < 0 && n.road(0) === left && n.s[0] > left.length * RoadNetwork.WAIT_IN_JUNCTION + 0.5) {
+                crossedAt = n.time
+                assertTrue(n.carsIn(straight, 0).isEmpty(), "nobody coming through as it crosses")
+            }
+        }
+        assertTrue(waitingInside, "pulled into the junction while the stream went by")
+        assertTrue(crossedAt in 10.0..15.0, "crossed after the oncoming green ended, before the cross street went: $crossedAt s")
+        assertTrue(net.road(0) === north, "and went on")
+    }
+
     /** A two-lane ring road, one road joined to itself. */
     private fun ring(speedLimit: Double = 25.0): Pair<RoadLayout, Road> {
         val layout = RoadLayout()
@@ -167,6 +200,57 @@ class RoadNetworkTest {
         var worst = 0.0
         net.run(10.0) { n -> val c = n.carsIn(road, 0); for (k in 0 until c.size - 1) worst = minOf(worst, n.s[c[k + 1]] - n.length[c[k + 1]] - n.s[c[k]]) }
         assertTrue(worst > -0.1, "no overlap: $worst")
+    }
+
+    /** A signalled crossing of two one-way roads, actuated: eastbound on phase 0, northbound on
+     * phase 1, each at least 5 s and at most 30 s green. Eastbound cars at [east] (from its start;
+     * its road is 800 m) at 12 m/s; one northbound car waiting at its line if [northWaiting]. */
+    private fun actuatedCrossing(east: List<Double>, northWaiting: Boolean): Triple<RoadNetwork, Signal, Road> {
+        val layout = RoadLayout()
+        val eb = layout.road("eastbound", PathBuilder(-812.0, 0.0, 0.0).straight(800.0).build(), doubleArrayOf(0.0), 14.0)
+        val ebBeyond = layout.road("eastbound beyond", PathBuilder(12.0, 0.0, 0.0).straight(300.0).build(), doubleArrayOf(0.0), 14.0)
+        val nb = layout.road("northbound", PathBuilder(0.0, 212.0, -PI / 2).straight(200.0).build(), doubleArrayOf(0.0), 14.0)
+        val nbBeyond = layout.road("northbound beyond", PathBuilder(0.0, -12.0, -PI / 2).straight(300.0).build(), doubleArrayOf(0.0), 14.0)
+        layout.connect(eb, 0, ebBeyond, 0); layout.connect(nb, 0, nbBeyond, 0)
+        val sig = layout.signal("s", 20.0, 20.0)
+        sig.actuation = Signal.Actuation(doubleArrayOf(5.0, 5.0), doubleArrayOf(30.0, 30.0), passage = 2.5)
+        eb.signal = sig; eb.phase = 0
+        nb.signal = sig; nb.phase = 1
+        val starts = east.map { CarStart(eb, 0, it, speed = 12.0) } + if (northWaiting) listOf(CarStart(nb, 0, nb.length - 3.0)) else emptyList()
+        return Triple(RoadNetwork(layout, 0, starts = starts, integrator = Integrator()), sig, nb)
+    }
+
+    @Test
+    fun `an actuated signal with nobody coming the other way turns after its minimum green, and rests in green with no calls`() {
+        val (net, sig, nb) = actuatedCrossing(east = emptyList(), northWaiting = true)
+        var greenAt = -1.0
+        net.run(20.0) { n -> if (greenAt < 0 && n.light(sig, 1) == Signal.Light.GREEN) greenAt = n.time }
+        // 5 s minimum, 3 s amber, 2 s all red: green for the waiting car at 10 s - fixed time would be 25 s.
+        assertEquals(10.0, greenAt, 0.05)
+        assertTrue(net.road(0) !== nb, "the waiting car went")
+        // Nobody calls the other phase, so it stays green.
+        net.run(60.0)
+        assertEquals(Signal.Light.GREEN, net.light(sig, 1))
+        assertEquals(0.0, net.redFor(sig, 1))
+        assertTrue(net.redFor(sig, 0) > 60.0, "the other way red since its amber: ${net.redFor(sig, 0)} s")
+    }
+
+    @Test
+    fun `steady arrivals hold an actuated green to its maximum, and once they stop it gaps out`() {
+        // A car every 20 m at 12 m/s - every 1.7 s, under the 2.5 s passage time - for over 40 s.
+        val (busy, sig, _) = actuatedCrossing(east = (0 until 35).map { 790.0 - 20.0 * it }, northWaiting = true)
+        var amberAt = -1.0
+        busy.run(40.0) { n -> if (amberAt < 0 && n.light(sig, 0) == Signal.Light.AMBER) amberAt = n.time }
+        assertEquals(30.0, amberAt, 0.05, "maxed out")
+        // Three cars, then nobody: green ends a passage time after the last has gone through.
+        val (light, sig2, _) = actuatedCrossing(east = listOf(760.0, 740.0, 720.0), northWaiting = true)
+        var lastDetected = -1.0; var amber2 = -1.0
+        light.run(40.0) { n ->
+            if ((0 until 3).any { n.road(it).name == "eastbound" && 800.0 - n.s[it] < Signal.Actuation(doubleArrayOf(), doubleArrayOf()).detector }) lastDetected = n.time
+            if (amber2 < 0 && n.light(sig2, 0) == Signal.Light.AMBER) amber2 = n.time
+        }
+        assertTrue(amber2 > 5.0 && amber2 < 15.0, "gapped out at $amber2 s, before the 30 s maximum")
+        assertEquals(lastDetected + 2.5, amber2, 0.1, "a passage time after the last car left the zone at $lastDetected s")
     }
 
     @Test
@@ -281,21 +365,23 @@ class RoadNetworkTest {
 
         val net = city.network
         val lefts = city.teeLefts.toSet()
-        val last = IntArray(net.cars) { net.roadOf[it] }
+        // A turner may pull into the junction to wait; it crosses the oncoming lane once past its waiting point.
+        val crossed = BooleanArray(net.cars)
         var turns = 0; var longest = 0.0
         val used = HashSet<Road>()
         net.run(300.0) { n ->
             for (i in 0 until n.cars) {
                 val r = n.road(i)
                 used += r
-                if (r in lefts && last[i] != r.index) {
+                if (r !in lefts) { crossed[i] = false; continue }
+                if (!crossed[i] && n.s[i] > r.length * RoadNetwork.WAIT_IN_JUNCTION + 0.5) {
+                    crossed[i] = true
                     turns++
                     for (k in r.yieldsTo) {
                         val on = n.carsIn(k, 0).filter { it != i }
                         assertTrue(on.isEmpty(), "car $i turned left with ${on.size} oncoming on ${k.name} at ${n.time}")
                     }
                 }
-                last[i] = n.roadOf[i]
             }
             longest = maxOf(longest, n.longestStop())
         }
@@ -319,10 +405,52 @@ class RoadNetworkTest {
 
     @Test
     fun `the thread pool changes nothing`() {
-        val pooled = TrafficCity(cars = 250)
-        val single = TrafficCity(cars = 250, integrator = Integrator())
-        pooled.network.run(30.0); single.network.run(30.0)
-        assertEquals(single.network.laneChanges, pooled.network.laneChanges)
-        for (i in 0 until single.network.cars) assertEquals(single.network.store.position(single.network.ids[i]), pooled.network.store.position(pooled.network.ids[i]))
+        for (routes in listOf(false, true)) {
+            val pooled = TrafficCity(cars = 250, routes = routes, actuated = routes)
+            val single = TrafficCity(cars = 250, routes = routes, actuated = routes, integrator = Integrator())
+            pooled.network.run(30.0); single.network.run(30.0)
+            assertEquals(single.network.laneChanges, pooled.network.laneChanges)
+            assertEquals(single.network.tripsCompleted, pooled.network.tripsCompleted)
+            for (i in 0 until single.network.cars) assertEquals(single.network.store.position(single.network.ids[i]), pooled.network.store.position(pooled.network.ids[i]))
+        }
+    }
+
+    @Test
+    fun `routed, the next road from anywhere leads to any destination`() {
+        val city = TrafficCity(cars = 0, routes = true)
+        val net = city.network
+        val roads = city.layout.roads
+        // Every road a trip can head for (not a connector), from every road.
+        for (d in roads.filter { !it.isConnector && it.choices.isNotEmpty() }) for (x in roads) {
+            if (x === d) continue
+            var at = x; var hops = 0
+            while (at !== d && hops <= roads.size) {
+                // A connector has one way on; anywhere else, the table.
+                val next = if (at.isConnector) at.links[0][0].destination.index else net.nextRoad[at.index][d.index]
+                assertTrue(next >= 0, "no way on from ${at.name} (from ${x.name}) to ${d.name}")
+                at = roads[next]
+                hops++
+            }
+            assertTrue(at === d, "from ${x.name} to ${d.name}")
+        }
+        // On the highway, a destination on it is straight on - never off and back on.
+        assertEquals(city.highwayWest, roads[net.nextRoad[city.exit.index][city.merge.index]])
+    }
+
+    @Test
+    fun `routed, drivers head for destinations and get there`() {
+        val city = TrafficCity(cars = 150, routes = true)
+        val net = city.network
+        val arrived = BooleanArray(net.cars)
+        var last = DoubleArray(net.cars)
+        net.run(600.0) { n ->
+            for (i in 0 until n.cars) { if (n.tripAge(i) < last[i]) arrived[i] = true }
+            last = DoubleArray(n.cars) { n.tripAge(it) }
+        }
+        // 147-149 of 150 measured; the rest are still on their way, held in the south-east corner,
+        // where all the highway's traffic for the town comes in off the ramp.
+        assertTrue(arrived.count { it } >= 145, "${arrived.count { it }} of 150 got to a destination in 10 min")
+        assertTrue(net.tripsCompleted > 450, "${net.tripsCompleted} trips")
+        assertTrue((0 until net.cars).all { net.destinationOf(it) != null && net.destinationOf(it) !== net.road(it) })
     }
 }

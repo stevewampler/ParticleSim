@@ -226,11 +226,28 @@ class Road(
 }
 
 /**
- * Fixed-time traffic signals at one junction: phases served in turn, each green for its time in
- * [greens], then amber for [AMBER] s, then all red for [ALL_RED] s while the junction clears.
- * [offset] shifts the cycle (to stagger neighbouring junctions).
+ * Traffic signals at one junction: phases served in turn, each green for its time in [greens], then
+ * amber for [AMBER] s, then all red for [ALL_RED] s while the junction clears. [offset] shifts the
+ * cycle (to stagger neighbouring junctions). That's fixed time; with [actuation] set, the
+ * [RoadNetwork] runs the signal from what its detectors see instead (see [Actuation]), and its
+ * lights are read from the network ([RoadNetwork.light]) - [light] and [redFor] here are the
+ * fixed-time plan.
  */
 class Signal(val name: String, val greens: DoubleArray, val offset: Double = 0.0) {
+    /**
+     * Vehicle-actuated control (as in the US's Traffic Signal Timing Manual, ch. 5): a detector zone
+     * [detector] m long before each stop line. Any car in it calls its phase. A phase's green lasts
+     * at least [minGreen] s; after that it goes on while cars keep coming - each car moving through
+     * the zone holds it [passage] s more - and ends once none has for [passage] s (a gap-out) or at
+     * [maxGreen] s (a max-out). A stopped car doesn't hold it: a queue that can't get out past the
+     * junction isn't using its green. It ends only if another phase has a call; with none it rests
+     * in green. Phases nobody calls are skipped.
+     */
+    class Actuation(val minGreen: DoubleArray, val maxGreen: DoubleArray, val passage: Double = 2.5, val detector: Double = 35.0)
+
+    /** Null: fixed time. */
+    var actuation: Actuation? = null
+
     enum class Light { GREEN, AMBER, RED }
     val cycle = greens.sum() + greens.size * (AMBER + ALL_RED)
 
@@ -347,6 +364,14 @@ class RoadNetwork(
     startSpacing: (Road) -> Double = { SLOT },
     /** Cars placed by hand instead (then [cars] is ignored). */
     starts: List<CarStart>? = null,
+    /**
+     * Origin-to-destination routes: if given, each driver heads for a destination road, chosen at
+     * random by these weights for a trip from the first road to the second (0: never), and at each
+     * fork takes the next road on the quickest way there at the limits ([nextRoad]); arrived, it
+     * picks another. Null: a driver picks its next road at random at each fork, by the roads'
+     * [Road.choices] weights.
+     */
+    val destinationWeights: ((from: Road, to: Road) -> Double)? = null,
 ) {
     /** How many cars and lorries. */
     val cars = starts?.size ?: count
@@ -407,6 +432,127 @@ class RoadNetwork(
     /** Lane changes allowed at all (off: everyone keeps the lane it has, unless it must leave it). */
     var laneChanging = true
 
+    // ---- routes ----
+
+    private val routed get() = destinationWeights != null
+    /** Movements: from a road `x` to a road `c` in its [Road.choices] (through a connector, if any),
+     * numbered; `movement[x * roads.size + c]`, -1 for none. Each with its time at the limits (along
+     * `x` and through the connector). */
+    private val movement = IntArray(roads.size * roads.size) { -1 }
+    private val movementFrom = ArrayList<Int>(); private val movementTo = ArrayList<Int>()
+    private val freeFlowTime: DoubleArray
+    /** Free-flow time, s, from the start of road `x` to the start of road `d`: `freeTimeTo[d][x]`
+     * (infinite if there's no way). */
+    private val freeTimeTo: Array<DoubleArray>
+    /** The road to head for after road `x` (a road in its [Road.choices]) on the quickest way to
+     * road `d` at the limits: `nextRoad[x][d]`, -1 if there's none (or `x` is `d`). */
+    val nextRoad: Array<IntArray>
+    /** Roads a driver might head for, and from each road (by index), their cumulative weights. */
+    private val destinationRoads: IntArray
+    private val destinationCumulative: Array<DoubleArray>
+    init {
+        val n = roads.size
+        val own = DoubleArray(n) { roads[it].length / roads[it].speedLimit }
+        val free = ArrayList<Double>()
+        for (x in roads) for ((c, _) in x.choices) {
+            val via = x.links.asSequence().flatten().firstOrNull { it.destination === c && it.road.isConnector }?.road
+            movement[x.index * n + c.index] = free.size
+            movementFrom += x.index; movementTo += c.index
+            free += own[x.index] + (via?.let { own[it.index] } ?: 0.0)
+        }
+        freeFlowTime = free.toDoubleArray()
+        freeTimeTo = timesTo(freeFlowTime)
+        nextRoad = nextRoads(freeFlowTime, freeTimeTo)
+        val weights = destinationWeights
+        val candidates = if (weights == null) emptyList() else roads.filter { !it.isConnector && it.choices.isNotEmpty() }
+        destinationRoads = IntArray(candidates.size) { candidates[it].index }
+        destinationCumulative = Array(if (weights == null) 0 else n) { from ->
+            var sum = 0.0
+            DoubleArray(candidates.size) { k ->
+                val c = candidates[k]
+                if (c.index != from && freeTimeTo[c.index][from].isFinite()) sum += weights!!(roads[from], c).coerceAtLeast(0.0)
+                sum
+            }
+        }
+    }
+
+    /** Time from every road to every road, by Dijkstra from each destination back along [cost] per
+     * movement - ties broken by road index, so it's the same every time. */
+    private fun timesTo(cost: DoubleArray): Array<DoubleArray> {
+        val n = roads.size
+        val into = Array(n) { ArrayList<Int>() } // movements into each road
+        for (m in cost.indices) into[movementTo[m]] += m
+        return Array(n) { d ->
+            val dist = DoubleArray(n) { Double.POSITIVE_INFINITY }
+            dist[d] = 0.0
+            val queue = java.util.PriorityQueue<Pair<Double, Int>>(compareBy<Pair<Double, Int>>({ it.first }, { it.second }))
+            queue += 0.0 to d
+            while (queue.isNotEmpty()) {
+                val (t, c) = queue.poll()
+                if (t > dist[c]) continue
+                for (m in into[c]) { val x = movementFrom[m]; if (t + cost[m] < dist[x]) { dist[x] = t + cost[m]; queue += dist[x] to x } }
+            }
+            dist
+        }
+    }
+
+    private fun nextRoads(cost: DoubleArray, to: Array<DoubleArray>): Array<IntArray> {
+        val n = roads.size
+        return Array(n) { x ->
+            IntArray(n) { d ->
+                if (x == d) -1 else {
+                    var best = -1; var bestT = Double.POSITIVE_INFINITY
+                    for ((c, _) in roads[x].choices) {
+                        val t = cost[movement[x * n + c.index]] + to[d][c.index]
+                        if (t < bestT - 1e-9) { bestT = t; best = c.index }
+                    }
+                    best
+                }
+            }
+        }
+    }
+
+
+    /** Drivers who went another way out of a gridlock (routed only), and each driver's time
+     * stopped when it last did (so it waits [GRIDLOCK_TIME] again before the next). */
+    var gridlockReroutes = 0
+        private set
+    private val reroutedAt = DoubleArray(cars)
+
+    /** Each driver's destination road (routed only). */
+    private val destination = IntArray(cars) { -1 }
+    /** When each driver set off for it, and how long it would take at the limits. */
+    private val tripStart = DoubleArray(cars)
+    private val tripFreeFlow = DoubleArray(cars)
+    /** The driver [choose] is choosing for. */
+    private var choosing = -1
+    /** Trips finished, and their times over their free-flow times, summed. */
+    var tripsCompleted = 0
+        private set
+    var tripDelayRatioSum = 0.0
+        private set
+
+    /** A new destination for car [i], now on [from]: another road it can get to, by the weights. */
+    private fun newTrip(i: Int, from: Road) {
+        val cumulative = destinationCumulative[from.index]
+        val total = cumulative.lastOrNull() ?: 0.0
+        if (total <= 0) { destination[i] = -1; tripStart[i] = time; tripFreeFlow[i] = 0.0; return }
+        // The first road whose cumulative weight passes the draw (roads with no weight add nothing, so are never it).
+        val u = random.nextDouble() * total
+        var k = 0
+        while (k < cumulative.size - 1 && cumulative[k] <= u) k++
+        val d = destinationRoads[k]
+        destination[i] = d
+        tripStart[i] = time
+        tripFreeFlow[i] = freeTimeTo[d][from.index]
+    }
+
+    /** Car [i]'s destination road (routed only). */
+    fun destinationOf(i: Int): Road? = destination[i].takeIf { it >= 0 }?.let { roads[it] }
+    /** How long car [i] has been on its way, and how long the way takes at the limits. */
+    fun tripAge(i: Int): Double = time - tripStart[i]
+    fun tripFreeFlow(i: Int): Double = tripFreeFlow[i]
+
     init {
         // Cars spread at random over every lane that leads somewhere, from rest: slots [startSpacing]
         // apart, a lorry taking as many as its length needs.
@@ -441,6 +587,7 @@ class RoadNetwork(
             CarStart(r, l, at, lorry = lorryHere, keenness = if (lorryHere) LORRY_KEENNESS else (1.0 + KEENNESS_SPREAD * random.nextGaussian()).coerceIn(0.85, 1.2))
         }
         ids = placed.mapIndexed { i, c ->
+            if (routed) { choosing = i; newTrip(i, c.road) }
             isLorry[i] = c.lorry
             length[i] = if (isLorry[i]) LORRY_LENGTH else CAR_LENGTH
             drivers[i] = if (isLorry[i]) LORRY_DRIVER else CAR_DRIVER
@@ -455,6 +602,11 @@ class RoadNetwork(
 
     private fun choose(r: Road): Int {
         if (r.choices.isEmpty()) return r.index // a dead end: nowhere to go but its end
+        if (routed) {
+            // On the quickest way to the destination (a connector has one way on regardless).
+            val d = destination.getOrNull(choosing) ?: -1
+            if (d >= 0 && r.choices.size > 1) { val n = nextRoad[r.index][d]; if (n >= 0) return n }
+        }
         if (r.choices.size == 1) return r.choices.keys.first().index
         var u = random.nextDouble() * r.choices.values.sum()
         for ((road, w) in r.choices) { u -= w; if (u <= 0) return road.index }
@@ -462,6 +614,7 @@ class RoadNetwork(
     }
 
     private fun laneList(road: Int, lane: Int) = laneLists[laneBase[road] + lane]
+
 
     private fun rebuildLanes() {
         for (l in laneLists) l.clear()
@@ -497,25 +650,33 @@ class RoadNetwork(
         val link = goesTo(road, lane, plan[i]) ?: road.links[lane].firstOrNull() ?: return true
         val signal = road.signal
         val phase = link.road.movementPhase ?: road.phase
-        if (signal != null) when (signal.light(phase, time)) {
+        if (signal != null) when (light(signal, phase)) {
             // Through the red only if it chose to go on the amber, and only while the junction is all red.
-            Signal.Light.RED -> if (amberChoice[i] != 1 || signal.redFor(phase, time) > Signal.ALL_RED) { amberChoice[i] = 2; return true }
+            Signal.Light.RED -> if (amberChoice[i] != 1 || redFor(signal, phase) > Signal.ALL_RED) { amberChoice[i] = 2; return true }
             Signal.Light.AMBER -> {
                 if (amberChoice[i] == 0) amberChoice[i] = if (v * v / (2 * AMBER_BRAKING) < distance - 1.0) 2 else 1
                 if (amberChoice[i] == 2) return true
             }
             Signal.Light.GREEN -> amberChoice[i] = 0
         }
-        // Give way: a turn across oncoming traffic waits, near the line, for a gap.
-        if (link.road.yieldsTo.isNotEmpty() && distance < YIELD_DECIDE && !clearToTurn(link.road)) return true
+        // Give way: a turn across oncoming traffic waits, near the line, for a gap - or, at a signal
+        // with the junction free, pulls into it to wait there (see [ahead]), one car at a time.
+        if (link.road.yieldsTo.isNotEmpty() && distance < YIELD_DECIDE && !clearToTurn(link.road) &&
+            (signal == null || laneList(link.road.index, 0).isNotEmpty())) return true
         if (signal == null) return false
         // Don't block the box: room past the junction for this car.
-        val out = if (link.road.isConnector) link.road.links[link.lane].firstOrNull() ?: return false else link
+        return !roomPast(i, link)
+    }
+
+    /** Whether there's room for car [i] in the lane [link] leads to past the junction, counting
+     * the cars already on connectors into it. */
+    private fun roomPast(i: Int, link: Link): Boolean {
+        val out = if (link.road.isConnector) link.road.links[link.lane].firstOrNull() ?: return true else link
         val k = laneBase[out.road.index] + out.lane
         val list = laneLists[k]
         var room = if (list.isEmpty()) out.road.length else s[list[0]] - length[list[0]]
         for (box in boxInto[k]) for (j in laneList(box.index, 0)) room -= length[j] + MIN_GAP
-        return room < length[i] + MIN_GAP + 1.0
+        return room >= length[i] + MIN_GAP + 1.0
     }
 
     /** Whether a driver may start through [connector], which gives way to its [Road.yieldsTo]: none
@@ -560,6 +721,14 @@ class RoadNetwork(
         if (j >= 0) {
             val g = s[j] - length[j] - at
             if (g < gapAhead) { gapAhead = g; speedAhead = speed(j) }
+            return
+        }
+        // A turner that's pulled into the junction waits a way in for its gap - past the signal now,
+        // so when the oncoming traffic stops for its amber it clears.
+        if (road.isConnector && road.yieldsTo.isNotEmpty() && at < road.length * WAIT_IN_JUNCTION && !clearToTurn(road)) {
+            if (own) stopsAtEnd[i] = true
+            val g = road.length * WAIT_IN_JUNCTION - at
+            if (g < gapAhead) { gapAhead = g; speedAhead = 0.0 }
             return
         }
         var dist = road.length - at
@@ -669,6 +838,7 @@ class RoadNetwork(
     }
 
     fun step(t: Double) {
+        runSignals()
         decideLaneChanges()
         for (i in 0 until cars) noise[i] = NOISE * random.nextGaussian()
         computeAccelerations()
@@ -704,7 +874,7 @@ class RoadNetwork(
             val aLat = k * v * v - LANE_STIFFNESS * (lateral - lateralTarget(i)) - LANE_DAMPING * vLateral
             ax[i] = tx * a + rx * aLat
             az[i] = tz * a + rz * aLat
-            if (v < STOPPED) stoppedFor[i] += DT else stoppedFor[i] = 0.0
+            if (v < STOPPED) stoppedFor[i] += DT else { stoppedFor[i] = 0.0; reroutedAt[i] = 0.0 }
         }
     }
 
@@ -730,6 +900,19 @@ class RoadNetwork(
                 (r.length - s[i] < GIVE_UP_DISTANCE || stoppedFor[i] > GIVE_UP_TIME)) {
                 plan[i] = r.links[laneOf[i]][0].destination.index
                 missedTurns++
+            }
+            // Gridlock (routed only): first at its line, stopped long with no room past the junction for
+            // where it's going (as when left-turn lanes round a block fill each other), a driver goes
+            // another way that has room - over into that way's lane, let in at the line - and reroutes.
+            if (routed && stoppedFor[i] - reroutedAt[i] > GRIDLOCK_TIME && r.length - s[i] < WAIT_ZONE && r.choices.size > 1) {
+                val list = laneList(r.index, laneOf[i])
+                val link = goesTo(r, laneOf[i], plan[i])
+                if (list.isNotEmpty() && list.last() == i && link != null && !roomPast(i, link)) {
+                    val other = r.choices.keys.firstOrNull { c ->
+                        c.index != plan[i] && (0 until r.lanes).any { l -> goesTo(r, l, c.index)?.let { roomPast(i, it) } == true }
+                    }
+                    if (other != null) { plan[i] = other.index; gridlockReroutes++; reroutedAt[i] = stoppedFor[i] }
+                }
             }
             if (r.lanes < 2 || changeAge[i] < CHANGE_COOLDOWN) continue
             val mandatory = targetLane(i)
@@ -818,6 +1001,12 @@ class RoadNetwork(
                 }
                 s[i] -= r.length
                 roadOf[i] = link.road.index; laneOf[i] = link.lane
+                choosing = i
+                if (routed && destination[i] >= 0 && link.road.index == destination[i]) {
+                    tripsCompleted++
+                    tripDelayRatioSum += (time - tripStart[i]) / tripFreeFlow[i]
+                    newTrip(i, link.road)
+                }
                 plan[i] = choose(link.road)
                 amberChoice[i] = 0
                 if (link.road.isConnector || link.road === link.destination) entered[link.destination.index]++
@@ -831,6 +1020,76 @@ class RoadNetwork(
 
     /** How many cars have set off toward each road through a junction (by road index). */
     val entered = IntArray(roads.size)
+
+    // ---- signals ----
+
+    /** Per signal (by its index in the layout): the phase being served, its stage (0 green, 1
+     * amber, 2 all red) and when that started; per phase, when its amber last ended and when a car
+     * was last in its detector zone - actuated signals only. */
+    private val signals = layout.signals
+    private val servedPhase = IntArray(signals.size)
+    private val stage = IntArray(signals.size)
+    private val stageStart = DoubleArray(signals.size)
+    private val amberEnded = Array(signals.size) { DoubleArray(signals[it].greens.size) { Double.NEGATIVE_INFINITY } }
+    private val lastDetected = Array(signals.size) { DoubleArray(signals[it].greens.size) { Double.NEGATIVE_INFINITY } }
+    private val called = Array(signals.size) { BooleanArray(signals[it].greens.size) }
+    private val signalIndex = HashMap<Signal, Int>().also { m -> signals.forEachIndexed { k, sig -> m[sig] = k } }
+    /** Approaches into each signal: the roads ending at it. */
+    private val approaches = signals.map { sig -> roads.filter { it.signal === sig } }
+
+    /** [signal]'s light for [phase] now - from its actuated state, or its fixed-time plan. */
+    fun light(signal: Signal, phase: Int): Signal.Light {
+        if (signal.actuation == null) return signal.light(phase, time)
+        val k = signalIndex.getValue(signal)
+        if (servedPhase[k] != phase) return Signal.Light.RED
+        return when (stage[k]) { 0 -> Signal.Light.GREEN; 1 -> Signal.Light.AMBER; else -> Signal.Light.RED }
+    }
+
+    /** How long [phase] of [signal] has been red: 0 unless red, from the end of its amber. */
+    fun redFor(signal: Signal, phase: Int): Double {
+        if (signal.actuation == null) return signal.redFor(phase, time)
+        if (light(signal, phase) != Signal.Light.RED) return 0.0
+        return time - amberEnded[signalIndex.getValue(signal)][phase]
+    }
+
+    /** The phase an actuated [signal] is serving (or changing from), and how long it's been green: 0
+     * unless green. */
+    fun servedPhase(signal: Signal): Int = servedPhase[signalIndex.getValue(signal)]
+    fun greenFor(signal: Signal): Double { val k = signalIndex.getValue(signal); return if (stage[k] == 0) time - stageStart[k] else 0.0 }
+
+    /** Detectors, then each actuated signal's next move - serially, signal by signal, in the layout's order. */
+    private fun runSignals() {
+        for ((k, sig) in signals.withIndex()) {
+            val act = sig.actuation ?: continue
+            java.util.Arrays.fill(called[k], false)
+            for (r in approaches[k]) for (l in 0 until r.lanes) for (i in laneList(r.index, l)) {
+                if (r.length - s[i] > act.detector) continue
+                val link = goesTo(r, l, plan[i]) ?: r.links[l].firstOrNull() ?: continue
+                val phase = link.road.movementPhase ?: r.phase
+                called[k][phase] = true
+                // Only a car on the move holds the green: a queue that can't get out (the road past
+                // the junction full) isn't using it.
+                if (speed(i) > STOPPED) lastDetected[k][phase] = time
+            }
+            val p = servedPhase[k]
+            val since = time - stageStart[k]
+            when (stage[k]) {
+                0 -> {
+                    val anyOther = called[k].indices.any { it != p && called[k][it] }
+                    val gapOut = time - lastDetected[k][p] >= act.passage
+                    if (anyOther && since >= act.minGreen[p] && (gapOut || since >= act.maxGreen[p])) { stage[k] = 1; stageStart[k] = time }
+                }
+                1 -> if (since >= Signal.AMBER - 1e-9) { stage[k] = 2; stageStart[k] = time; amberEnded[k][p] = time }
+                else -> if (since >= Signal.ALL_RED - 1e-9) {
+                    // On to the next phase with a call, in order (back to this one if none has).
+                    val n = sig.greens.size
+                    var next = p
+                    for (d in 1..n) { val q = (p + d) % n; if (called[k][q]) { next = q; break } }
+                    servedPhase[k] = next; stage[k] = 0; stageStart[k] = time
+                }
+            }
+        }
+    }
 
     // ---- readouts ----
 
@@ -879,6 +1138,8 @@ class RoadNetwork(
         const val YIELD_LOOK = 90.0
         /** m: a turning driver starts looking for its gap this far from the line. */
         const val YIELD_DECIDE = 30.0
+        /** How far along its connector a turner that's pulled into a signalled junction waits for its gap. */
+        const val WAIT_IN_JUNCTION = 0.35
         // MOBIL
         const val POLITENESS = 0.3
         const val CHANGE_THRESHOLD = 0.2
@@ -891,6 +1152,8 @@ class RoadNetwork(
         /** A driver in the wrong lane gives up on its turn this close to the end, or stopped this long. */
         const val GIVE_UP_DISTANCE = 12.0
         const val GIVE_UP_TIME = 8.0
+        /** s stopped first at a line with no room past it before a driver goes another way. */
+        const val GRIDLOCK_TIME = 60.0
         const val WAIT_SPEED = 3.0
         const val CHANGE_TIME = 3.0
         const val CHANGE_COOLDOWN = 4.0

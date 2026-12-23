@@ -1163,4 +1163,18 @@ class BinaryFrameTest {
         assertEquals(mapOf(b to 0.5), decoded.fishGlyphs)
         assertEquals(liquid, decoded.liquid)
     }
+
+    @Test
+    fun `car glyphs round-trip - heading and length by particle - and a dead particle's is dropped`() {
+        val store = ParticleStore()
+        val a = store.create(position = Vector3(1.0, 0.0, 2.0)); val b = store.create(position = Vector3(3.0, 0.0, 4.0))
+        val gone = store.create(position = Vector3.ZERO)
+        val cars = mapOf(a to particlesim.render.CarGlyph(0.75, 4.5), b to particlesim.render.CarGlyph(-2.0, 12.0), gone to particlesim.render.CarGlyph(1.0, 4.5))
+        store.destroy(gone)
+        val decoded = BinaryFrame.decode(BinaryFrame.encode(t = 0.0, step = 0L, store = store, ids = listOf(a, b), connections = emptyList(), carGlyphs = cars))
+        assertEquals(setOf(a, b), decoded.carGlyphs.keys)
+        assertEquals(0.75, decoded.carGlyphs.getValue(a).heading, 1e-6); assertEquals(4.5, decoded.carGlyphs.getValue(a).length, 1e-6)
+        assertEquals(-2.0, decoded.carGlyphs.getValue(b).heading, 1e-6); assertEquals(12.0, decoded.carGlyphs.getValue(b).length, 1e-6)
+        assertEquals(emptyMap(), BinaryFrame.decode(BinaryFrame.encode(t = 0.0, step = 0L, store = store, ids = listOf(a), connections = emptyList())).carGlyphs)
+    }
 }

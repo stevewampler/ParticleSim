@@ -17,6 +17,7 @@ import particlesim.render.Light
 import particlesim.render.Material
 import particlesim.render.SceneOption
 import particlesim.render.SceneReadout
+import particlesim.render.CarGlyph
 import particlesim.render.SceneRegistry
 import particlesim.render.SurfaceRenderer
 import particlesim.render.srgbToLinear
@@ -36,11 +37,16 @@ import kotlin.math.atan2
  * - **Driving.** Cars and lorries drive by the Intelligent Driver Model and change lanes by MOBIL:
  *   overtaking on the highway, getting into lane for a turn or the exit, merging from the
  *   acceleration lane. They queue at red lights and back up from the off-ramp in the rush.
- * - **Colours.** Each vehicle is coloured by its speed, red when stopped to green at 80 km/h. Each
- *   signal shows its light.
+ * - **Colours.** Each vehicle - a car body, or a lorry's cab and box ([CarGlyph]) - is coloured by
+ *   its speed, red when stopped to green at 80 km/h. Each signal shows its light.
  *
  * Options:
  * - `cars`: 150, 250, or 350 for rush hour; restarts.
+ * - `signals`: fixed time, or actuated - each phase green while cars keep coming through, within
+ *   a minimum and a maximum, and phases nobody's waiting for skipped; restarts.
+ * - `routes`: random turns at each fork, or destinations - each driver heads for a road on the
+ *   highway or in town (15% of trips crossing between them), the quickest way, and picks another
+ *   when it gets there; restarts. Adds a `trips` readout.
  * - `lane changes`: on, or off so nobody overtakes, though drivers still get into lane for their
  *   turn; live.
  * - `camera`: the whole map, the town close up, or following one car.
@@ -49,11 +55,10 @@ import kotlin.math.atan2
  * minute, missed turns, cars on the highway.
  */
 class TrafficScene : DemoScene {
-    private inner class Built(val carsName: String) {
-        val city = TrafficCity(CARS.getValue(carsName))
+    private inner class Built(val carsName: String, val signalsName: String, val routesName: String) {
+        val city = TrafficCity(CARS.getValue(carsName), actuated = SIGNALS.getValue(signalsName), routes = ROUTES.getValue(routesName))
         val net get() = city.network
         val store get() = city.network.store
-        val tails = net.ids.map { net.store.create(position = net.store.position(it)) }
         val roads = roadSurface(store, city.layout.roads)
         val markings = laneMarkings(store, city.layout.roads)
         val centreLines = centreLines(store, city.twoWay)
@@ -68,20 +73,10 @@ class TrafficScene : DemoScene {
         val buildings = BUILDINGS.map { (min, max) -> FixedBox(store, min, max, "building") }
         val registry = SceneRegistry.build(forces = net.forces, groups = net.groups, lights = LIGHTS)
         var clock = 0.0
-
-        init { placeTails() }
-
-        fun placeTails() {
-            for ((i, id) in net.ids.withIndex()) {
-                val p = net.store.position(id)
-                net.store.setPosition(tails[i], p - net.direction(i) * (net.length[i] - 2 * radius(i)))
-            }
-        }
-
-        fun radius(i: Int) = if (net.isLorry[i]) LORRY_RADIUS else CAR_RADIUS
     }
 
-    private var built = Built(DEFAULT_CARS)
+    private var built = Built(DEFAULT_CARS, DEFAULT_SIGNALS, DEFAULT_ROUTES)
+    internal val network: RoadNetwork get() = built.net
     private var camera = DEFAULT_CAMERA
     private var laneChanges = true
 
@@ -93,7 +88,9 @@ class TrafficScene : DemoScene {
     override fun handleControl(message: SceneControlMessage, t: Double) {
         if (applyEditableFieldMessage(message, built.net.forces, emptyList(), built.store, t)) return
         if (message is SceneControlMessage.SetSceneOption) when (message.name) {
-            CARS_OPTION -> if (message.choice in CARS) { built = Built(message.choice); built.net.laneChanging = laneChanges }
+            CARS_OPTION -> if (message.choice in CARS) { built = Built(message.choice, built.signalsName, built.routesName); built.net.laneChanging = laneChanges }
+            SIGNALS_OPTION -> if (message.choice in SIGNALS) { built = Built(built.carsName, message.choice, built.routesName); built.net.laneChanging = laneChanges }
+            ROUTES_OPTION -> if (message.choice in ROUTES) { built = Built(built.carsName, built.signalsName, message.choice); built.net.laneChanging = laneChanges }
             LANE_CHANGES_OPTION -> if (message.choice in SceneOption.ON_OFF) { laneChanges = message.choice == "on"; built.net.laneChanging = laneChanges }
             CAMERA_OPTION -> if (message.choice in CAMERAS) camera = message.choice
         }
@@ -102,7 +99,6 @@ class TrafficScene : DemoScene {
     override fun step(t: Double) {
         built.net.step(built.clock)
         built.clock += RoadNetwork.DT
-        built.placeTails()
     }
 
     internal fun lightColor(light: Signal.Light): Color = when (light) {
@@ -125,40 +121,36 @@ class TrafficScene : DemoScene {
     override fun frame(t: Double): SceneFrame {
         val b = built
         val net = b.net
-        val cars = net.ids.zip(b.tails)
-        val colors = HashMap<Pair<Int, Int>, Color>()
         val styles = HashMap<Pair<Int, Int>, ConnectionStyle>()
-        for ((i, car) in cars.withIndex()) {
-            colors[car] = ColorRamp.along(SPEED_STOPS, net.speed(i) / FULL_SPEED).srgbToLinear()
-            styles[car] = if (net.isLorry[i]) LORRY_STYLE else CAR_STYLE
-        }
         for (m in b.markings) styles[m] = MARKING_STYLE
         for (m in b.centreLines) styles[m] = CENTRE_LINE_STYLE
         val lightIds = b.lights.map { it.third }
-        val lightColors = b.lights.associate { (signal, phase, id) -> id to lightColor(signal.light(phase, b.clock)) }
+        val lightColors = b.lights.associate { (signal, phase, id) -> id to lightColor(net.light(signal, phase)) }
         val onHighway = (0 until net.cars).filter { b.city.onHighway(it) }
         return SceneFrame(
             camera = cameraPose(),
-            connections = cars + b.markings + b.centreLines,
+            connections = b.markings + b.centreLines,
             connectionStyles = styles,
-            lineColors = colors,
             lineLegend = ColorLegend("speed", "km/h", 0.0, FULL_SPEED * 3.6, SPEED_STOPS),
             meshes = listOf(
                 SurfaceRenderer(b.roads, material = Material(color = ASPHALT, roughness = 0.9), pickable = false),
                 craneMesh(b.grass.surface, GRASS, 1.0),
             ) + b.buildings.mapIndexed { k, box -> craneMesh(box.surface, BUILDING_COLORS[k % BUILDING_COLORS.size], 0.7) },
-            visibleIds = lightIds.toSet(),
+            visibleIds = lightIds.toSet() + net.ids,
             sphereRadii = lightIds.associateWith { LIGHT_RADIUS },
-            particleColors = lightColors,
+            particleColors = lightColors + net.ids.withIndex().associate { (i, id) -> id to ColorRamp.along(SPEED_STOPS, net.speed(i) / FULL_SPEED).srgbToLinear() },
+            carGlyphs = net.ids.withIndex().associate { (i, id) -> val d = net.direction(i); id to CarGlyph(atan2(d.z, d.x), net.length[i]) },
             solidParticleColors = true,
             lights = LIGHTS,
             skyColor = SKY,
             options = listOf(
                 SceneOption(CARS_OPTION, CARS.keys.toList(), b.carsName),
+                SceneOption(SIGNALS_OPTION, SIGNALS.keys.toList(), b.signalsName),
+                SceneOption(ROUTES_OPTION, ROUTES.keys.toList(), b.routesName),
                 SceneOption.toggle(LANE_CHANGES_OPTION, laneChanges),
                 SceneOption(CAMERA_OPTION, CAMERAS, camera),
             ),
-            readouts = listOf(
+            readouts = listOfNotNull(
                 SceneReadout(TIME_READOUT, "s", b.clock),
                 SceneReadout(MEAN_READOUT, "km/h", net.meanSpeed() * 3.6),
                 SceneReadout(HIGHWAY_SPEED_READOUT, "km/h", if (onHighway.isEmpty()) 0.0 else onHighway.sumOf { maxOf(net.speed(it), 0.0) } / onHighway.size * 3.6),
@@ -166,6 +158,8 @@ class TrafficScene : DemoScene {
                 SceneReadout(CHANGES_READOUT, "", net.changesLastMinute().toDouble(), note = "lane changes, last minute"),
                 SceneReadout(MISSED_READOUT, "", net.missedTurns.toDouble(), note = "drivers who couldn't get into lane"),
                 SceneReadout(ON_HIGHWAY_READOUT, "", onHighway.size.toDouble()),
+                if (!b.city.routes) null else SceneReadout(TRIPS_READOUT, "", net.tripsCompleted.toDouble(),
+                    note = if (net.tripsCompleted == 0) "drivers who've got where they were going" else "got there, %.1fx the time at the limits on average".format(net.tripDelayRatioSum / net.tripsCompleted)),
             ),
             registry = b.registry,
         )
@@ -175,6 +169,13 @@ class TrafficScene : DemoScene {
         const val CARS_OPTION = "cars"
         val CARS = linkedMapOf("150" to 150, "250" to TrafficCity.DEFAULT_CARS, "350" to 350)
         const val DEFAULT_CARS = "250"
+        const val SIGNALS_OPTION = "signals"
+        val SIGNALS = linkedMapOf("fixed time" to false, "actuated" to true)
+        const val DEFAULT_SIGNALS = "fixed time"
+        const val ROUTES_OPTION = "routes"
+        val ROUTES = linkedMapOf("random turns" to false, "destinations" to true)
+        const val DEFAULT_ROUTES = "random turns"
+        const val TRIPS_READOUT = "trips"
         const val LANE_CHANGES_OPTION = "lane changes"
         const val CAMERA_OPTION = "camera"
         val CAMERAS = listOf("map", "town", "follow a car")
@@ -188,7 +189,6 @@ class TrafficScene : DemoScene {
         const val ON_HIGHWAY_READOUT = "cars on the highway"
 
         const val CAR_RADIUS = 0.9
-        const val LORRY_RADIUS = 1.3
         const val ROAD_Y = -CAR_RADIUS
         const val GROUND_Y = ROAD_Y - 0.8
         const val LIGHT_HEIGHT = 3.0
@@ -196,8 +196,6 @@ class TrafficScene : DemoScene {
         val FULL_SPEED = TrafficCity.HIGHWAY_SPEED
         /** Red (stopped), amber, green (80 km/h) - display values. */
         val SPEED_STOPS = listOf(Color(0.85, 0.12, 0.1), Color(0.95, 0.75, 0.1), Color(0.2, 0.75, 0.25))
-        private val CAR_STYLE = ConnectionStyle("car", ConnectionShape.CYLINDER, radius = CAR_RADIUS, material = Material(color = Color(0.8, 0.8, 0.8), roughness = 0.4))
-        private val LORRY_STYLE = ConnectionStyle("lorry", ConnectionShape.CYLINDER, radius = LORRY_RADIUS, material = Material(color = Color(0.8, 0.8, 0.8), roughness = 0.5))
         private val CENTRE_LINE_STYLE = ConnectionStyle("centre line", ConnectionShape.LINE, material = Material(color = Color(0.95, 0.78, 0.1)))
         private val MARKING_STYLE = ConnectionStyle("lane marking", ConnectionShape.LINE, material = Material(color = Color(0.92, 0.92, 0.88)))
         val GREEN_LIGHT = Color(0.1, 0.95, 0.3)
