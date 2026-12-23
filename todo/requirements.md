@@ -602,13 +602,16 @@ run. It does not reform.
   has folded that much shorter - crushed, its end connections sheared off
   (the `demolition` scene's frame: 20%, its wall braces 5% - a buckled
   brace's connections fracture after a few percent). Torn members carry nothing and aren't drawn.
-  A truss has no bending, so the `demolition` scene breaks a beam by the
-  inertia of the slab it carries instead: if either end's velocity changes
-  by more than `√(2E/m)` within 20 ms (gravity taken out; `m` the slab the
-  beam carries, `E` its three plastic hinges' energy through 0.05 rad),
-  the slab's kinetic energy relative to that end is more than the beam can
-  absorb, and it tears. That is about 7.7 m/s: a floor dropped one storey
-  and stopped dead breaks its beams; dropped half a storey, it doesn't. Turning
+  A truss has no bending, so the `demolition` scene's beams and columns
+  are each two pieces through a node at their middle, bending there
+  (`BeamBending`, §5.1; updated 2026-12-22): half of each bay's slab rides
+  on its beams' middles, so a floor's load bends them; a beam hinges at
+  its plastic moment and, like a column, breaks once its hinge has turned
+  0.05 rad - both pieces torn, as failure tears any member. (Before, a
+  beam tore when either end's velocity changed by more than `√(2E/m)`
+  within 20 ms - the slab's kinetic energy relative to it more than its
+  three plastic hinges' energy through 0.05 rad, about 7.7 m/s; that rule
+  remains as an option, off.) Turning
   failure off stops new failure without undoing what has happened. The
   `towerCrane`, `luffingCrane`, `gantryCrane`, `crawlerCrane`, `crawlerLuffingJib`, `guyDerrick` and
   `stiffLegDerrick` scenes' checkbox; the

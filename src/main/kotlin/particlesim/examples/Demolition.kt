@@ -55,8 +55,11 @@ import kotlin.random.Random
  * and with the floors: each intact bay of slab ([BracedFrame.bays]) is a collision surface for
  * the nodes not holding it up, so a node can't fall through the middle of a bay below. A buckled
  * member keeps a third of its strength ([Truss.BUCKLED_RESIDUAL]) and tears once it has folded
- * [CRUSH_STRAIN] shorter, so the crushed storeys come apart and the pile breaks into pieces. A
- * bay whose beams or diagonal have torn breaks: it stops colliding, stops being drawn, and drops
+ * [CRUSH_STRAIN] shorter, so the crushed storeys come apart and the pile breaks into pieces. Its
+ * beams and columns bend between their ends ([BracedFrame.bentBeams], [BracedFrame.bentColumns]):
+ * half of each slab rides on its beams' middles, and a member whose hinge has turned
+ * [BracedFrame.BEAM_FRACTURE_ROTATION] breaks there - floors hit from above, columns landing on
+ * their side. A bay whose beams or diagonal have torn breaks: it stops colliding, stops being drawn, and drops
  * concrete debris.
  *
  * Dust and debris come from [rubble], with its own random sub-stream (§11, §14.4): a cloud of
@@ -71,12 +74,21 @@ class Demolition(
     private val nodeRadius: Double = NODE_RADIUS,
     val wallDelay: Double = DELAY,
     private val integrator: Integrator = Integrator(),
+    /** Whether the floor beams bend, hinge and break at mid-span ([BracedFrame.bentBeams]). */
+    bentBeams: Boolean = true,
+    beamFractureRotation: Double = BracedFrame.BEAM_FRACTURE_ROTATION,
+    /** Whether the columns bend, hinge and break between floors ([BracedFrame.bentColumns]). */
+    bentColumns: Boolean = bentBeams,
+    columnFractureRotation: Double = beamFractureRotation,
+    /** Whether a beam also snaps when its end is jolted past [BEAM_BREAK_SPEED]. */
+    val joltBreaks: Boolean = !bentBeams,
 ) {
     enum class Pattern { IMPLODE, TOPPLE }
 
     val store = ParticleStore()
     val groups = Groups()
-    val frame = BracedFrame(store, groups, nodeRadius, crushStrain = CRUSH_STRAIN, braceCrushStrain = BRACE_CRUSH_STRAIN)
+    val frame = BracedFrame(store, groups, nodeRadius, crushStrain = CRUSH_STRAIN, braceCrushStrain = BRACE_CRUSH_STRAIN, bentBeams = bentBeams, beamFractureRotation = beamFractureRotation,
+        bentColumns = bentColumns, columnFractureRotation = columnFractureRotation)
     val truss: Truss get() = frame.truss
     val members: List<Truss.Member> get() = frame.members
     val parts: List<BracedFrame.Part> get() = frame.parts
@@ -85,16 +97,17 @@ class Demolition(
     val frameNodes: List<Int> get() = frame.frameNodes
     fun node(ix: Int, iz: Int, level: Int): Int = frame.node(ix, iz, level)
 
-    val gravity = RampedGravity(listOf(FRAME_GROUP), groups, GRAVITY_RAMP)
+    val gravity = RampedGravity(listOf(FRAME_GROUP, BEAM_NODE_GROUP), groups, GRAVITY_RAMP)
     val debrisGravity = UniformGravity(DEBRIS_GROUP, Vector3(0.0, -STANDARD_GRAVITY, 0.0), name = "debris gravity")
     val dustAir = Drag(DUST_GROUP, coefficient = DUST_DRAG, name = "still air", air = Vector3(0.0, DUST_RISE_SPEED, 0.0))
     val dustEddies = CurlNoiseTurbulence(DUST_GROUP, DUST_TURBULENCE, DUST_EDDY_SIZE, DUST_EDDY_TIME, DUST_DRAG, name = "dust eddies")
-    val forces: List<Force> = listOf(frame.truss, gravity, debrisGravity, dustAir, dustEddies)
+    val forces: List<Force> = listOfNotNull(frame.truss, frame.bending, gravity, debrisGravity, dustAir, dustEddies)
     val constraints: List<Constraint> = listOf(FixedPosition.atCurrentPositions(BASE_GROUP, store, groups, name = "column bases"))
 
     val ground = PlaneCollider(VectorExpr.of(Vector3.ZERO), Vector3(0.0, 1.0, 0.0), name = "ground")
     private val groundCollisions = CollisionSystem(listOf(
         ParticleColliderRule(FRAME_GROUP, ground, restitution = 0.0, staticFriction = 0.6, kineticFriction = 0.5),
+        ParticleColliderRule(BEAM_NODE_GROUP, ground, restitution = 0.0, staticFriction = 0.6, kineticFriction = 0.5),
         ParticleColliderRule(DEBRIS_GROUP, ground, restitution = 0.2, staticFriction = 0.6, kineticFriction = 0.5),
         ParticleColliderRule(DUST_GROUP, ground, restitution = 0.0),
     ))
@@ -108,6 +121,7 @@ class Demolition(
         val surface = Surface(frame.bays.filter { frame.isIntact(it) }.flatMap { it.triangles }, name = "floors")
         return SurfaceCollisionSystem(listOf(
             SurfaceCollisionRule(FRAME_GROUP, surface, restitution = 0.0, staticFriction = 0.5, kineticFriction = 0.4, skipOwnTriangles = true),
+            SurfaceCollisionRule(FREED_BEAM_GROUP, surface, restitution = 0.0, staticFriction = 0.5, kineticFriction = 0.4),
             SurfaceCollisionRule(DEBRIS_GROUP, surface, restitution = 0.2, staticFriction = 0.6, kineticFriction = 0.5),
             SurfaceCollisionRule(DUST_GROUP, surface, restitution = 0.0),
         ))
@@ -169,6 +183,7 @@ class Demolition(
         while (nextCharge < charges.size && t >= charges[nextCharge].first) {
             charges[nextCharge].second.forEach { truss.cut(it); charged += it }
             truss.failure = true
+            frame.bending?.failure = true
             nextCharge++
         }
         integrator.step(store, groups, forces, constraints, t, dt)
@@ -198,7 +213,22 @@ class Demolition(
             pastVx[i] = v.x; pastVy[i] = v.y; pastVz[i] = v.z
         }
         joltStep++
-        for (m in beams) if (!truss.isTorn(m)) {
+        // A beam whose mid-span hinge has turned past its fracture rotation breaks there; a bend one
+        // of whose pieces has torn carries nothing more (in bend order).
+        frame.bending?.let { bending ->
+            for ((i, pieces) in frame.bendPieces.withIndex()) {
+                if (bending.isFractured(i) && !bendHandled[i]) {
+                    bendHandled[i] = true
+                    truss.cut(pieces.first); truss.cut(pieces.second)
+                    if (parts[pieces.first] == BracedFrame.Part.BEAM) snapped++ else columnsBroken++
+                } else if (!bending.isReleased(i) && (truss.isTorn(pieces.first) || truss.isTorn(pieces.second))) bending.release(i)
+                // A broken beam's middle - with the slab it carried, whose bays have broken - lands on
+                // the floors below like any other node.
+                val mid = bending.bends[i].mid
+                if (bending.isReleased(i) && parts[pieces.first] == BracedFrame.Part.BEAM && !midFreed[i]) { midFreed[i] = true; groups.add(FREED_BEAM_GROUP, mid) }
+            }
+        }
+        if (joltBreaks) for (m in beams) if (!truss.isTorn(m)) {
             val a = slotOfNode[members[m].a]; val b = slotOfNode[members[m].b]
             val worst = maxOf(if (a != null) jolt[a] else 0.0, if (b != null) jolt[b] else 0.0)
             if (worst > BEAM_BREAK_SPEED) { truss.cut(m); snapped++ }
@@ -225,9 +255,16 @@ class Demolition(
     /** Each frame node's change of velocity over the last [JOLT_WINDOW] s, gravity's taken out, m/s. */
     private val jolt = DoubleArray(frameNodes.size)
     private val beams = members.indices.filter { parts[it] == BracedFrame.Part.BEAM }
+    private val bendHandled = BooleanArray(frame.bendPieces.size)
+    private val midFreed = BooleanArray(frame.bendPieces.size)
 
-    /** How many beams have snapped under the slab they carry. */
+    /** How many beams have snapped under the slab they carry: broken at their hinge, or (with
+     * [joltBreaks]) jolted. */
     var snapped = 0
+        private set
+
+    /** How many columns have broken at a hinge between floors. */
+    var columnsBroken = 0
         private set
 
     /** How many bays of slab are still whole. */
@@ -241,7 +278,7 @@ class Demolition(
     fun pieces(): Int {
         val parent = HashMap<Int, Int>()
         fun find(x: Int): Int { var r = x; while (parent[r] != r) r = parent.getValue(r); return r }
-        for (id in frameNodes + baseNodes) parent[id] = id
+        for (id in frameNodes + baseNodes + frame.beamNodes + frame.columnNodes) parent[id] = id
         for ((m, member) in members.withIndex()) if (!truss.isTorn(m)) {
             val ra = find(member.a); val rb = find(member.b)
             if (ra != rb) parent[ra] = rb
@@ -448,5 +485,8 @@ class Demolition(
         const val BUILDING_GROUP = BracedFrame.BUILDING_GROUP
         const val FRAME_GROUP = BracedFrame.FRAME_GROUP
         const val BASE_GROUP = BracedFrame.BASE_GROUP
+        const val BEAM_NODE_GROUP = BracedFrame.BEAM_NODE_GROUP
+        /** Broken beams' middles: meeting the floors now their own bays have gone. */
+        const val FREED_BEAM_GROUP = "broken beam middles"
     }
 }

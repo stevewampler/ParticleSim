@@ -21,8 +21,13 @@ class DemolitionTest {
         assertTrue(d.frameNodes.all { d.store.velocity(it).length() < 0.05 }, "settled")
         assertTrue(abs(d.roofHeight() - Demolition.STOREYS * Demolition.STOREY) < 0.05, "roof sags ${36.0 - d.roofHeight()} m")
         assertTrue((0 until d.parts.size).none { d.truss.isTorn(it) })
-        // Vertical reactions of every ground-storey column and brace add up to the weight.
-        val ground = d.parts.indices.filter { d.storeys[it] == 1 && (d.parts[it] == BracedFrame.Part.COLUMN || d.parts[it] == BracedFrame.Part.WALL_BRACE) }
+        // Vertical reactions of every ground-storey column and brace add up to the weight (a bent
+        // column's lower piece, the one on its base).
+        val bases = d.baseNodes.toSet()
+        val ground = d.parts.indices.filter {
+            d.storeys[it] == 1 && (d.parts[it] == BracedFrame.Part.COLUMN || d.parts[it] == BracedFrame.Part.WALL_BRACE) &&
+                (d.members[it].a in bases || d.members[it].b in bases)
+        }
         val vertical = ground.sumOf { m ->
             val a = d.members[m].a; val b = d.members[m].b
             val dir = (d.store.position(b) - d.store.position(a)).normalized()
@@ -36,6 +41,21 @@ class DemolitionTest {
         }
         val tributary = Demolition.FLOOR_LOAD * 36.0 * Demolition.STOREYS * STANDARD_GRAVITY
         assertEquals(tributary, -d.truss.axialForce(d.store, interior), 0.1 * tributary)
+        // Moving half the slab onto the beams' middles and some onto the columns' changes nothing in all.
+        val floorArea = BracedFrame.BAYS_X * BracedFrame.BAYS_Z * BracedFrame.BAY * BracedFrame.BAY
+        assertEquals(Demolition.FLOOR_LOAD * floorArea * Demolition.STOREYS * STANDARD_GRAVITY, d.weight(), 1e-6 * d.weight())
+        // An interior beam's middle sags under its slab as a simply supported span: P L³ / 48 EI.
+        val beam = d.frame.bendPieces.indices.first { i ->
+            val pieces = d.frame.bendPieces[i]
+            d.parts[pieces.first] == BracedFrame.Part.BEAM && d.store.mass(d.frame.bending!!.bends[i].mid) > 5000.0
+        }
+        val bend = d.frame.bending!!.bends[beam]
+        val sag = (d.store.position(bend.a).y + d.store.position(bend.b).y) / 2 - d.store.position(bend.mid).y
+        val load = d.store.mass(bend.mid) * STANDARD_GRAVITY
+        val l = BracedFrame.BAY
+        val expected = load * l * l * l / (48 * BracedFrame.STEEL_YOUNGS_MODULUS * BracedFrame.BEAM_SECOND_MOMENT)
+        assertEquals(expected, sag, 0.05 * expected)
+        assertTrue(d.frame.bending!!.bends.indices.none { d.frame.bending!!.hasHinged(it) }, "nothing hinged while it stands")
     }
 
     @Test
@@ -62,6 +82,9 @@ class DemolitionTest {
         runTo(topple, 12.0)
         assertTrue(topple.roofHeight() < 10.0, "roof down to ${topple.roofHeight()} m")
         assertTrue(topple.centreOfMass().x > 20.0, "fell toward +x: ${topple.centreOfMass()}")
+        // Landing on its side, its columns and beams bend past their hinges and it breaks up.
+        assertTrue(topple.pieces() > 3, "${topple.pieces()} pieces")
+        assertTrue(topple.columnsBroken > 10, "${topple.columnsBroken} columns broken")
     }
 
     @Test
@@ -86,9 +109,10 @@ class DemolitionTest {
         val crushed = d.members.indices.count { d.truss.isTorn(it) && d.truss.hasBuckled(it) }
         assertTrue(crushed > 50, "$crushed crushed")
         assertTrue(d.members.indices.count { d.truss.isTorn(it) } > cut + 50)
-        // The floors break up: beams snap under their slabs, braces' connections let go.
-        assertTrue(d.pieces() > 20, "${d.pieces()} pieces")
-        assertTrue(d.snapped > 50, "${d.snapped} beams snapped")
+        // The floors break up: beams bend past their hinges under their slabs and break, braces'
+        // connections let go.
+        assertTrue(d.pieces() > 5, "${d.pieces()} pieces")
+        assertTrue(d.snapped > 25, "${d.snapped} beams snapped")
         assertTrue(d.baysIntact in 1 until 120, "${d.baysIntact} bays whole")
         assertTrue(d.dust().size in 1..Demolition.MAX_DUST && d.debris().size in 1..Demolition.MAX_DEBRIS)
         assertTrue(d.debris().all { d.store.position(it).y > -0.01 }, "no debris through the ground")
@@ -125,10 +149,10 @@ class DemolitionTest {
             mass = particlesim.core.ScalarExpr.of(Demolition.DUST_MASS), radius = particlesim.core.ScalarExpr.of(0.5), spawnTime = t,
         )
         d.groups.add(Demolition.DUST_GROUP, puff)
-        // A chunk of concrete dropped onto a roof beam's middle.
+        // A chunk of concrete dropped onto a roof beam, a quarter of the way along (its middle is a node).
         val beamY = d.store.position(d.node(0, 0, Demolition.STOREYS)).y
         val chunk = d.store.create(
-            position = particlesim.core.Vector3(3.0, beamY + 2.0, 0.0), velocity = particlesim.core.Vector3(0.0, -5.0, 0.0),
+            position = particlesim.core.Vector3(1.5, beamY + 2.0, 0.0), velocity = particlesim.core.Vector3(0.0, -5.0, 0.0),
             mass = particlesim.core.ScalarExpr.of(100.0), radius = particlesim.core.ScalarExpr.of(0.3), spawnTime = t,
         )
         d.groups.add(Demolition.DEBRIS_GROUP, chunk)
