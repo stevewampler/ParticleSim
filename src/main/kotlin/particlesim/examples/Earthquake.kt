@@ -411,7 +411,7 @@ class Earthquake(
         when (lateral) {
             BracedFrame.Lateral.BRACED -> SWAY_DAMPING_RATE
             BracedFrame.Lateral.MOMENT -> MOMENT_SWAY_DAMPING_RATE
-            BracedFrame.Lateral.CONCRETE -> CONCRETE_SWAY_DAMPING_RATE
+            BracedFrame.Lateral.CONCRETE, BracedFrame.Lateral.OLD_CONCRETE -> CONCRETE_SWAY_DAMPING_RATE
         },
         { t -> motion.velocity(t, DT) },
     )
@@ -432,13 +432,20 @@ class Earthquake(
             frame.truss.failure = true
             frame.joints?.failure = true
             frame.bending?.failure = true
+            frame.columnShear?.failure = true
         }
         integrator.step(store, groups, forces, constraints, t, DT)
         if (t >= QUAKE_START) {
             groundCollisions.resolve(store, groups, t, DT)
             nodeCollisions.resolve(store, groups, constraints)
+            frame.columnShear?.resolve(store)
         }
     }
+
+    /** How many columns have failed in shear, and how many of those have lost their axial load. */
+    fun shearFailures(): Pair<Int, Int> = frame.columnShear?.let { c ->
+        c.columns.indices.count { c.hasFailedInShear(it) } to c.columns.indices.count { c.hasFailedAxially(it) }
+    } ?: (0 to 0)
 
     /** How far the roof has swayed from above the ground, metres: x and z (y is how far it has
      * come down, relative to the ground). */
@@ -460,6 +467,7 @@ class Earthquake(
         for (m in frame.members.indices) if (isDamaged(m)) counts[frame.storeys[m] - 1]++
         frame.joints?.let { j -> for (i in j.joints.indices) if (isJointDamaged(i)) counts[frame.jointStoreys[i] - 1]++ }
         frame.bending?.let { b -> for (i in b.bends.indices) if (b.hasHinged(i)) counts[frame.bendStoreys[i] - 1]++ }
+        frame.columnShear?.let { c -> for (i in c.columns.indices) if (c.hasFailedInShear(i)) counts[frame.shearStoreys[i] - 1]++ }
         return counts
     }
 

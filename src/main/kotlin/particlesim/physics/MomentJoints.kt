@@ -85,6 +85,28 @@ class MomentJoints(
         return if (failure) m.coerceIn(-plasticMoment[joint], plasticMoment[joint]) else m
     }
 
+    /** Fractures [joint] from outside - e.g. the member it holds has failed in shear ([ColumnShear]). */
+    fun fracture(joint: Int) { fractured[joint] = true }
+
+    /**
+     * The force [joint]'s moment puts on its particle `a` now (no damping), N: `-M ∂θ/∂a`, square
+     * to the chord to `a` in the joints' plane, `|M| / |a - node|` - the shear its moment drives
+     * through that member. Zero once fractured.
+     */
+    fun forceOnA(store: ParticleStore, joint: Int): particlesim.core.Vector3 {
+        val m = moment(store, joint)
+        if (m == 0.0) return particlesim.core.Vector3.ZERO
+        val sa = slotA[joint]; val sn = slotN[joint]; val sb = slotB[joint]
+        val ux = store.xAt(sa) - store.xAt(sn); val uy = store.yAt(sa) - store.yAt(sn); val uz = store.zAt(sa) - store.zAt(sn)
+        val vx = store.xAt(sb) - store.xAt(sn); val vy = store.yAt(sb) - store.yAt(sn); val vz = store.zAt(sb) - store.zAt(sn)
+        val lu = sqrt(ux * ux + uy * uy + uz * uz); val lv = sqrt(vx * vx + vy * vy + vz * vz)
+        val hux = ux / lu; val huy = uy / lu; val huz = uz / lu
+        val cos = ((hux * vx + huy * vy + huz * vz) / lv).coerceIn(-1.0, 1.0)
+        val sin = maxOf(sqrt(1.0 - cos * cos), MIN_SINE)
+        val g = -1 / (lu * sin)
+        return particlesim.core.Vector3(-m * g * (vx / lv - cos * hux), -m * g * (vy / lv - cos * huy), -m * g * (vz / lv - cos * huz))
+    }
+
     override fun accumulate(store: ParticleStore, groups: Groups, t: Double, chunk: ChunkAccumulator, chunkIndex: Int, chunkCount: Int) {
         val failing = failure
         var i = chunkIndex

@@ -7693,12 +7693,64 @@ in each line's size note. Vortex smoke rings is the suggested first one.
             and only there;
           - the vertical record's peak, duration and scaling.
         - `EarthquakeSceneTest` amended.
+- [x] **Concrete columns fail in shear; a 1960s concrete frame**
+      (`earthquake-failure`, 2026-12-22; stacked on `demolition-bending`,
+      which also changes `BeamBending`):
+      - `ColumnShear` (new, `physics/ColumnShear.kt`, §5.1/§5.4): a
+        column's shear from its end joints' pushes on its middle
+        (`MomentJoints.forceOnA`), `V = (F_bottom - F_top) / 2` - `(M_b +
+        M_t) / h` in double curvature, nothing in single curvature - each
+        end capped at the column's plastic moment and checked along x and
+        z. Past ACI 318's `Vc + Vs` (at its axial load now) it fails: its
+        joints fracture (`MomentJoints.fracture`) and its bend lets go,
+        but it stands until its storey has drifted past Elwood and
+        Moehle's (2005) drift for its axial load, then both pieces tear.
+        Resolved serially between steps.
+      - The cap matters: a column end joined to two beams in one plane
+        has two joints, each yielding at the beam's moment, so without it a
+        base (four joints at the column's 2.5 MN·m) could ask 5 MN·m of a
+        column and the modern frame sheared at 0.6 g.
+      - `Lateral.OLD_CONCRETE` (scene: "concrete, 1960s"): the concrete
+        frame's sections and bars with gravity-only ties (2 × 10 mm, Grade
+        40, every 300 mm: Vn 0.5-0.7 MN against the 1.4 MN its bending can
+        drive); the modern frame's hoops (4 × 13 mm, Grade 60, every 100
+        mm: about 2 MN) keep it from shear failure - its summary numbers
+        (roof, drift, hinges, fractures) are what they were at 0.6, 1.0 and
+        1.5 g.
+      - **Measured** (seed 1, three ways, no weak storey): the 1960s frame
+        is undamaged at 0.1 g (peak V/Vn 0.64) and 0.15 g (0.98); at 0.2 g
+        and above it comes down entirely - the first column fails in shear
+        (at 0.3 g, 6.8 s in, roof drift 9 cm), the shear it sheds fails 12
+        more within 0.05 s, they lose their load, and storeys fall onto
+        storeys (about 190 columns sheared, 175 dropped, roof 1.5-2.6 m).
+        The modern frame at 0.3 g carries up to 1.2 MN a column, elastic.
+      - Tests: `ColumnShearTest` (5: the shear equals the sideways force and
+        `(M_b + M_t) / h`; weaker in shear it fails at its strength before
+        either end hinges and carries nothing; stronger it hinges at
+        `2 Mₚ / h` and doesn't; failed, it drops its load past its drift
+        and not before; ACI's and Elwood-Moehle's numbers), `EarthquakeTest`
+        +1 (the 1960s frame undamaged at 0.1 g, at 0.3 g its first shear
+        failure before either end hinged and it down below 10 m; the modern
+        frame none at 0.3 g).
+      - **Local buckling not done**: a steel joint fractures at 0.03 rad
+        (welded connections), before a W-section's flanges would start to
+        buckle, so a strength-loss backbone at the joints would never act;
+        without a weak storey the joints turn at most 0.004 rad at 1 g
+        anyway. It could matter at the columns' mid-height hinges, which
+        don't fracture. ASCE 41-17's parameters (Table 9-7.1) couldn't be
+        checked from here.
 - [ ] Gaps:
-      - No local (flange or web) buckling.
+      - No local (flange or web) buckling (see above).
       - A hinge's set is fixed in space, so it is approximate once a
         hinged column has turned far.
-      - Concrete has no shear failure of columns or joints, and no
-        cracking hysteresis beyond the plastic hinges.
+      - Concrete joints (the beam-column panel) don't fail in shear, and
+        there's no cracking hysteresis beyond the plastic hinges.
+      - The 1960s frame keeps the modern frame's beams and joints, which
+        drive bigger column shears than a real 1960s frame's weaker beams
+        would, so it probably comes down at lower shaking than a real one
+        (a cliff between 0.15 and 0.2 g here).
+      - Shear failure is on the joint model's column ends; a column with
+        no joints (the braced frame) can't fail in shear.
       - Columns are two pieces, which buckle 19% under Euler's load.
       - The concrete frame's floor diagonals stay steel.
 

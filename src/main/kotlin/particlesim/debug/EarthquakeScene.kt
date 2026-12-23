@@ -155,6 +155,7 @@ class EarthquakeScene : DemoScene {
             "braced" to particlesim.examples.BracedFrame.Lateral.BRACED,
             "moment" to particlesim.examples.BracedFrame.Lateral.MOMENT,
             "concrete" to particlesim.examples.BracedFrame.Lateral.CONCRETE,
+            "concrete, 1960s" to particlesim.examples.BracedFrame.Lateral.OLD_CONCRETE,
         )
         const val DEFAULT_FRAME = "braced"
         const val SHAKING_OPTION = "shaking"
