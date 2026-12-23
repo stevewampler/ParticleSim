@@ -10,8 +10,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** [LennardJones], [PeriodicBox] and [LangevinThermostat]: a pair rests at 2^(1/6) σ, the force
- * is the potential's slope, nearest images across the box, energy kept with no heat bath, and the
- * heat bath brings particles to its temperature. */
+ * is the potential's slope, nearest images across the box, energy kept with no heat bath, the
+ * heat bath brings particles to its temperature, and the virial is each pair's r · f. */
 class LennardJonesTest {
     private fun pair(separation: Double, box: PeriodicBox? = null, at: Vector3 = Vector3.ZERO): Triple<ParticleStore, Groups, LennardJones> {
         val store = ParticleStore(); val groups = Groups()
@@ -161,5 +161,20 @@ class LennardJonesTest {
             return groups.membersOf("a").map { store.position(it) }
         }
         assertEquals(run(null), run(Integrator.sharedPool))
+    }
+
+    @Test
+    fun `the virial of a pair is its separation times the force between them, across a periodic box's face too`() {
+        for (r in listOf(1.0, 1.2, 2.0, 2.6)) {
+            val (store, groups, lj) = pair(r)
+            assertEquals(r * lj.pairForce(r), lj.virial(store, groups), 1e-12, "at $r σ")
+        }
+        // Either side of a face of a box 10 σ across, 1.3 σ apart by their nearest images.
+        val box = PeriodicBox(Vector3(-5.0, -5.0, -5.0), Vector3(10.0, 10.0, 10.0))
+        val store = ParticleStore(); val groups = Groups()
+        groups.add("a", store.create(position = Vector3(4.4, 0.0, 0.0)))
+        groups.add("a", store.create(position = Vector3(-4.3, 0.0, 0.0)))
+        val lj = LennardJones("a", box = box)
+        assertEquals(1.3 * lj.pairForce(1.3), lj.virial(store, groups), 1e-9)
     }
 }

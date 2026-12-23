@@ -26,8 +26,9 @@ import particlesim.render.SceneRegistry
  * hundred picoseconds. Cooled again, the vapour condenses on whatever droplet is left.
  * Options: `heat bath` (live: off, the atoms keep their own energy - the total stays put while
  * the temperature wanders as the phases trade energy), and `speed` (picoseconds a second).
- * Readouts: time, the atoms' temperature, how many are crystal, liquid and vapour, and their
- * total energy (per atom, in kelvin as `E/Nk`).
+ * Readouts: time, the atoms' temperature, how many are crystal, liquid and vapour, their
+ * total energy (per atom, in kelvin as `E/Nk`), and the pressure in the box (the virial's,
+ * averaged over the last 21 ps) - with a droplet in it, its vapour's pressure.
  */
 class MolecularDynamicsScene : DemoScene {
     private var md = MolecularDynamics(temperature = START_K / MolecularDynamics.EPSILON_K)
@@ -106,6 +107,8 @@ class MolecularDynamicsScene : DemoScene {
                 SceneReadout(LIQUID_READOUT, "", phases.count { it == Phase.LIQUID }.toDouble()),
                 SceneReadout(VAPOUR_READOUT, "", phases.count { it == Phase.VAPOUR }.toDouble()),
                 SceneReadout(ENERGY_READOUT, "K", md.totalEnergy() / atoms.size * k, note = "E / Nk: steady with the heat bath off"),
+                SceneReadout(PRESSURE_READOUT, "bar", md.averagePressure() * MolecularDynamics.PRESSURE_BAR,
+                    note = "the box's, by the virial, over the last %.0f ps: the vapour's".format(MolecularDynamics.PRESSURE_WINDOW * MolecularDynamics.TAU_PS)),
             ),
             registry = registry,
         )
@@ -127,6 +130,7 @@ class MolecularDynamicsScene : DemoScene {
         const val LIQUID_READOUT = "liquid"
         const val VAPOUR_READOUT = "vapour"
         const val ENERGY_READOUT = "energy"
+        const val PRESSURE_READOUT = "pressure"
         const val PHASE_EVERY = 6
 
         const val FRAME_DT = 1.0 / 60

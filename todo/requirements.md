@@ -417,7 +417,11 @@ targeted for visualization.
   Each chunk sums the whole force on its own share of the particles, so
   the result is the same for any thread count (§11). With a heat bath
   (§5.2) it makes the `molecules` scene (§9.6): an argon cluster that
-  melts into a droplet when warmed and boils away when hot.
+  melts into a droplet when warmed and boils away when hot. **Pressure**
+  (new requirement, 2026-12-22) by the virial: `P = (Σ m v² + Σ r·f) / 3V`
+  over the box, each pair's `r · f` by their nearest images - with a
+  droplet in the box, its vapour's pressure. Averaged over 10 τ for the
+  scene's readout, since one moment's swings by its own size.
 
 ### 5.2 Field forces (applied to a group of particles)
 - **Uniform gravity**: constant acceleration vector (e.g. `[0, -9.8, 0]`),
@@ -2561,7 +2565,9 @@ integrator's accuracy (§13.1).
   2% apart they swing about it at the well's curvature, period
   `2π√(μ/U'')` with `U'' = 57.15 ε/σ²`. The force is the shifted
   potential's slope, zero past the cutoff, and across a periodic box's
-  face a pair feels its nearest images.
+  face a pair feels its nearest images. A pair's virial is `r · f`, by
+  the nearest images too, and a thin hot vapour's pressure is the ideal
+  gas's, `N k T / V`, within 10%.
 - **Equipartition**: a heat bath (§5.2) brings particles - free, or a
   Lennard-Jones liquid - to `3/2 kT` each; with it off, the liquid keeps
   its energy (wobbling, not drifting).

@@ -7134,9 +7134,21 @@ in each line's size note. Vortex smoke rings is the suggested first one.
         without forces, the pool changing nothing), `MolecularDynamicsTest`
         (crystal, melt and boil; energy held and atoms wrapped with no
         bath), `MolecularDynamicsSceneTest`.
-      - Gaps: no pressure readout (the virial); the vapour is the box's,
-        so a smaller box would reach a liquid-vapour balance rather than
-        boil dry.
+      - Gaps: the vapour is the box's, so a smaller box would reach a
+        liquid-vapour balance rather than boil dry.
+- [x] **Pressure** (§5.1, `molecules-pressure`, 2026-12-22): by the
+      virial, `P = (Σ m v² + Σ r·f) / 3V` - `LennardJones.virial`, each pair
+      by its nearest images; `MolecularDynamics.pressure()`, and
+      `averagePressure()` over the last 10 τ (sampled every 20 steps). The
+      scene's `pressure` readout, in bar (ε/σ³ is 419 bar for argon).
+      Tests: a pair's virial is `r · f`, across a box face too
+      (`LennardJonesTest` +1); boiled to vapour at 240 K, the pressure is
+      `N k T / V` within 10% (`MolecularDynamicsTest` +1);
+      `MolecularDynamicsSceneTest` (the readout). Measured after 60 τ:
+      36 K -0.35 bar (crystal, no vapour), 72 K -0.12 (32 atoms of
+      vapour), 96 K 3.3 (166; ideal for them: 4.0), 240 K 22.8 (all 381;
+      ideal 24.3). With little vapour it reads a few tenths of a bar either
+      side of zero - the cluster's own stresses, swinging.
 - [x] **Sticky fluid: honey, slime, droplets** (§5.5, `sticky-fluid`,
       2026-12-21; scene `stickyFluid`):
       - **`ViscoelasticFluid`**: Clavet et al. 2005 - gravity and sticky

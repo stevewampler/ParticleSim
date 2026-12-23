@@ -38,4 +38,16 @@ class MolecularDynamicsTest {
         val half = md.boxEdge / 2
         assertTrue(md.ids.all { val p = md.store.position(it); maxOf(kotlin.math.abs(p.x), kotlin.math.abs(p.y), kotlin.math.abs(p.z)) <= half })
     }
+
+    @Test
+    fun `boiled to a thin hot vapour its pressure is the ideal gas's, N k T over V`() {
+        // At 240 K (2 ε/k) the cluster is all vapour within a few τ; at this density the second
+        // virial coefficient (about -0.6 σ³ at this temperature) moves it under 2% from ideal.
+        val md = MolecularDynamics(temperature = 2.0)
+        repeat((30 / MolecularDynamics.DT).toInt()) { md.step() }
+        var temperature = 0.0; var n = 0
+        repeat((MolecularDynamics.PRESSURE_WINDOW / MolecularDynamics.DT).toInt()) { md.step(); if (it % 20 == 0) { temperature += md.temperature(); n++ } }
+        val ideal = md.ids.size * (temperature / n) / (md.boxEdge * md.boxEdge * md.boxEdge)
+        assertEquals(ideal, md.averagePressure(), 0.1 * ideal, "pressure against N k T / V")
+    }
 }

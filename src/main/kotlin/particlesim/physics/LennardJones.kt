@@ -112,6 +112,24 @@ class LennardJones(
         return sum / 2 // each pair was counted from both ends
     }
 
+    /**
+     * The group's virial, `Σ r_ij · f_ij` over every pair within the cutoff (ε) - the force each
+     * pair pushes apart with, times how far apart they are, the nearest images across a periodic
+     * box's faces. With the kinetic energy it gives the pressure: `P V = N k T + W / 3`.
+     */
+    fun virial(store: ParticleStore, groups: Groups): Double {
+        val members = groups.membersOf(group).toList()
+        if (members.size < 2) return 0.0
+        val near = Neighbours(store, members, cutoff, box)
+        val rc2 = cutoff * cutoff
+        val sig2 = sigma * sigma
+        var sum = 0.0
+        for (i in members.indices) near.forEach(i) { _, _, _, r2 ->
+            if (r2 < rc2) { val inv2 = sig2 / r2; val s6 = inv2 * inv2 * inv2; sum += 24 * epsilon * (2 * s6 * s6 - s6) }
+        }
+        return sum / 2 // each pair was counted from both ends
+    }
+
     /** How many other members are within [radius] (at most the cutoff) of each member, in the group's order. */
     fun neighbourCounts(store: ParticleStore, groups: Groups, radius: Double): IntArray {
         require(radius <= cutoff) { "radius $radius is past the cutoff $cutoff" }
